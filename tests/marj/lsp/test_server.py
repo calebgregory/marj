@@ -193,8 +193,8 @@ def env(tmp_path) -> ty.Iterator[dict[str, str]]:
     """The server's state directory is short, since a socket's path must be."""
     with tempfile.TemporaryDirectory(prefix="lma-lsp-", dir="/tmp") as state:
         config = tmp_path / "config.toml"
-        config.write_text('[plugin.marj]\nauthor = "Caleb Gregory"\n')
-        environ = {**os.environ, "MARJ_STATE_DIR": state, "LEMONAID_CONFIG": str(config)}
+        config.write_text('author = "Caleb Gregory"\n')
+        environ = {**os.environ, "MARJ_STATE_DIR": state, "MARJ_CONFIG": str(config)}
         # Outside every terminal, so no test finds the server through the terminal it runs in.
         for name in ("TMUX", "TMUX_PANE", "WEZTERM_PANE", "CMUX_SURFACE_ID"):
             environ.pop(name, None)

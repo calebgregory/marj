@@ -51,7 +51,7 @@ def _evil_load_path() -> list[str]:
 def test_the_emacs_client(tmp_path) -> None:
     (tmp_path / ".git").mkdir()
     config = tmp_path / "config.toml"
-    config.write_text('[plugin.marj]\nauthor = "Caleb Gregory"\n')
+    config.write_text('author = "Caleb Gregory"\n')
     # a short state directory: the server's socket path must fit in 104 bytes
     with tempfile.TemporaryDirectory(prefix="lma-em-", dir="/tmp") as state:
         environ = {
@@ -59,7 +59,7 @@ def test_the_emacs_client(tmp_path) -> None:
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
             "WORK": str(tmp_path),
             "MARJ_STATE_DIR": state,
-            "LEMONAID_CONFIG": str(config),
+            "MARJ_CONFIG": str(config),
             "FAKE_SIGNATURE": "BraveFig (Author)",  # a lemon's --self, through the fake lemonaid
             "FAKE_CHANNEL": "claude:brave",
         }

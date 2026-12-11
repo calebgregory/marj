@@ -3,8 +3,28 @@ import os
 import pathlib
 import stat
 import sys
+import tempfile
 
-import pytest
+# Set before any test imports lemonaid, whose log handler opens its file at import. The tests that
+# run the real lemonaid (`real_lemonaid`, and the ones importing it) then never reach the
+# developer's inbox, config, state or tmux, nor does marj read the developer's config.
+_LAST_RESORT = pathlib.Path(tempfile.mkdtemp(prefix="marj-tests-"))
+for _name, _path in (
+    ("LEMONAID_LOG", "lemonaid.log"),
+    ("LEMONAID_DB", "lemonaid.db"),
+    ("LEMONAID_CONFIG", "lemonaid.toml"),
+    ("LEMONAID_STATE_DIR", "lemonaid-state"),
+    ("LEMONAID_BRIEFS_DIR", "briefs"),
+    ("LEMONAID_LEMONS_DIR", "lemons"),
+    ("MARJ_CONFIG", "marj.toml"),
+):
+    os.environ[_name] = str(_LAST_RESORT / _path)
+os.environ["TMUX"] = "/nonexistent/marj-tests,0,0"
+# The rest of what `location.here()` reads: an inherited pane would reach the developer's terminal.
+for _name in ("TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "CMUX_SURFACE_ID"):
+    os.environ.pop(_name, None)
+
+import pytest  # noqa: E402
 
 _FAKE: pathlib.Path = pathlib.Path(__file__).parent / "fake_lemonaid.py"
 

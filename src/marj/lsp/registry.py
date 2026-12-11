@@ -2,7 +2,7 @@
 
 Each server listens on a unix socket in marj's state directory and writes a record
 beside it. A request is one JSON object on one line, and so is its answer. This module
-needs no `lsp` extra, so `marj comments` and `marj editor` work without it.
+uses only the standard library, so `marj comments` and `marj editor` start without pygls.
 """
 
 import dataclasses

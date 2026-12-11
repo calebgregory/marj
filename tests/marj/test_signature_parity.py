@@ -2,8 +2,8 @@
 lemonaid; this test, which may read both, holds the copies together."""
 
 import pytest
-
 from lemonaid.watch import signature as lemonaids
+
 from marj import signature as marjs
 
 

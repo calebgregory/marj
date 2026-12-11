@@ -9,45 +9,17 @@ language server (`marj lsp`) with nvim and emacs clients, and a lemonaid documen
 
 Python and Markdown files are supported.
 
-marj ships in lemonaid's package but is not part of lemonaid: it imports nothing from
-lemonaid, and lemonaid imports nothing from it. marj asks lemonaid for what it needs with
-lemonaid's own commands (`lemonaid brief id --self --json`, `lemonaid watch doc
---signature`, `lemonaid inbox add --under` and `lemonaid inbox read`), and lemonaid runs
-it as a [document plugin](doc-plugins.md).
+marj works on its own, and plugs into [lemonaid](https://github.com/petergaultney/lemonaid)
+for lemons: it imports nothing from lemonaid, and asks it for what it needs with lemonaid's
+own commands (`lemonaid brief id --self --json`, `lemonaid watch doc --signature`, `lemonaid
+inbox add --under` and `lemonaid inbox read`), and lemonaid runs it as a [document
+plugin](https://github.com/petergaultney/lemonaid/blob/main/docs/doc-plugins.md).
 
 ## Setting it up
 
-Install lemonaid with the `lsp` extra, `lemonaid-inbox[lsp]` (for an editable install,
-`uv tool install -e '.[lsp]'`), and add to lemonaid's config:
-
-```toml
-# marj: review comments kept in your files (docs/marj.md)
-[plugin.marj]
-author = "Caleb Gregory"   # what your own comments are signed with; else your login name
-
-# marj reads its comments first; Relay reads what marj leaves of the body
-[[watch.doc.plugins]]
-name = "marj"
-command = "marj doc-plugin"
-
-[[watch.doc.plugins]]
-name = "relay-comments"
-command = "lemonaid-relay-comments"
-
-# Enter on a "lemon replied in your file" row opens the file in your editor
-[inbox.openers]
-editor = "marj editor open {path} --lemon {under} --focus"
-
-# the review-guide skill; install it with `lemonaid skills install review-guide`
-[[skills.sources]]
-name = "marj"
-command = "marj skills-dir"
-```
-
-marj reads `[plugin.marj]` itself, from the same file lemonaid reads
-(`LEMONAID_CONFIG`, else `~/.config/lemonaid/config.toml`); lemonaid ignores the table.
-marj keeps its own state (unread replies, the editor servers' sockets, file locks) in
-`MARJ_STATE_DIR`, else `~/.local/state/marj`.
+The [README](../README.md) says how to install marj, configure it, and add it to lemonaid's
+config. marj keeps its own state (unread replies, the editor servers' sockets, file locks)
+in `MARJ_STATE_DIR`, else `~/.local/state/marj`.
 
 ## Anchors
 
@@ -216,7 +188,7 @@ marj comments strip <path>
   and lemon, so the person hears of it with the file closed: `lemonaid inbox add
   "marj:<lemon's channel>|<path>" … --under <lemon's channel> --hide-when-read`, named
   `↳ 💬 <file> · N unread` and showing the latest reply. lemonaid draws it under that
-  lemon and drops it once read ([inbox-items.md](inbox-items.md)); Enter on it runs the
+  lemon and drops it once read ([inbox-items.md](https://github.com/petergaultney/lemonaid/blob/main/docs/inbox-items.md)); Enter on it runs the
   `[inbox.openers]` `editor` command. marj keeps which replies are unread itself. The
   editor marks those unread when the file opens and drops each one the person reads, and
   the row is marked read (`lemonaid inbox read --channel`) once none is left. A reply
@@ -252,9 +224,7 @@ marj comments strip <path>
 
 ## The editor server: `marj lsp`
 
-An editor starts `marj lsp` over stdio for its Python and Markdown buffers. It needs
-the `lsp` extra: install lemonaid as `lemonaid-inbox[lsp]` (for an editable install,
-`uv tool install -e '.[lsp]'`). The server uses full document sync and reparses each
+An editor starts `marj lsp` over stdio for its Python and Markdown buffers. The server uses full document sync and reparses each
 buffer on every change, so it sees what you type before you save. It sends:
 
 - A diagnostic at each anchor, a hint with the author and first line of the thread's
@@ -297,7 +267,7 @@ wrote a comment (choose the text again).
 A reply's `quote` is the text its `span` covered when you chose it; the server refuses
 the reply (`moved`) when the comment no longer says that.
 
-These comments are signed with `[plugin.marj] author`, else your login name. Set it to
+These comments are signed with `author` from marj's config ([README](../README.md#configuring)), else your login name. Set it to
 the name your Relay comments carry, so a thread names you the same way in code and in a
 vault.
 
@@ -329,7 +299,7 @@ whether the call names a lemon.
 A server that doesn't answer passes the choice to the next. A new editor is `$EDITOR`
 (else nvim), started with `+<line>` before the file, as vi and emacs take it, in a new
 window or tab beside the lemon (`lemonaid lemon open-beside`; see
-[open-beside.md](open-beside.md)). Only nvim and emacs (`emacs` or `emacsclient`) have a marj
+[open-beside.md](https://github.com/petergaultney/lemonaid/blob/main/docs/open-beside.md)). Only nvim and emacs (`emacs` or `emacsclient`) have a marj
 client, so marj warns that any other editor opens the file without its comments. The program is found on `PATH` first,
 so a missing one fails here and the inbox falls back to the row's URI.
 
@@ -475,7 +445,7 @@ hands Relay the body without its comments.
 
 ## Review guides
 
-marj's `review-guide` skill, from the `[[skills.sources]]` entry above and optional, so it
+marj's `review-guide` skill, from the `[[skills.sources]]` entry in lemonaid's config and optional, so it
 installs only when named (`lemonaid skills install review-guide`), has a lemon write a guide
 after each round of changes, ordered for reading, open it with `marj editor open`,
 and watch it and the changed files. The lemon answers each comment in its thread with `--self`, leaves

@@ -28,10 +28,6 @@ _NVIM_CLIENT: ty.Final = pathlib.Path(__file__).parent / "nvim"
 _EMACS_CLIENT: ty.Final = pathlib.Path(__file__).parent / "emacs"
 # The editors with a marj client, by the program `$EDITOR` names.
 _EDITORS_WITH_A_CLIENT: ty.Final = frozenset({"nvim", "emacs", "emacsclient"})
-_INSTALL_HINT: ty.Final = (
-    "`marj lsp` needs the `lsp` extra: install `lemonaid-inbox[lsp]`, which ships marj"
-    " (for an editable install, `uv tool install -e '.[lsp]'`)"
-)
 
 
 class _NoEditor(Exception):
@@ -43,11 +39,8 @@ class _Unreachable(_NoEditor):
 
 
 def _lsp(_: argparse.Namespace) -> None:
-    try:
-        from . import server
-    except ImportError:
-        print(_INSTALL_HINT, file=sys.stderr)
-        sys.exit(2)
+    from . import server  # imported here, so other commands start without loading pygls
+
     server.main()
 
 

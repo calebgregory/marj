@@ -1,10 +1,6 @@
-"""marj's settings: the `[plugin.marj]` table in lemonaid's config file, which marj reads
-itself (lemonaid's own parser doesn't know it). The file is `LEMONAID_CONFIG`, else
-`~/.config/lemonaid/config.toml`, where lemonaid keeps it.
+"""marj's settings, from `MARJ_CONFIG`, else `~/.config/marj/config.toml`:
 
-    [plugin.marj]
-    # marj: review comments kept in your files (docs/marj.md)
-    author = "Caleb Gregory"   # what your own comments are signed with; else your login name
+author = "Caleb Gregory"   # what your own comments are signed with; else your login name
 """
 
 import dataclasses
@@ -26,9 +22,9 @@ class Config:
 
 
 def _path() -> pathlib.Path:
-    if override := os.environ.get("LEMONAID_CONFIG"):
+    if override := os.environ.get("MARJ_CONFIG"):
         return pathlib.Path(override).expanduser()
-    return pathlib.Path.home() / ".config" / "lemonaid" / "config.toml"
+    return pathlib.Path.home() / ".config" / "marj" / "config.toml"
 
 
 def load() -> Config:
@@ -36,17 +32,12 @@ def load() -> Config:
         data = tomllib.loads(_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Config()
-    except (OSError, tomllib.TOMLDecodeError) as error:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         print(f"Warning: marj couldn't read {_path()}: {error}", file=sys.stderr)
         return Config()
 
-    plugins = data.get("plugin", {})
-    table = plugins.get("marj", {}) if isinstance(plugins, dict) else None
-    if not isinstance(table, dict):
-        print("Warning: [plugin.marj] must be a table", file=sys.stderr)
-        return Config()
-    author = table.get("author")
+    author = data.get("author")
     if author is not None and (not isinstance(author, str) or not author.strip()):
-        print("Warning: [plugin.marj] author must be a non-empty string", file=sys.stderr)
+        print(f"Warning: author in {_path()} must be a non-empty string", file=sys.stderr)
         author = None
     return Config(author=author)

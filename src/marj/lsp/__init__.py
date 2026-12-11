@@ -1,5 +1,5 @@
 """The review-comments language server, `marj lsp`, and how lemons reach it.
 
-`server` needs the `lsp` extra (pygls and lsprotocol); `registry` and `cli` use only the
-standard library, so lemonaid's other commands import them without the extra.
+`server` is built on pygls and lsprotocol; `registry` and `cli` use only the standard
+library, so marj's other commands start without loading them.
 """

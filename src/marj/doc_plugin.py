@@ -1,5 +1,5 @@
-"""`marj doc-plugin`: marj's comments, as a lemonaid document plugin (lemonaid's
-docs/doc-plugins.md). lemonaid starts it once and sends it one request at a time on stdin:
+"""`marj doc-plugin`: marj's comments, as a lemonaid document plugin (docs/doc-plugins.md
+in lemonaid). lemonaid starts it once and sends it one request at a time on stdin:
 `threads` lists the comments in a Python or Markdown file's threads section that wait on the
 reader, and `body` gives the text without marj's markers and section, so adding or stripping
 comments never reads as an edit. Listed before `relay-comments`, so Relay reads what it leaves.

@@ -1,0 +1,65 @@
+[project]
+name = "marj"
+dynamic = ["version"]
+description = "Review comments kept in the files they are about, with a language server and editor clients"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "lsprotocol>=2025.0.0",
+    "markdown-it-py>=3",
+    "pygls>=2.1",
+    "wordybin==0.2.0",
+]
+
+[project.urls]
+Repository = "https://github.com/calebgregory/marj"
+
+[project.scripts]
+marj = "marj.cli:main"
+
+[dependency-groups]
+dev = [
+    # lemonaid, for the tests that hold marj to lemonaid's commands and signature rules.
+    # Its name on PyPI is lemonaid-inbox; `lemonaid` there is another project.
+    "lemonaid-inbox",
+    "pre-commit",
+    "pytest",
+    "pytest-xdist>=3.8.0",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+# The version is the nearest v* tag; a commit past it gets a dev version. A tree without git
+# history builds as 0.0.0.
+[tool.hatch.version]
+source = "vcs"
+raw-options = { fallback_version = "0.0.0" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/marj"]
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "F",   # pyflakes
+  "I",   # isort
+  "UP",  # pyupgrade
+  "B",   # flake8-bugbear
+  "SIM", # flake8-simplify
+  "RUF", # ruff-specific
+]
+ignore = [
+  "E501",   # line too long (handled by formatter)
+  "RUF022", # __all__ not sorted - we organize by category
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["marj"]

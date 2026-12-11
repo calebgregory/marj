@@ -29,7 +29,7 @@ def _nvim_0_12() -> bool:
 def test_the_nvim_client(tmp_path) -> None:
     (tmp_path / ".git").mkdir()
     config = tmp_path / "config.toml"
-    config.write_text('[plugin.marj]\nauthor = "Caleb Gregory"\n')
+    config.write_text('author = "Caleb Gregory"\n')
     with tempfile.TemporaryDirectory(prefix="lma-nv-", dir="/tmp") as state:
         environ = {
             **os.environ,
@@ -37,7 +37,7 @@ def test_the_nvim_client(tmp_path) -> None:
             "PLUGIN": str(cli._NVIM_CLIENT),
             "WORK": str(tmp_path),
             "MARJ_STATE_DIR": state,
-            "LEMONAID_CONFIG": str(config),
+            "MARJ_CONFIG": str(config),
             "XDG_STATE_HOME": str(tmp_path / "nvim-state"),
             "FAKE_SIGNATURE": "BraveFig (Author)",  # a lemon's --self, through the fake lemonaid
             "FAKE_CHANNEL": "claude:brave",

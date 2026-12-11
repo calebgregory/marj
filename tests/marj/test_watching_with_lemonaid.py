@@ -3,10 +3,10 @@
 import sys
 
 import pytest
-
 from lemonaid.doc_plugins import plugin
 from lemonaid.plugins import command, processes
 from lemonaid.watch import doc_events
+
 from marj.comments import edits
 
 _ME = "HillyHad (Author)"
