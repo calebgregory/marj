@@ -1,0 +1,594 @@
+;;; marj.el --- review comments kept in the file they are about  -*- lexical-binding: t; -*-
+
+;; Package-Requires: ((emacs "30.1"))
+
+;;; Commentary:
+
+;; marj's emacs client: it draws the threads `marj lsp' sends and writes
+;; comments through the server's commands.  The server owns the format: we
+;; never write a marker or a record ourselves.
+;;
+;;   (add-to-list 'load-path <`marj editor emacs-path'>)
+;;   (require 'marj)
+;;   (marj-setup)
+;;
+;;   marj-connection  the server, document sync, and the edits it sends
+;;   marj-buffer      each buffer's threads, anchors and hidden markers
+;;   marj-panel       every thread beside the buffer
+;;   marj-compose     the buffer you write a comment in
+;;   marj-drafts      what you wrote, until the server confirms it
+;;
+;; The keys are under C-c ; (`marj-command-map').  C-c ; c comments: on code
+;; it anchors a new thread on the region or the line; in the panel it replies
+;; to the comment under point, about the selected part of it when the region
+;; is active.  A lemon's reply that arrives while you work is announced and
+;; marked unread until you read it in the panel.  README.md has the keys and
+;; a recipe for evil.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'autorevert)
+(require 'marj-connection)
+(require 'marj-buffer)
+(require 'marj-drafts)
+(require 'marj-compose)
+(require 'marj-panel)
+
+(defcustom marj-autosave nil
+  "Non-nil saves the file once the server confirms a comment, reply, resolve,
+delete or move, so the lemon hears of it at once.  Nil leaves a batch of
+comments to go out on one save."
+  :type 'boolean
+  :group 'marj)
+
+(defcustom marj-yield-function #'ignore
+  "Called with a buffer that has no threads; non-nil leaves the comment and
+panel keys to whatever else binds them there (another comment system)."
+  :type 'function
+  :group 'marj)
+
+(defcustom marj-auto-revert t
+  "Non-nil turns on `auto-revert-mode' in marj's buffers when
+`global-auto-revert-mode' is off, so a lemon's write reaches an unmodified
+buffer."
+  :type 'boolean
+  :group 'marj)
+
+(defvar marj-mode)
+(declare-function evil-visual-state-p "evil-states")
+(declare-function evil-visual-type "evil-common")
+(declare-function evil-exit-visual-state "evil-states")
+
+(defvar-local marj--asked-at nil "The version we last asked for threads at.")
+(put 'marj--asked-at 'permanent-local t)
+
+;;; Keys
+
+(defvar-keymap marj-command-map
+  :doc "marj's commands, under C-c ; in `marj-mode' and the panel."
+  "c" #'marj-comment
+  "r" #'marj-resolve
+  "x" #'marj-delete
+  "m" #'marj-move
+  "p" #'marj-toggle-panel
+  "t" #'marj-show-thread
+  "u" #'marj-toggle-unread
+  "n" #'marj-next-unread
+  "N" #'marj-previous-unread
+  "w" #'marj-toggle-autosave
+  "h" #'marj-toggle-markers
+  "d" #'marj-list-drafts)
+
+(defvar-keymap marj-unread-repeat-map
+  :doc "Repeat the unread jumps with n and N, under `repeat-mode'."
+  :repeat t
+  "n" #'marj-next-unread
+  "N" #'marj-previous-unread)
+
+(defvar-keymap marj-mode-map
+  "C-c ;" marj-command-map)
+
+(keymap-set marj-panel-mode-map "C-c ;" marj-command-map)
+
+;;; Small things
+
+(defun marj--say (format-string &rest arguments)
+  (message "marj: %s" (apply #'format format-string arguments)))
+
+(defun marj--key (command)
+  "The key that runs COMMAND where you are, as text."
+  (with-current-buffer (window-buffer (selected-window))
+    (let ((keys (where-is-internal command nil t)))
+      (if keys (key-description keys) (format "M-x %s" command)))))
+
+(defun marj--in-panel-p ()
+  (derived-mode-p 'marj-panel-mode))
+
+(defun marj--error-text (error)
+  (or (plist-get error :message) (format "%S" error)))
+
+(defun marj--save-if-auto (buffer)
+  "Save BUFFER after a confirmed change, when `marj-autosave' says to."
+  (when (and marj-autosave (buffer-live-p buffer) (buffer-modified-p buffer))
+    (condition-case oops
+        (with-current-buffer buffer (save-buffer))
+      (error (marj--say "couldn't save the file, so the lemon won't hear of it until you do: %s"
+                        (error-message-string oops))))))
+
+;;; What the server sends
+
+(defun marj--on-stale (buffer)
+  "BUFFER's threads no longer match it: ask for them again, once per version."
+  (with-current-buffer buffer
+    (unless (eql marj--asked-at marj--version)
+      (setq marj--asked-at marj--version)
+      (marj-run buffer "marj.refresh" (lambda () (list :uri marj--uri)) #'ignore))))
+
+(setq marj-stale-function #'marj--on-stale)
+
+(defun marj--fit (text room)
+  "TEXT cut by display width to ROOM columns, with an ellipsis.
+Nil if none of it fits."
+  (let ((cut (truncate-string-to-width text (max 0 (1- room)))))
+    (and (not (string-empty-p cut)) (concat cut "…"))))
+
+(defun marj--show-unread-line (buffer arrived)
+  "Say what ARRIVED in BUFFER, if anything, and how many comments you haven't read.
+It keeps to one line, so the echo area never grows: the key hint goes
+first, then the reply's text shrinks, then only who replied is left.  Only
+an arrival goes into *Messages*."
+  (let* ((name (file-name-nondirectory (or (buffer-file-name buffer) (buffer-name buffer))))
+         (count (marj-unread-count buffer))
+         (first (car arrived))
+         (news (if (cdr arrived) (format "%d new replies · " (length arrived)) ""))
+         (left (if (> count 0) (format "%d unread in %s" count name)
+                 (format "nothing unread in %s" name)))
+         (here (window-buffer (selected-window)))
+         (in-front (eq here buffer))
+         (in-panel (eq here (marj-panel-buffer)))
+         ;; a key only where it reaches this file
+         (hint (cond ((= count 0) "")
+                     ((and (marj-panel-open-p) (eq (marj-panel-source) buffer) (or in-front in-panel))
+                      (format "  (%s for the next)" (marj--key 'marj-next-unread)))
+                     ((and in-front (not (marj-panel-open-p)))
+                      (format "  (%s to see)" (marj--key 'marj-toggle-panel)))
+                     (t "")))
+         (room (1- (window-width (minibuffer-window))))
+         (width (lambda (&rest parts) (string-width (apply #'concat "marj: " parts)))))
+    (when (and first (null (cdr arrived)))
+      (let* ((author (marj-comment-author first))
+             (said (car (split-string (marj-comment-body first) "\n"))))
+        (setq news (format "%s replied: %s · " author said))
+        (when (> (funcall width news left hint) room) (setq hint ""))
+        (let ((spare (- room (funcall width (format "%s replied:  · " author) left hint))))
+          (when (> (string-width said) spare)
+            (let ((cut (marj--fit said spare)))
+              (setq news (if cut (format "%s replied: %s · " author cut)
+                           (format "%s replied · " author))))))))
+    (when (> (funcall width news left hint) room) (setq hint ""))
+    (when (> (funcall width news left hint) room) (setq news ""))
+    (let ((message-log-max (and arrived message-log-max)))
+      (message "%s" (concat (propertize "marj" 'face (if (> count 0) 'marj-unread 'default))
+                            ": " news left hint)))))
+
+(defun marj--on-threads (params)
+  (let ((buffer (marj--buffer-for-uri (plist-get params :uri))))
+    (when buffer
+      (with-current-buffer buffer
+        (let ((version (plist-get params :version)))
+          (if (and version (/= version marj--version))
+              ;; threads for an older text would place anchors from text that has
+              ;; moved since; keep what we have and ask for threads for it now
+              (marj--on-stale buffer)
+            (let ((arrived (marj-set-threads (append (plist-get params :threads) nil)
+                                             (append (plist-get params :unread) nil))))
+              (when arrived (marj--show-unread-line buffer arrived)))
+            ;; the panel follows you, not the server
+            (when (eq (window-buffer (selected-window)) buffer) (marj-panel-follow buffer))
+            (when (eq (marj-panel-source) buffer) (marj-panel-draw))))))))
+
+(defun marj--usable-frame-p (frame)
+  (and (frame-live-p frame) (frame-visible-p frame)
+       ;; a daemon's own frame has no terminal you can see
+       (not (and (daemonp) (equal (terminal-name (frame-terminal frame)) "initial_terminal")))))
+
+(defun marj--frame-beside ()
+  "The frame a lemon's `marj editor open' shows a file in: the one you last used."
+  (cl-find-if #'marj--usable-frame-p (cons (selected-frame) (frame-list))))
+
+(defun marj--window-to-split (frame)
+  (let ((window (frame-selected-window frame)))
+    (if (or (window-parameter window 'window-side) (window-minibuffer-p window))
+        (get-largest-window frame)
+      window)))
+
+(defun marj--show-document (params)
+  "`marj editor open': show the file in a window of the frame you last used,
+splitting one if none shows it, and leave point where it was unless the
+lemon asked for focus."
+  (let* ((uri (plist-get params :uri))
+         (path (marj--path-of-uri uri))
+         (focus (eq (plist-get params :takeFocus) t))
+         (selection (plist-get params :selection))
+         (frame (marj--frame-beside)))
+    (cond
+     ((eq (plist-get params :external) t) (browse-url uri) '(:success t))
+     ((or (null path) (null frame)) '(:success :json-false))
+     (t
+      (let* ((buffer (find-file-noselect path))
+             (before (frame-selected-window frame))
+             (window (or (get-buffer-window buffer frame)
+                         (let ((new (split-window (marj--window-to-split frame) nil 'right)))
+                           (set-window-buffer new buffer)
+                           new))))
+        (if (and (eq window before) (not focus))
+            ;; you are in that window: moving its point would be taking it, so we
+            ;; say where instead
+            (when selection
+              (marj--say "%s, line %d" (abbreviate-file-name path)
+                         (1+ (plist-get (plist-get selection :start) :line))))
+          (when selection
+            (let ((point (with-current-buffer buffer (marj--point-at (plist-get selection :start)))))
+              (set-window-point window point)
+              (with-selected-window window (recenter))))
+          (when focus
+            (select-frame-set-input-focus frame)
+            (select-window window)))
+        '(:success t))))))
+
+;;; Reading
+
+(defun marj--seen (buffer comment)
+  "You read COMMENT of BUFFER in the panel: its inbox row drops it."
+  (let ((cleared (marj-mark-seen buffer comment)))
+    (when cleared
+      (when (eq (marj-panel-source) buffer) (marj-panel-draw))
+      (marj--show-unread-line buffer nil)
+      (marj-run buffer "marj.seen" (lambda () (list :uri marj--uri :ids (vconcat cleared)))
+                #'ignore))))
+
+(setq marj-panel-visit-function #'marj--seen)
+
+(defun marj--follow-selected (&optional _frame)
+  (let ((buffer (window-buffer (selected-window))))
+    (when (buffer-local-value 'marj--received buffer)
+      (marj-panel-follow buffer))))
+
+;;; Writing
+
+(defun marj--chosen-range ()
+  "The region, or the line, as (START . END); nil, having said why, for a block."
+  (cond
+   ((or (bound-and-true-p rectangle-mark-mode)
+        (and (fboundp 'evil-visual-state-p) (evil-visual-state-p)
+             (eq (evil-visual-type) 'block)))
+    (marj--say "a block selection can't be commented; select lines or characters")
+    nil)
+   ((region-active-p) (cons (region-beginning) (region-end)))
+   (t (cons (line-beginning-position) (line-end-position)))))
+
+(defun marj--end-selection ()
+  (if (and (fboundp 'evil-visual-state-p) (evil-visual-state-p))
+      (evil-exit-visual-state)
+    (deactivate-mark)))
+
+(defun marj--keep (draft text)
+  (marj-draft-returned draft)
+  (marj--say "%s Your draft is kept; %s offers it again." text (marj--key 'marj-comment)))
+
+(defun marj--comment-on-code (buffer range)
+  (let* ((start (car range)) (end (cdr range))
+         (selected (buffer-substring-no-properties start end))
+         (still-selected (lambda ()
+                           (with-current-buffer buffer
+                             (and (<= end (point-max))
+                                  (equal (buffer-substring-no-properties start end) selected))))))
+    (marj-compose-open
+     :path (file-truename (buffer-file-name buffer)) :kind "comment" :title "Comment"
+     :on-submit
+     (lambda (draft)
+       (marj-run
+        buffer "marj.comment"
+        (lambda ()
+          ;; you may have typed, or emacs reloaded the file, since you chose the text
+          (if (not (funcall still-selected))
+              (progn (marj--keep draft "The text you selected has changed; select it again.") nil)
+            (list :uri marj--uri
+                  :range (list :start (marj--position-at start) :end (marj--position-at end))
+                  :body (plist-get draft :body))))
+        (lambda (error _)
+          (cond ((null error) (marj-draft-confirmed draft) (marj--save-if-auto buffer))
+                ((equal (marj-refusal-reason error) "moved")
+                 (marj--keep draft "The buffer changed while the comment was written; select the text again."))
+                (t (marj--keep draft (marj--error-text error))))))))))
+
+(defun marj--reply (source)
+  "Reply in the panel to the comment under point, about the region if active."
+  (let (comment span)
+    (if (region-active-p)
+        (pcase-let ((`(,found ,found-span) (marj-panel-span (region-beginning) (region-end))))
+          (setq comment found span found-span)
+          (marj--end-selection)
+          (unless comment
+            (marj--say "select text inside one comment to reply about it")))
+      (let ((row (marj-panel--row)))
+        (setq comment (or (plist-get row :comment)
+                          (and row (marj-thread-root (plist-get row :thread)))))))
+    (when comment
+      (marj-compose-open
+       :path (file-truename (buffer-file-name source)) :kind "reply"
+       :re (marj-comment-id comment)
+       :title (format "Reply to %s" (marj-comment-author comment))
+       :span span
+       ;; the text the span covers, so we can tell at sending that it still says that
+       :quote (and span (substring (marj-comment-body comment) (nth 0 span) (nth 1 span)))
+       :on-submit
+       (lambda (draft)
+         (let ((draft-span (append (plist-get draft :span) nil)))
+           (marj-run
+            source "marj.reply"
+            (lambda ()
+              (let* ((parent (cdr (marj-find-comment (plist-get draft :re))))
+                     (now (and draft-span parent
+                               (ignore-errors (substring (marj-comment-body parent)
+                                                         (nth 0 draft-span) (nth 1 draft-span))))))
+                (if (and draft-span (not (equal now (plist-get draft :quote))))
+                    (progn (marj--keep draft "The comment you replied about no longer says what you selected; select it again.")
+                           nil)
+                  ;; the server checks the quote too, against the text it edits
+                  `(:uri ,marj--uri :re ,(plist-get draft :re) :body ,(plist-get draft :body)
+                         ,@(when draft-span
+                             (list :span (vconcat draft-span) :quote (plist-get draft :quote)))))))
+            (lambda (error _)
+              (if error
+                  (marj--keep draft (marj--error-text error))
+                (marj-draft-confirmed draft)
+                (marj--save-if-auto source))))))))))
+
+(defun marj--finish (buffer)
+  (lambda (error _)
+    (if error
+        (marj--say "%s" (marj--error-text error))
+      (marj--save-if-auto buffer))))
+
+(defun marj--resolve (source comment)
+  (if (marj-comment-resolved comment)
+      (marj--say "that comment is resolved already")
+    (marj-run source "marj.resolve"
+              (lambda () (list :uri marj--uri :id (marj-comment-id comment)))
+              (marj--finish source))))
+
+(defun marj--delete (source thread comment)
+  "Delete COMMENT of THREAD and every reply below it; the first comment takes
+the thread."
+  (let* ((comments (marj-thread-comments thread))
+         (below (cl-loop for rest on (cdr (memq comment comments))
+                         while (> (marj-comment-depth (car rest)) (marj-comment-depth comment))
+                         count t))
+         (what (if (eq comment (marj-thread-root thread)) "this thread"
+                 (format "%s's comment" (marj-comment-author comment))))
+         (question (if (> below 0)
+                       (format "Delete %s and %d %s below it? " what below
+                               (if (= below 1) "reply" "replies"))
+                     (format "Delete %s? " what))))
+    (when (yes-or-no-p question)
+      (marj-run source "marj.delete"
+                (lambda () (list :uri marj--uri :id (marj-comment-id comment)))
+                (marj--finish source)))))
+
+(defun marj--panel-target ()
+  "The source, thread and comment under point in the panel."
+  (let ((row (marj-panel--row)))
+    (when row
+      (list (marj-panel-source) (plist-get row :thread)
+            (or (plist-get row :comment) (marj-thread-root (plist-get row :thread)))))))
+
+(defun marj--yield-p ()
+  (and (not marj--threads) (funcall marj-yield-function (current-buffer))))
+
+(defun marj--yield ()
+  "Run what the keys that ran this command would run without `marj-mode'."
+  (let* ((keys (this-command-keys-vector))
+         (other (let ((marj-mode nil)) (key-binding keys t))))
+    (if (and other (commandp other) (not (eq other this-command)))
+        (call-interactively other)
+      (marj--say "nothing else takes %s here" (key-description keys)))))
+
+;;; Commands
+
+(defun marj-comment ()
+  "Comment on the region or the line; in the panel, reply to the comment here."
+  (interactive)
+  (cond
+   ((marj--in-panel-p)
+    (when (marj-panel-source) (marj--reply (marj-panel-source))))
+   ((marj--yield-p) (marj--yield))
+   ((not marj-mode) (marj--say "this buffer isn't one marj reads"))
+   (t (let ((range (marj--chosen-range)))
+        (when range
+          (marj--end-selection)
+          (marj--comment-on-code (current-buffer) range))))))
+
+(defun marj-resolve ()
+  "Resolve the thread here; in the panel, the comment here and its replies."
+  (interactive)
+  (if (marj--in-panel-p)
+      (pcase-let ((`(,source ,_ ,comment) (marj--panel-target)))
+        (when comment (marj--resolve source comment)))
+    (let ((thread (marj-thread-at (point))))
+      (if thread (marj--resolve (current-buffer) (marj-thread-root thread))
+        (marj--say "no thread here")))))
+
+(defun marj-delete ()
+  "Delete the thread here; in the panel, the comment here and its replies."
+  (interactive)
+  (if (marj--in-panel-p)
+      (pcase-let ((`(,source ,thread ,comment) (marj--panel-target)))
+        (when comment (marj--delete source thread comment)))
+    (let ((thread (marj-thread-at (point))))
+      (if thread (marj--delete (current-buffer) thread (marj-thread-root thread))
+        (marj--say "no thread here")))))
+
+(defun marj-move ()
+  "Move a thread's anchor to the region.
+Asks which thread when the file has several."
+  (interactive)
+  (if (not (region-active-p))
+      (marj--say "select the text to move a thread to, then %s" (marj--key 'marj-move))
+    (let* ((range (marj--chosen-range))
+           (buffer (current-buffer))
+           (threads marj--threads))
+      (when range
+        (marj--end-selection)
+        (let* ((start (car range)) (end (cdr range))
+               (selected (buffer-substring-no-properties start end))
+               (thread (cond ((null threads) (marj--say "no thread in this file to move") nil)
+                             ((null (cdr threads)) (car threads))
+                             (t (funcall marj-compose-choose-function "Move which thread here? "
+                                         (mapcar (lambda (thread)
+                                                   (let ((root (marj-thread-root thread)))
+                                                     (cons (format "%s: %s" (marj-comment-author root)
+                                                                   (car (split-string (marj-comment-body root) "\n")))
+                                                           thread)))
+                                                 threads))))))
+          (when thread
+            (marj-run
+             buffer "marj.reanchor"
+             (lambda ()
+               ;; the buffer may have changed or reloaded since you selected
+               (if (not (and (<= end (point-max))
+                             (equal (buffer-substring-no-properties start end) selected)))
+                   (progn (marj--say "the text you selected has changed; select it again") nil)
+                 (list :uri marj--uri :id (marj-comment-id (marj-thread-root thread))
+                       :range (list :start (marj--position-at start) :end (marj--position-at end)))))
+             (marj--finish buffer))))))))
+
+(defun marj-toggle-panel ()
+  "Show or hide the thread panel."
+  (interactive)
+  (cond ((marj--in-panel-p) (marj-panel-close))
+        ((marj--yield-p) (marj--yield))
+        (t (marj-panel-toggle (current-buffer)))))
+
+(defun marj-show-thread ()
+  "Move to the thread here in the panel, onto its first unread comment."
+  (interactive)
+  (let ((thread (and (not (marj--in-panel-p)) (marj-thread-at (point)))))
+    (if thread (marj-panel-show-thread (current-buffer) thread)
+      (marj--say "no thread here"))))
+
+(defun marj-toggle-unread ()
+  "Show only threads with unread comments in the panel, or all of them."
+  (interactive)
+  (marj-panel-toggle-unread (if (marj--in-panel-p) (marj-panel-source) (current-buffer))))
+
+(defun marj--unread-step (step)
+  (if (marj--in-panel-p)
+      (unless (marj-panel-visit-unread step) (marj--say "nothing unread"))
+    (let ((thread (marj-unread-thread (point) step)))
+      (cond (thread (goto-char (car (marj-anchor-range thread))))
+            ;; the anchors are where a jump goes, and an orphaned thread has none
+            ((> (marj-unread-count) 0)
+             (marj--say "unread only in orphaned threads (%s to see)" (marj--key 'marj-toggle-panel)))
+            (t (marj--say "nothing unread"))))))
+
+(defun marj-next-unread ()
+  "Go to the next unread comment in the panel and read it.\nIn the file, go to the next thread with one, reading nothing."
+  (interactive)
+  (marj--unread-step 1))
+
+(defun marj-previous-unread ()
+  "Go to the previous unread comment in the panel and read it.\nIn the file, go to the previous thread with one, reading nothing."
+  (interactive)
+  (marj--unread-step -1))
+
+(defun marj-toggle-autosave ()
+  "Save the file after each confirmed comment, or stop."
+  (interactive)
+  (setq marj-autosave (not marj-autosave))
+  (marj--say "saving after each comment is %s" (if marj-autosave "on" "off")))
+
+(defun marj-toggle-markers ()
+  "Show or hide the comment markers."
+  (interactive)
+  (setq marj-show-markers (not marj-show-markers))
+  (dolist (buffer (buffer-list))
+    (when (buffer-local-value 'marj--markers buffer) (marj-check-markers buffer))))
+
+(define-derived-mode marj-drafts-mode special-mode "marj drafts"
+  "The comments you wrote that the server never confirmed.")
+
+(keymap-set marj-drafts-mode-map "RET" #'marj-drafts-visit)
+
+(defun marj-drafts-visit ()
+  "Visit the file of the draft on this line."
+  (interactive)
+  (let ((path (get-text-property (point) 'marj-draft-path)))
+    (when path (find-file-other-window path))))
+
+(defun marj-list-drafts ()
+  "List the comments you wrote that the server never confirmed."
+  (interactive)
+  (let ((drafts (marj-drafts)))
+    (if (null drafts)
+        (marj--say "no drafts")
+      (with-current-buffer (get-buffer-create "*marj drafts*")
+        (let ((inhibit-read-only t))
+          (marj-drafts-mode)
+          (erase-buffer)
+          (dolist (draft drafts)
+            (insert (propertize
+                     (format "%s  %s: %s\n" (abbreviate-file-name (plist-get draft :path))
+                             (if (equal (plist-get draft :kind) "reply")
+                                 (format "reply to %s" (plist-get draft :re))
+                               "comment")
+                             (car (split-string (plist-get draft :body) "\n")))
+                     'marj-draft-path (plist-get draft :path))))
+          (goto-char (point-min)))
+        (pop-to-buffer (current-buffer))))))
+
+;;; The mode
+
+;;;###autoload
+(define-minor-mode marj-mode
+  "Review comments kept in the file, through `marj lsp'.
+
+\\{marj-mode-map}"
+  :lighter " marj"
+  :keymap marj-mode-map
+  (if marj-mode
+      (progn
+        (add-hook 'window-selection-change-functions #'marj--follow-selected)
+        (add-hook 'window-buffer-change-functions #'marj--follow-selected)
+        (when (and marj-auto-revert (not global-auto-revert-mode) (not auto-revert-mode))
+          (auto-revert-mode 1))
+        (condition-case oops
+            (marj-open-document)
+          (error (marj--say "couldn't start the server: %s" (error-message-string oops))
+                 (setq marj-mode nil))))
+    (marj-close-document)
+    (marj-forget)))
+
+(defun marj--turn-on ()
+  (when (and buffer-file-name (marj-kind buffer-file-name))
+    (marj-mode 1)))
+
+;;;###autoload
+(define-globalized-minor-mode global-marj-mode marj-mode marj--turn-on
+  :group 'marj)
+
+;;;###autoload
+(defun marj-setup ()
+  "Turn marj on in every Python and Markdown buffer, and start the server for
+the current directory, so a lemon's `marj editor open' reaches this emacs
+before you open a file."
+  (global-marj-mode 1)
+  (add-hook 'kill-emacs-hook #'marj-shutdown)
+  (condition-case oops
+      (marj-connection default-directory)
+    (error (marj--say "couldn't start the server: %s" (error-message-string oops)))))
+
+(provide 'marj)
+;;; marj.el ends here
