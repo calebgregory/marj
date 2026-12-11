@@ -1,8 +1,9 @@
+import re
 import textwrap
 
 import pytest
 
-from marj.comments import edits, model, parse
+from marj.comments import edits, parse
 
 _AT = "2026-11-19T19:40:00Z"
 _RECORD = f'{{"id": "SleepRib", "author": "caleb.gregory", "at": "{_AT}", "body": "why?"}}'
@@ -34,13 +35,13 @@ def test_a_python_selection_grows_to_whole_lines_with_the_code_s_indent() -> Non
     assert edits.apply(text, result.edits) == textwrap.dedent(
         f"""\
         def f():
-            # [lma:SleepRib]
+            # [marj:SleepRib]
             if x:
                 return 1
-            # [/lma:SleepRib]
+            # [/marj:SleepRib]
             return 2
 
-        # [lma:threads]
+        # [marj:threads]
         # {_RECORD}
         """
     )
@@ -62,7 +63,7 @@ def test_a_linewise_python_selection_does_not_take_the_next_line() -> None:
     )
 
     assert edits.apply(text, result.edits).startswith(
-        "# [lma:SleepRib]\na = 1\nb = 2\n# [/lma:SleepRib]\nc = 3\n"
+        "# [marj:SleepRib]\na = 1\nb = 2\n# [/marj:SleepRib]\nc = 3\n"
     )
 
 
@@ -88,7 +89,7 @@ def test_a_python_selection_inside_a_docstring_grows_to_the_whole_string() -> No
     )
 
     assert edits.apply(text, result.edits).startswith(
-        'def f():\n    # [lma:K7]\n    """One.\n\n    Two.\n    """\n    # [/lma:K7]\n    return 1\n'
+        'def f():\n    # [marj:K7]\n    """One.\n\n    Two.\n    """\n    # [/marj:K7]\n    return 1\n'
     )
 
 
@@ -114,7 +115,7 @@ def test_the_line_after_a_shebang_can_be_anchored() -> None:
     )
 
     assert edits.apply(text, result.edits).startswith(
-        "#!/usr/bin/env python3\n# [lma:K7]\nprint(1)\n"
+        "#!/usr/bin/env python3\n# [marj:K7]\nprint(1)\n"
     )
 
 
@@ -146,8 +147,8 @@ def test_a_markdown_selection_is_wrapped_inline() -> None:
     )
 
     assert edits.apply(text, result.edits) == (
-        "We <!-- [lma:SleepRib] -->drop the row<!-- [/lma:SleepRib] --> here.\n"
-        f"\n<!-- [lma:threads]\n{_RECORD}\n-->\n"
+        "We <!--[marj:SleepRib]-->drop the row<!--[/marj:SleepRib]--> here.\n"
+        f"\n<!-- [marj:threads]\n{_RECORD}\n-->\n"
     )
 
 
@@ -179,7 +180,7 @@ def test_markers_around_a_fenced_block_take_their_own_lines() -> None:
 
     commented = edits.apply(text, result.edits)
     assert commented.startswith(
-        "Before.\n\n<!-- [lma:K7]: -->\n```py\nx = 1\n```\n<!-- [/lma:K7]: -->\nAfter.\n"
+        "Before.\n\n<!--[marj:K7]:-->\n```py\nx = 1\n```\n<!--[/marj:K7]:-->\nAfter.\n"
     )
     assert parse.parse(commented, "markdown").errors == ()
 
@@ -196,14 +197,80 @@ def test_a_second_thread_joins_the_existing_section() -> None:
     assert ([c.body for c in doc.comments], doc.errors) == (["one", "two"], ())
 
 
-def test_a_new_id_is_a_wordybin_name() -> None:
+def test_a_new_id_is_three_lowercase_letters_and_digits() -> None:
     result = edits.add_comment("a = 1\n", "python", 0, 0, author="a", body="b", at=_AT)
 
-    assert model.ID.fullmatch(result.comment_id)
+    assert re.fullmatch(r"[a-z0-9]{3}", result.comment_id)
+
+
+@pytest.mark.parametrize(
+    ("text", "selected", "expected"),
+    [
+        (
+            "We drop the row here.\n",
+            "the row",
+            "We drop <!--[marj:k7q]-->the row<!--[/marj:k7q]--> here.\n",
+        ),
+        (
+            "- drop the row\n",
+            "drop the row",
+            "- <wbr><!--[marj:k7q] wbr-->drop the row<!--[/marj:k7q]-->\n",
+        ),
+        (
+            "```py\nx = 1\n```\n",
+            "x = 1",
+            "<!--[marj:k7q]:-->\n```py\nx = 1\n```\n<!--[/marj:k7q]:-->\n",
+        ),
+    ],
+)
+def test_markdown_markers_are_written_with_the_marj_key_and_no_spaces(
+    text: str, selected: str, expected: str
+) -> None:
+    start = text.index(selected)
+
+    result = edits.add_comment(
+        text,
+        "markdown",
+        start,
+        start + len(selected),
+        author="a",
+        body="b",
+        at=_AT,
+        comment_id="k7q",
+    )
+
+    record = '{"id": "k7q", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
+    assert edits.apply(text, result.edits) == f"{expected}\n<!-- [marj:threads]\n{record}\n-->\n"
+
+
+def test_python_markers_and_the_threads_header_are_written_with_the_marj_key() -> None:
+    text = "x = 1\n"
+
+    result = edits.add_comment(text, "python", 0, 5, author="a", body="b", at=_AT, comment_id="k7q")
+
+    record = '{"id": "k7q", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
+    assert edits.apply(text, result.edits) == (
+        f"# [marj:k7q]\nx = 1\n# [/marj:k7q]\n\n# [marj:threads]\n# {record}\n"
+    )
+
+
+def test_a_comment_added_to_a_file_with_lma_markers_reads_beside_them() -> None:
+    text = (
+        "We <!-- [lma:SleepRib] -->drop<!-- [/lma:SleepRib] --> the row.\n"
+        f"\n<!-- [lma:threads]\n{_RECORD}\n-->\n"
+    )
+    start = text.index("the row")
+
+    result = edits.add_comment(
+        text, "markdown", start, start + len("the row"), author="a", body="b", at=_AT
+    )
+
+    doc = parse.parse(edits.apply(text, result.edits), "markdown")
+    assert ({a.id for a in doc.anchors}, doc.errors) == ({"SleepRib", result.comment_id}, ())
 
 
 def test_a_range_in_the_threads_section_is_refused() -> None:
-    text = f"a = 1\n\n# [lma:threads]\n# {_RECORD}\n"
+    text = f"a = 1\n\n# [marj:threads]\n# {_RECORD}\n"
 
     with pytest.raises(ValueError, match="not in the file's body"):
         edits.add_comment(text, "python", len(text) - 2, len(text) - 1, author="a", body="b")
@@ -222,7 +289,7 @@ def test_python_markers_never_land_inside_a_string_or_a_continued_line(text: str
     commented = edits.apply(text, result.edits)
     compile(commented, "<commented>", "exec")
     assert edits.strip(commented, "python") == text
-    assert commented.index("# [/lma:") < commented.index("after")
+    assert commented.index("# [/marj:") < commented.index("after")
 
 
 def test_an_encoding_line_after_a_unicode_separator_is_still_protected() -> None:
@@ -265,7 +332,7 @@ def test_a_point_inside_an_existing_marker_goes_after_it() -> None:
         text, "markdown", 2, 3, author="a", body="b", at=_AT, comment_id="Old"
     )
     commented = edits.apply(text, ranged.edits)
-    inside = commented.index("<!-- [lma:Old] -->") + 5
+    inside = commented.index("<!--[marj:Old]-->") + 5
 
     result = edits.add_comment(commented, "markdown", inside, inside, author="a", body="b", at=_AT)
 

@@ -66,11 +66,11 @@ vim.fn.writefile({
   "    return 1",
   "",
   "x = 2",
-  "# [lma:SleepRib]",
+  "# [marj:SleepRib]",
   "y = 3",
-  "# [/lma:SleepRib]",
+  "# [/marj:SleepRib]",
   "",
-  "# [lma:threads]",
+  "# [marj:threads]",
   '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why 3?\\nsecond line"}',
   '# {"id": "TinOwl", "re": "SleepRib", "span": [0, 3], "author": "BraveFig (Author)", "at": "2026-11-19T19:41:00Z", "body": "because"}',
 }, code)
@@ -122,7 +122,7 @@ vim.api.nvim_win_set_cursor(panel_win, { row, col })
 vim.api.nvim_feedkeys(vim.keycode("ll ccabout why<Esc>:w<CR>"), "x", false)
 check("reply with span written", wait(8000, function()
   return text(buf):find('"span": [0, 3]', 1, true) ~= nil and text(buf):find("about why", 1, true) ~= nil
-end), text(buf):match("# %[lma:threads%].*"))
+end), text(buf):match("# %[marj:threads%].*"))
 vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
 
 -- 5. resolve the thread under the cursor
@@ -191,8 +191,8 @@ for _, d in ipairs(require("marj.drafts").all()) do require("marj.drafts").remov
 -- 10. markdown: an inline marker hides in place; a buffer with its own comments keeps its key
 local md = work .. "/notes.md"
 vim.fn.writefile({
-  "# Notes", "", "some <!-- [lma:MossCap] -->words<!-- [/lma:MossCap] --> here", "",
-  "<!-- [lma:threads]", '{"id": "MossCap", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "hm"}', "-->",
+  "# Notes", "", "some <!--[marj:MossCap]-->words<!--[/marj:MossCap]--> here", "",
+  "<!-- [marj:threads]", '{"id": "MossCap", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "hm"}', "-->",
 }, md)
 vim.cmd("edit " .. md)
 local mdbuf = vim.api.nvim_get_current_buf()
@@ -270,14 +270,14 @@ for _, d in ipairs(drafts.all()) do drafts.remove(d) end
 local hidden = work .. "/hidden.py"
 vim.fn.writefile({
   'EXAMPLE = """',
-  "# [lma:Root]",
+  "# [marj:Root]",
   '"""',
-  "# [lma:Root]",
+  "# [marj:Root]",
   "x = 1",
-  "# [/lma:Root]",
-  "# [lma:Reply]",
+  "# [/marj:Root]",
+  "# [marj:Reply]",
   "",
-  "# [lma:threads]",
+  "# [marj:threads]",
   '# {"id": "Root", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}',
   '# {"id": "Reply", "re": "Root", "author": "BraveFig (Author)", "at": "2026-11-19T19:41:00Z", "body": "because"}',
 }, hidden)
@@ -324,10 +324,10 @@ vim.cmd("write")
 -- 16. a reply about part of a comment that has since changed waits for a new selection
 local spanned = work .. "/spanned.py"
 vim.fn.writefile({
-  "# [lma:Root]",
+  "# [marj:Root]",
   "x = 1",
   "",
-  "# [lma:threads]",
+  "# [marj:threads]",
   '# {"id": "Root", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "hello world"}',
 }, spanned)
 vim.cmd("edit " .. spanned)
@@ -435,7 +435,7 @@ require("marj").on_threads(nil, {
   uri = vim.uri_from_bufnr(stbuf), version = 1,
   threads = { {
     anchor = { start = { line = 1, character = 0 }, ["end"] = { line = 1, character = 5 } },
-    markers = { { range = { start = { line = 0, character = 0 }, ["end"] = { line = 1, character = 0 } }, text = "# [lma:Root]\n" } },
+    markers = { { range = { start = { line = 0, character = 0 }, ["end"] = { line = 1, character = 0 } }, text = "# [marj:Root]\n" } },
     comments = { { id = "Root", author = "Caleb Gregory", at = "2026-11-19T19:40:00Z", body = "why?", resolved = false, depth = 0, re = vim.NIL, span = vim.NIL } },
   } },
 }, { client_id = vim.lsp.get_clients({ bufnr = stbuf, name = "marj" })[1].id })
@@ -665,7 +665,7 @@ check("<leader>cm moves the thread to the selection", wait(8000, function() retu
 -- 31. moving a marker by hand: the client asks again, and the anchor follows the marker
 vim.cmd("write")
 local moved_id = state.get(fbuf).threads[1].root.id
-local opening = ("<!-- [lma:%s] -->"):format(moved_id)
+local opening = ("<!--[marj:%s]-->"):format(moved_id)
 local line = vim.api.nvim_buf_get_lines(fbuf, claim_row - 1, claim_row, false)[1]
 local hand_moved = opening .. line:gsub(vim.pesc(opening), "", 1)
 vim.api.nvim_buf_set_lines(fbuf, claim_row - 1, claim_row, false, { hand_moved })
@@ -1045,7 +1045,7 @@ check("so is one in wide characters, keeping some of its text", vim.fn.strdispla
 
 -- 52. ]u in the file says so when the only unread comments are in orphaned threads
 local orphan = work .. "/orphan.md"
-vim.fn.writefile({ "# Orphan", "", "nothing anchored here", "", "<!-- [lma:threads]",
+vim.fn.writefile({ "# Orphan", "", "nothing anchored here", "", "<!-- [marj:threads]",
   '{"id": "LoneOwl", "author": "Caleb Gregory", "at": "2026-11-21T19:40:00Z", "body": "where did it go?"}', "-->" }, orphan)
 vim.cmd("edit " .. orphan)
 local obuf = vim.api.nvim_get_current_buf()

@@ -16,8 +16,9 @@ if ty.TYPE_CHECKING:
 # A `<wbr>` is part of the marker after it only when that marker is an opening one that
 # says so (` wbr`), so a `<wbr>` someone wrote stays theirs: see `_WBR`.
 _MARKER: ty.Final = re.compile(
-    r"(?:<wbr>(?=<!--[ \t]*\[lma:[A-Za-z][\w-]*\][ \t]+wbr[ \t]*-->))?"
-    r"<!--[ \t]*\[(?P<close>/)?lma:(?P<id>[A-Za-z][\w-]*)\](?P<own_line>:)?(?:[ \t]+wbr)?[ \t]*-->"
+    rf"(?P<wbr><wbr>(?=<!--[ \t]*\[{model.KEYS}:{model.ID_PATTERN}\][ \t]+wbr[ \t]*-->))?"
+    rf"<!--[ \t]*\[(?P<close>/)?{model.KEYS}:(?P<id>{model.ID_PATTERN})\](?P<own_line>:)?"
+    r"(?:[ \t]+wbr)?[ \t]*-->"
 )
 # A workaround. CommonMark reads a line whose text starts with `<!--` as an HTML block,
 # not as Markdown, even when the text is a list item's or a block quote's, or a line in
@@ -25,12 +26,12 @@ _MARKER: ty.Final = re.compile(
 # Markdown raw, or break up its list or paragraph. `<wbr>` (a "word break opportunity", an
 # empty void element) renders nothing, and a line that starts with it is ordinary text.
 # So where a comment starts a list item's, a quote's or a paragraph line's text, its
-# opening marker is written `<wbr><!-- [lma:X] wbr -->`: the ` wbr` says the `<wbr>` is
+# opening marker is written `<wbr><!--[marj:X] wbr-->`: the ` wbr` says the `<wbr>` is
 # the marker's, so it goes when the marker does, and a `<wbr>` a person wrote never does.
 # A heading's text and a table cell are inline already and need none.
 # docs/marj.md, under Anchors, has the rules.
 _WBR: ty.Final = "<wbr>"
-_SECTION: ty.Final = re.compile(r"^<!-- \[lma:threads\]\r?$", re.M)
+_SECTION: ty.Final = re.compile(rf"^<!-- \[{model.KEYS}:{model.SECTION_NAME}\]\r?$", re.M)
 _SECTION_END: ty.Final = "-->"
 _CODE_SPAN: ty.Final = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
 # a leading byte order mark, then `---` to the next `---` or `...` line, which may be the
@@ -125,7 +126,17 @@ def encode_record(json_line: str, newline: str) -> str:
 
 
 def new_section(record_line: str, newline: str) -> str:
-    return f"{newline}<!-- [lma:{model.SECTION_NAME}]{newline}{record_line}-->{newline}"
+    return f"{newline}<!-- {model.SECTION_HEADER}{newline}{record_line}-->{newline}"
+
+
+def spell_marker(match: re.Match[str], comment_id: str) -> str:
+    """The marker `match` found, spelled as we write it today, for `comment_id`: an `lma:`
+    marker, or one with spaces inside its HTML comment, comes back as a `marj:` one with
+    none, in the same form (closing, alone on its line, with the `<wbr>` workaround)."""
+    if match.group("wbr"):
+        return _opening_with_wbr(comment_id)
+    closing, own_line = bool(match.group("close")), bool(match.group("own_line"))
+    return _marker(comment_id, closing=closing, own_line=own_line)
 
 
 def place_anchor(
@@ -162,7 +173,7 @@ def _placed(
     if not end_region:
         end = _closing_spot(text, end, structure)
 
-    opening_line = f"<!-- [lma:{comment_id}]: -->{newline}"
+    opening_line = f"{_marker(comment_id, own_line=True)}{newline}"
     if start_region and start_region.block:
         opening = model.Edit(start, start, _indent_of(text, start, structure) + opening_line)
     elif _is_marker_only_line(text, start):
@@ -171,7 +182,7 @@ def _placed(
     else:
         opening = _opening_inline(text, start, comment_id, structure)
 
-    closing_line = f"<!-- [/lma:{comment_id}]: -->"
+    closing_line = _marker(comment_id, closing=True, own_line=True)
     if text.count("\n", 0, end) in structure.textless:
         # trailing text would make the rule a paragraph or the underline part of one
         after = text.find("\n", end)
@@ -190,7 +201,15 @@ def _placed(
     if _is_marker_only_line(text, end):
         line_start = text.rfind("\n", 0, end) + 1
         return [opening, model.Edit(line_start, line_start, f"{closing_line}{newline}")]
-    return [opening, model.Edit(end, end, f"<!-- [/lma:{comment_id}] -->")]
+    return [opening, model.Edit(end, end, _marker(comment_id, closing=True))]
+
+
+def _marker(comment_id: str, *, closing: bool = False, own_line: bool = False) -> str:
+    return f"<!--[{'/' if closing else ''}{model.KEY}:{comment_id}]{':' if own_line else ''}-->"
+
+
+def _opening_with_wbr(comment_id: str) -> str:
+    return f"{_WBR}<!--[{model.KEY}:{comment_id}] wbr-->"
 
 
 def _without_code_before(text: str, end: int, blocks: list[model.CodeRegion]) -> str:
@@ -520,7 +539,7 @@ def _point(
     """A point at or inside a fenced block goes on its own line before the fence, and one
     inside a code span goes before the span. A point on a line with no text but markers
     takes a line of its own; anywhere else it sits inline, outside any marker."""
-    own_line = f"<!-- [lma:{comment_id}]: -->{newline}"
+    own_line = f"{_marker(comment_id, own_line=True)}{newline}"
     block = next((r for r in regions if r.block and r.start <= position <= r.end), None)
     if block is not None:
         indent = _indent_of(text, block.start, structure)
@@ -568,13 +587,13 @@ def _opening_inline(text: str, position: int, comment_id: str, structure: _Struc
     comment starts at or before it: there as it is in an ATX heading or a table row's
     first cell, and with the `<wbr>` workaround in front (see `_WBR`) in a list item's,
     a block quote's or a paragraph's line, so the line's text doesn't start with `<!--`."""
-    marker = f"<!-- [lma:{comment_id}] -->"
+    marker = _marker(comment_id)
     own = structure.text.get(text.count("\n", 0, position))
     if own is None or position > own.start:
         return model.Edit(position, position, marker)
     if own.inline:
         return model.Edit(own.start, own.start, marker)
-    return model.Edit(own.start, own.start, f"{_WBR}<!-- [lma:{comment_id}] wbr -->")
+    return model.Edit(own.start, own.start, _opening_with_wbr(comment_id))
 
 
 def _out_of_markers(position: int, existing: tuple[model.Marker, ...]) -> int:

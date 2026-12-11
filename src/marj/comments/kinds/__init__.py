@@ -31,6 +31,10 @@ class Kind(ty.Protocol):
         """What removing this match removes, or None when the match isn't a marker."""
         ...
 
+    def spell_marker(self, match: re.Match[str], comment_id: str) -> str:
+        """The marker a `marker_pattern` match found, as we write it now, for `comment_id`."""
+        ...
+
     def point_end(self, text: str, start: int, body_end: int) -> int:
         """The end of the text a point anchor starting at `start` covers."""
         ...

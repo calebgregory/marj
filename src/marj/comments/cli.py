@@ -13,13 +13,18 @@ the buffer. Otherwise the command reads and writes the file.
     marj comments reply <path> --re <id> --as <name> <body | ->
     marj comments resolve <path> <id> --as <name>
     marj comments strip <path>
+
+`marj migrate <paths>` rewrites files an earlier marj or pith wrote in today's spelling.
 """
 
 import argparse
+import functools
+import os
 import pathlib
 import sqlite3
 import sys
 import typing as ty
+from collections import abc
 
 from .. import file, host, location, signature
 from ..lsp import registry
@@ -289,6 +294,90 @@ def _open_buffers(target: pathlib.Path) -> list[_Buffer]:
             buffers.append(_Buffer(server, text, state))
     order = {"diverged": 0, "unsaved": 1}
     return sorted(buffers, key=lambda b: order.get(b.state, 2))
+
+
+# directories `marj migrate` doesn't walk into below a path it was given
+_NOT_WALKED: ty.Final = frozenset({"node_modules", "__pycache__"})
+
+
+def _yield_migratable(paths: list[pathlib.Path]) -> abc.Iterator[pathlib.Path]:
+    """Each Python and Markdown file a path names or holds, resolved, once. Below a
+    directory we skip hidden directories (`.git`, `.venv`) and `_NOT_WALKED`."""
+    seen: set[pathlib.Path] = set()
+    for path in paths:
+        for candidate in _yield_files_below(path) if path.is_dir() else [path]:
+            target = candidate.resolve()
+            if model.file_kind(str(target)) is not None and target not in seen:
+                seen.add(target)
+                yield target
+
+
+def _yield_files_below(directory: pathlib.Path) -> abc.Iterator[pathlib.Path]:
+    for root, dirs, names in os.walk(directory):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in _NOT_WALKED)
+        for name in sorted(names):
+            yield pathlib.Path(root) / name
+
+
+def _migrate(a: argparse.Namespace) -> int:
+    """Rewrite each file in today's spelling, under the file's lock. A file open in an
+    editor with unsaved changes is skipped: the editor would keep its own copy, with the
+    old ids. An editor with the file open and saved reloads it."""
+    missing = [p for p in a.paths if not p.exists()]
+    if missing:
+        raise _Refused(f"no such file or directory: {', '.join(map(str, missing))}")
+    code = 0
+    for target in _yield_migratable(a.paths):
+        try:
+            text = _read(target)
+            if edits.migrate(text, _kind(target)).text == text:
+                continue
+            if any(b.state != "clean" for b in _open_buffers(target)):
+                raise _Refused("an editor has unsaved changes to it; save them, then migrate it")
+            if a.dry_run:
+                print(f"{target}: would migrate")
+                continue
+
+            migrated = _rewrite(target, functools.partial(_migrated, kind=_kind(target)))
+            try:
+                notice.renamed(target, migrated.new_by_old)
+            except (sqlite3.Error, OSError) as error:
+                print(f"{target}: migrated, but its inbox rows weren't: {error}", file=sys.stderr)
+            print(f"{target}: migrated, {len(migrated.new_by_old)} id(s) renamed")
+        except (_Refused, ValueError, registry.Unreachable) as refusal:
+            print(f"{target}: {refusal}", file=sys.stderr)
+            code = 2
+    return code
+
+
+def _migrated(text: str, *, kind: model.FileKind) -> tuple[str, edits.Migrated]:
+    migrated = edits.migrate(text, kind)
+    return migrated.text, migrated
+
+
+def _run_migrate(a: argparse.Namespace) -> ty.NoReturn:
+    try:
+        code = _migrate(a)
+    except _Refused as refusal:
+        print(refusal, file=sys.stderr)
+        code = 2
+    sys.exit(code)
+
+
+def setup_migrate_parser(subparsers: argparse._SubParsersAction) -> None:
+    ap = subparsers.add_parser(
+        "migrate",
+        help="rewrite files an earlier marj or pith wrote in today's markers and ids",
+        description="Rewrite each Python and Markdown file the paths name or hold: `[lma:…]`"
+        " markers become `[marj:…]` ones, ids become three lowercase letters and digits, and"
+        " the threads section's header becomes `[marj:threads]`. Files already migrated, and"
+        " files without comments, stay as they are.",
+    )
+    ap.add_argument("paths", nargs="+", type=pathlib.Path, help="files, or directories to walk")
+    ap.add_argument(
+        "--dry-run", action="store_true", help="print the files that would change; change none"
+    )
+    ap.set_defaults(func=_run_migrate)
 
 
 def _run(a: argparse.Namespace) -> ty.NoReturn:

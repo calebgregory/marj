@@ -6,6 +6,7 @@ everything else is still returned. Markers inside Python strings and Markdown co
 text, not markers.
 """
 
+import re
 from collections import abc
 
 from . import kinds, lines, markers, model, records
@@ -16,7 +17,7 @@ def parse(text: str, kind: model.FileKind) -> model.Document:
     found_section, record_lines, section_errors = file_kind.find_section(text)
     comments, resolutions, record_errors = records.read(record_lines)
     body_end = found_section.start if found_section else len(text)
-    body_scan = lines.masked(text[:body_end], file_kind.code_regions(text[:body_end]))
+    body_scan = _body_scan(text, body_end, file_kind)
     found_markers = markers.find(text, body_scan, file_kind)
     anchors, anchor_errors = markers.pair(text, found_markers, body_end, file_kind)
     unclosed_string = file_kind.unclosed_string(text[:body_end])
@@ -47,6 +48,24 @@ def parse(text: str, kind: model.FileKind) -> model.Document:
         newline=model.newline_of(text),
         unclosed_string=unclosed_string,
     )
+
+
+def marker_matches(text: str, kind: model.FileKind) -> list[tuple[re.Match[str], tuple[int, int]]]:
+    """Each marker's match, with offsets into `text`, and its carrier: what `parse` reads
+    as `Document.markers`, for an edit that rewrites markers in place."""
+    file_kind = kinds.get(kind)
+    found_section, _, _ = file_kind.find_section(text)
+    body_end = found_section.start if found_section else len(text)
+    return list(markers.yield_matches(text, _body_scan(text, body_end, file_kind), file_kind))
+
+
+def record_lines(text: str, kind: model.FileKind) -> list[records.RecordLine]:
+    """The threads section's record lines, as `parse` reads them."""
+    return kinds.get(kind).find_section(text)[1]
+
+
+def _body_scan(text: str, body_end: int, file_kind: kinds.Kind) -> str:
+    return lines.masked(text[:body_end], file_kind.code_regions(text[:body_end]))
 
 
 def _link_error(offset: int, message: str) -> model.ParseError:

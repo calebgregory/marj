@@ -8,10 +8,18 @@ import typing as ty
 FileKind = ty.Literal["python", "markdown"]
 
 
-ID: ty.Final = re.compile(r"[A-Za-z][\w-]*")
+# A comment's id. marj writes 3 lowercase letters and digits (`edits.new_id`); we read any
+# word, so the ids an earlier marj wrote (`SleepRib`) still work.
+ID_PATTERN: ty.Final = r"[A-Za-z0-9][\w-]*"
+ID: ty.Final = re.compile(ID_PATTERN)
 
+# The key in a marker and the threads section's header: `[marj:k7q]`, `[marj:threads]`. We
+# read `lma:`, which an earlier marj wrote, until `marj migrate` has rewritten such files.
+KEY: ty.Final = "marj"
+KEYS: ty.Final = r"(?:marj|lma)"
 
 SECTION_NAME: ty.Final = "threads"
+SECTION_HEADER: ty.Final = f"[{KEY}:{SECTION_NAME}]"
 
 
 _KIND_BY_SUFFIX: ty.Final[dict[str, FileKind]] = {
@@ -51,7 +59,7 @@ class ParseError(ty.NamedTuple):
 
 
 class Marker(ty.NamedTuple):
-    """One `[lma:id]` or `[/lma:id]`, and the text that removing it removes (see
+    """One `[marj:id]` or `[/marj:id]`, and the text that removing it removes (see
     `_carrier`)."""
 
     id: str

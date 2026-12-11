@@ -218,6 +218,7 @@ def _refresh(ls: CommentsServer, uri: str) -> None:
     sync.note(ls, document)
     key = documents.key(document.uri)
     doc = parse.parse(document.source, kind)
+    _repair_shared_ids(ls, document, kind, doc)
     codec = documents.codec(ls, document.source)
     ls.text_document_publish_diagnostics(
         types.PublishDiagnosticsParams(
@@ -234,6 +235,42 @@ def _refresh(ls: CommentsServer, uri: str) -> None:
             ),
         )
     ls.changed.setdefault(key, asyncio.Event()).set()
+
+
+def _repair_shared_ids(
+    ls: CommentsServer, document: documents.TextDocument, kind: model.FileKind, doc: model.Document
+) -> None:
+    """When a change leaves two different comments with one id, as when a sync brings in
+    comments someone made apart, give one of them a new id (`edits.repair_duplicate_ids`),
+    as an edit to the buffer, which the editor saves when it saves the buffer. Nothing is
+    asked of the person. The repair goes by the document's text as it last was with every
+    id its own, so a document that opened with an id shared already keeps its error."""
+    key = documents.key(document.uri)
+    ids_shared = len({c.id for c in doc.comments}) < len(doc.comments)
+    if not ids_shared:
+        ls.unshared_text[key] = document.source
+        return
+    before = ls.unshared_text.get(key)
+    pending = ls.repairing.get(key)
+    if before is None or (pending is not None and pending[0] is document):
+        return
+    if not edits.repair_duplicate_ids(document.source, kind, before):
+        return
+
+    def change(text: str, kind: model.FileKind, _: str | None) -> editing.Change:
+        repaired = lambda now: not edits.repair_duplicate_ids(now, kind, before)  # noqa: E731
+        return editing.Change(edits.repair_duplicate_ids(text, kind, before), None, repaired)
+
+    async def repair() -> None:
+        try:
+            await editing.apply(ls, document, change)
+        except Refused as refusal:
+            _LOG.warning("couldn't give a comment in %s a new id: %s", document.uri, refusal)
+        finally:
+            if ls.repairing.get(key, (None,))[0] is document:
+                del ls.repairing[key]
+
+    ls.repairing[key] = (document, asyncio.get_running_loop().create_task(repair()))
 
 
 class _CommandRefused(JsonRpcException):

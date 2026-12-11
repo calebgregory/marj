@@ -50,7 +50,7 @@ def test_a_point_in_an_empty_file_strips_to_nothing(kind: model.FileKind) -> Non
 
 def test_a_marker_whose_pair_is_missing_is_stripped_too() -> None:
     record = '# {"id": "Root", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
-    text = f"# [/lma:Root]\nx = 1\n\n# [lma:threads]\n{record}\n"
+    text = f"# [/marj:Root]\nx = 1\n\n# [marj:threads]\n{record}\n"
 
     result = edits.strip(text, "python")
 
@@ -58,7 +58,7 @@ def test_a_marker_whose_pair_is_missing_is_stripped_too() -> None:
 
 
 def test_a_marker_with_no_comment_in_the_file_is_left_alone() -> None:
-    text = "# [lma:Example]\nx = 1\n"
+    text = "# [marj:Example]\nx = 1\n"
 
     result = edits.strip(text, "python")
 
@@ -68,8 +68,8 @@ def test_a_marker_with_no_comment_in_the_file_is_left_alone() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        ">     <!-- [lma:Example] -->\n>     verbatim\n",
-        "- ~~~md\n  <!-- [lma:Example] -->\n  ~~~\n",
+        ">     <!--[marj:Example]-->\n>     verbatim\n",
+        "- ~~~md\n  <!--[marj:Example]-->\n  ~~~\n",
     ],
 )
 def test_examples_in_containers_our_masking_misreads_stay(text: str) -> None:
@@ -79,7 +79,7 @@ def test_examples_in_containers_our_masking_misreads_stay(text: str) -> None:
 
 
 def test_a_threads_header_inside_a_string_is_left_alone() -> None:
-    text = 'value = """\n# [lma:threads]\nkeep me\n"""\nprint(value)\n'
+    text = 'value = """\n# [marj:threads]\nkeep me\n"""\nprint(value)\n'
 
     result = edits.strip(text, "python")
 
@@ -96,7 +96,7 @@ def test_text_after_a_markdown_threads_section_is_kept() -> None:
 
 
 def test_a_markdown_section_without_its_closing_is_refused() -> None:
-    text = '<!-- [lma:K7] -->x\n\n<!-- [lma:threads]\n{"id": "K7"}\n'
+    text = '<!--[marj:K7]-->x\n\n<!-- [marj:threads]\n{"id": "K7"}\n'
 
     with pytest.raises(ValueError, match="no closing -->"):
         edits.strip(text, "markdown")
@@ -131,7 +131,7 @@ def test_a_point_at_the_end_of_a_python_range_strips_to_the_file_with_a_final_ne
 
 
 def test_markers_on_unicode_separated_lines_inside_a_string_stay() -> None:
-    text = f'# has{chr(0x2028)}separator\nx = """\n    # [lma:Literal]\n"""\nprint(x)\n'
+    text = f'# has{chr(0x2028)}separator\nx = """\n    # [marj:Literal]\n"""\nprint(x)\n'
 
     result = edits.strip(text, "python")
 
@@ -139,7 +139,7 @@ def test_markers_on_unicode_separated_lines_inside_a_string_stay() -> None:
 
 
 def test_a_python_file_with_an_unclosed_string_is_refused() -> None:
-    text = 'x = """\n# [lma:threads]\n# keep me\n'
+    text = 'x = """\n# [marj:threads]\n# keep me\n'
 
     with pytest.raises(ValueError, match="never closed"):
         edits.strip(text, "python")
@@ -198,7 +198,7 @@ def test_a_marker_keeps_its_removal_rule_after_the_text_beside_it_is_deleted() -
 
 
 def test_an_own_line_marker_with_text_beside_it_removes_only_itself() -> None:
-    text = '<!-- [lma:K7]: -->typed here\n\n<!-- [lma:threads]\n{"id": "K7", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}\n-->\n'
+    text = '<!--[marj:K7]:-->typed here\n\n<!-- [marj:threads]\n{"id": "K7", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}\n-->\n'
 
     result = edits.strip(text, "markdown")
 
@@ -208,9 +208,9 @@ def test_an_own_line_marker_with_text_beside_it_removes_only_itself() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "> ```md\n> <!-- [lma:threads]\n> keep me\n> -->\n> ```\n",
-        "    <!-- [lma:threads]\n    keep me\n    -->\n",
-        "# [lma:threads] in a sentence\n# keep me\n",
+        "> ```md\n> <!-- [marj:threads]\n> keep me\n> -->\n> ```\n",
+        "    <!-- [marj:threads]\n    keep me\n    -->\n",
+        "# [marj:threads] in a sentence\n# keep me\n",
     ],
 )
 def test_a_threads_header_that_isn_t_a_whole_line_at_column_zero_is_text(text: str) -> None:
@@ -220,14 +220,14 @@ def test_a_threads_header_that_isn_t_a_whole_line_at_column_zero_is_text(text: s
 
 
 def test_a_section_with_a_line_that_isn_t_a_record_is_refused() -> None:
-    text = "x = 1\n\n# [lma:threads]\n# not a record\n"
+    text = "x = 1\n\n# [marj:threads]\n# not a record\n"
 
     with pytest.raises(ValueError, match="isn't a record"):
         edits.strip(text, "python")
 
 
 def test_a_python_comment_after_a_string_s_closing_quotes_is_not_a_marker() -> None:
-    text = 'value = """\nkeep me\n""" # [lma:Example]\nprint(value)\n'
+    text = 'value = """\nkeep me\n""" # [marj:Example]\nprint(value)\n'
 
     result = edits.strip(text, "python")
 
@@ -237,8 +237,8 @@ def test_a_python_comment_after_a_string_s_closing_quotes_is_not_a_marker() -> N
 @pytest.mark.parametrize(
     "text",
     [
-        "    <!-- [lma:Example]: -->\n    plain literal\n",
-        "> ~~~md\n> <!-- [lma:Example] -->\n> ~~~\n",
+        "    <!--[marj:Example]:-->\n    plain literal\n",
+        "> ~~~md\n> <!--[marj:Example]-->\n> ~~~\n",
     ],
 )
 def test_markdown_marker_examples_in_code_blocks_stay(text: str) -> None:
@@ -249,7 +249,7 @@ def test_markdown_marker_examples_in_code_blocks_stay(text: str) -> None:
 
 def test_a_list_item_s_indented_continuation_is_not_code() -> None:
     record = '{"id": "K7", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
-    text = f"- item\n\n    more <!-- [lma:K7] -->text\n\n<!-- [lma:threads]\n{record}\n-->\n"
+    text = f"- item\n\n    more <!--[marj:K7]-->text\n\n<!-- [marj:threads]\n{record}\n-->\n"
 
     result = edits.strip(text, "markdown")
 
@@ -272,7 +272,7 @@ def test_a_range_ending_on_an_own_line_marker_keeps_it_on_its_line() -> None:
 
 
 def test_any_unreadable_record_stops_strip() -> None:
-    text = '<!-- [lma:Root] -->x\n\n<!-- [lma:threads]\n{"id": "Root", "author": "a", "at": "2026-11-19T20:00:00Z"}\n-->\n'
+    text = '<!--[marj:Root]-->x\n\n<!-- [marj:threads]\n{"id": "Root", "author": "a", "at": "2026-11-19T20:00:00Z"}\n-->\n'
 
     with pytest.raises(ValueError, match="isn't a record"):
         edits.strip(text, "markdown")
@@ -284,13 +284,13 @@ def test_a_reply_s_id_doesn_t_own_a_marker() -> None:
         '{"id": "Example", "re": "Root", "author": "a", "at": "2026-11-19T19:41:00Z", "body": "c"}'
     )
     text = (
-        "<!-- [lma:Root] -->Review.\n\n>     <!-- [lma:Example] -->\n>     literal\n"
-        f"\n<!-- [lma:threads]\n{root}\n{reply}\n-->\n"
+        "<!--[marj:Root]-->Review.\n\n>     <!--[marj:Example]-->\n>     literal\n"
+        f"\n<!-- [marj:threads]\n{root}\n{reply}\n-->\n"
     )
 
     result = edits.strip(text, "markdown")
 
-    assert result == "Review.\n\n>     <!-- [lma:Example] -->\n>     literal\n"
+    assert result == "Review.\n\n>     <!--[marj:Example]-->\n>     literal\n"
 
 
 def test_an_id_with_two_openings_is_refused() -> None:
@@ -300,7 +300,7 @@ def test_an_id_with_two_openings_is_refused() -> None:
     commented = edits.apply("Review this.\n", added.edits)
     section = parse.parse(commented, "markdown").section
     assert section is not None
-    second = "\n<!-- [lma:Example] -->again\n"
+    second = "\n<!--[marj:Example]-->again\n"
     commented = commented[: section.start] + second + commented[section.start :]
 
     with pytest.raises(ValueError, match="more than one opening"):
@@ -311,7 +311,7 @@ def test_a_closing_marker_before_its_opening_one_is_refused() -> None:
     added = edits.add_comment(
         "Review this.\n", "markdown", 0, 0, author="a", body="b", at=_AT, comment_id="Root"
     )
-    commented = "<!-- [/lma:Root] -->text\n\n" + edits.apply("Review this.\n", added.edits)
+    commented = "<!--[/marj:Root]-->text\n\n" + edits.apply("Review this.\n", added.edits)
 
     with pytest.raises(ValueError, match="closes before it opens"):
         edits.strip(commented, "markdown")
@@ -324,7 +324,7 @@ def test_empty_lines_a_formatter_added_above_the_section_go_with_it(ending: str)
     original = f"def f():{ending}    return 1{ending}"
     added = edits.add_comment(original, "python", 0, 0, author="Sam", body="why", comment_id="Root")
     commented = edits.apply(original, added.edits)
-    header = f"{ending}# [lma:threads]"
+    header = f"{ending}# [marj:threads]"
     formatted = commented.replace(header, ending + header, 1)
 
     result = edits.strip(formatted, "python")

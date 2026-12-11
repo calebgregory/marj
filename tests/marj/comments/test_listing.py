@@ -73,8 +73,8 @@ def test_a_resolved_thread_is_shown_only_when_asked() -> None:
 
 def test_an_orphan_says_its_anchor_is_gone() -> None:
     text = _commented(_CODE, 12, 12)
-    text = "".join(line for line in text.splitlines(keepends=True) if "[lma:Root]" not in line)
-    text = text.replace("# [/lma:Root]\n", "")
+    text = "".join(line for line in text.splitlines(keepends=True) if "[marj:Root]" not in line)
+    text = text.replace("# [/marj:Root]\n", "")
 
     shown = listing.render(text, parse.parse(text, "python"))
 
@@ -101,6 +101,6 @@ def test_thread_line_is_where_the_thread_holding_a_reply_is_anchored() -> None:
 
 def test_an_orphan_thread_has_no_line() -> None:
     text = _commented(_CODE, 12, len(_CODE))
-    orphaned = text.replace("# [lma:Root]\n", "").replace("# [/lma:Root]\n", "")
+    orphaned = text.replace("# [marj:Root]\n", "").replace("# [/marj:Root]\n", "")
 
     assert listing.thread_line(orphaned, parse.parse(orphaned, "python"), "Root") is None

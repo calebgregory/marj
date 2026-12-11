@@ -94,7 +94,7 @@ def test_deleting_the_last_comment_refuses_a_section_with_a_line_it_cannot_read(
 
 def test_deleting_a_thread_with_a_second_opening_marker_is_refused() -> None:
     text = _two_threads()
-    text = text.replace("x = 1\n", "x = 1\n# [lma:Root]\n", 1)
+    text = text.replace("x = 1\n", "x = 1\n# [marj:Root]\n", 1)
 
     with pytest.raises(ValueError, match="more than one opening"):
         edits.delete(text, "python", "Root")

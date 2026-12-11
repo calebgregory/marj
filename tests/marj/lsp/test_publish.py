@@ -5,11 +5,11 @@ from marj.comments import parse
 from marj.lsp import positions, publish
 
 _FILE = (
-    "# [lma:SleepRib]\n"
+    "# [marj:SleepRib]\n"
     "x = 1\n"
-    "# [/lma:SleepRib]\n"
+    "# [/marj:SleepRib]\n"
     "\n"
-    "# [lma:threads]\n"
+    "# [marj:threads]\n"
     '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?\\nmore"}\n'
     '# {"id": "TinOwl", "re": "SleepRib", "author": "BraveFig (Author)", "at": "2026-11-19T19:41:00Z", "body": "because"}\n'
     '# {"id": "MossCap", "re": "TinOwl", "author": "Caleb Gregory", "at": "2026-11-19T19:42:00Z", "body": "ok"}\n'
@@ -45,7 +45,7 @@ def test_a_hint_at_the_anchor_gives_the_first_line_and_the_reply_count() -> None
 
 
 def test_a_format_error_is_an_error_diagnostic() -> None:
-    text = "x = 1\n\n# [lma:threads]\n# not json\n"
+    text = "x = 1\n\n# [marj:threads]\n# not json\n"
     doc = parse.parse(text, "python")
 
     [error] = publish.diagnostics(doc, positions.Codec(text))
@@ -67,7 +67,7 @@ def test_a_new_resolution_or_a_lost_anchor_changes_the_threads_key() -> None:
         _FILE
         + '# {"resolves": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T20:00:00Z"}\n'
     )
-    unanchored = _FILE.replace("# [lma:SleepRib]\n", "").replace("# [/lma:SleepRib]\n", "")
+    unanchored = _FILE.replace("# [marj:SleepRib]\n", "").replace("# [/marj:SleepRib]\n", "")
     key = publish.threads_key(parse.parse(_FILE, "python"), _FILE)
 
     assert publish.threads_key(parse.parse(resolved, "python"), resolved) != key
@@ -78,17 +78,17 @@ def test_a_new_resolution_or_a_lost_anchor_changes_the_threads_key() -> None:
     ("before", "after"),
     [
         # a closing marker added to a point makes it a range
-        ("<!-- [lma:Point] -->words\n", "<!-- [lma:Point] -->words<!-- [/lma:Point] -->\n"),
+        ("<!--[marj:Point]-->words\n", "<!--[marj:Point]-->words<!--[/marj:Point]-->\n"),
         # respelled for its own line, a marker carries its line
         (
-            "<!-- [lma:Own] -->\n```\nx\n```\n",
-            "<!-- [lma:Own]: -->\n```\nx\n```\n",
+            "<!--[marj:Own]-->\n```\nx\n```\n",
+            "<!--[marj:Own]:-->\n```\nx\n```\n",
         ),
     ],
 )
 def test_a_change_to_an_anchor_s_markers_changes_the_threads_key(before: str, after: str) -> None:
     comment_id = "Point" if "Point" in before else "Own"
-    section = f'\n<!-- [lma:threads]\n{{"id": "{comment_id}", "author": "A", "at": "2026-11-19T19:40:00Z", "body": "b"}}\n-->\n'
+    section = f'\n<!-- [marj:threads]\n{{"id": "{comment_id}", "author": "A", "at": "2026-11-19T19:40:00Z", "body": "b"}}\n-->\n'
     before, after = before + section, after + section
 
     assert publish.threads_key(parse.parse(after, "markdown"), after) != publish.threads_key(
@@ -99,14 +99,14 @@ def test_a_change_to_an_anchor_s_markers_changes_the_threads_key(before: str, af
 def test_a_thread_names_only_its_own_markers() -> None:
     text = (
         'EXAMPLE = """\n'
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         '"""\n'
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
-        "# [/lma:SleepRib]\n"
-        "# [lma:TinOwl]\n"
+        "# [/marj:SleepRib]\n"
+        "# [marj:TinOwl]\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
         '# {"id": "TinOwl", "re": "SleepRib", "author": "BraveFig (Author)", "at": "2026-11-19T19:41:00Z", "body": "because"}\n'
     )
@@ -119,10 +119,10 @@ def test_a_thread_names_only_its_own_markers() -> None:
     assert thread["markers"] == [
         {
             "range": {"start": {"line": 3, "character": 0}, "end": {"line": 4, "character": 0}},
-            "text": "# [lma:SleepRib]\n",
+            "text": "# [marj:SleepRib]\n",
         },
         {
             "range": {"start": {"line": 5, "character": 0}, "end": {"line": 6, "character": 0}},
-            "text": "# [/lma:SleepRib]\n",
+            "text": "# [/marj:SleepRib]\n",
         },
     ]

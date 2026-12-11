@@ -2,7 +2,7 @@ from marj.comments import parse, threads
 
 
 def _text(*records: str) -> str:
-    return "# [lma:Root]\nx = 1\n\n# [lma:threads]\n" + "".join(f"# {r}\n" for r in records)
+    return "# [marj:Root]\nx = 1\n\n# [marj:threads]\n" + "".join(f"# {r}\n" for r in records)
 
 
 def _comment(

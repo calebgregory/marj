@@ -9,7 +9,6 @@ dependencies = [
     "lsprotocol>=2025.0.0",
     "markdown-it-py>=3",
     "pygls>=2.1",
-    "wordybin==0.2.0",
 ]
 
 [project.urls]

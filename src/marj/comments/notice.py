@@ -313,6 +313,16 @@ def seen(path: pathlib.Path, comment_ids: ty.Iterable[str]) -> None:
                 _pending(conn, lemon, resolved)
 
 
+def renamed(path: pathlib.Path, new_by_old: abc.Mapping[str, str]) -> None:
+    """The comments in `path` have new ids (`marj migrate`): their unread rows follow them."""
+    resolved = str(path.resolve())
+    with _writing() as conn:
+        conn.executemany(
+            "UPDATE unread SET comment = ? WHERE path = ? AND comment = ?",
+            [(new, resolved, old) for old, new in new_by_old.items()],
+        )
+
+
 def comment_ids(text: str, kind: model.FileKind) -> set[str] | None:
     """The comments *text* holds, or None when its threads can't be read whole, since a
     comment missing from a partial read may only be unreadable."""

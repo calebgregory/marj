@@ -73,8 +73,9 @@ marj calls `lemonaid` on `PATH` (`MARJ_LEMONAID` names another command).
 
 - pith's rows for unread replies in lemonaid's inbox (`↳ 💬 <file> · N unread`) don't clear themselves: marj shows its own rows for new replies. Dismissing an old row can mark the replies it shows read, so read the replies you want to keep track of in your editor first, then dismiss the row.
 - Reinstall the review-guide skill (`lemonaid skills install review-guide`), so it says `marj comments`.
+- Rewrite the files that hold pith's comments in marj's spelling, with `marj migrate <paths>` (files, or directories to walk; `--dry-run` names the files it would change). It gives every comment a short id (`<!-- [lma:SleepRib] -->` becomes `<!--[marj:k7q]-->`), so tell any lemon that is watching one of those files, since the ids it knows are gone. Commit or save the files first: it skips a file an editor holds with unsaved changes, and you can review its changes with `git diff`.
 
-The comment format is unchanged, so files with pith's comments read the same.
+marj reads pith's spelling, `lma:`, for one more release, so a file the migration missed still works until then.
 
 ## Developing
 

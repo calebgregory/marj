@@ -13,7 +13,7 @@ def _comment(
 
 def test_roots_follow_their_anchors_and_orphans_come_last() -> None:
     text = (
-        "# [lma:Second]\nx = 1\n# [lma:First]\ny = 2\n\n# [lma:threads]\n"
+        "# [marj:Second]\nx = 1\n# [marj:First]\ny = 2\n\n# [marj:threads]\n"
         + _comment("Orphan", "01:00")
         + _comment("First", "03:00")
         + _comment("Second", "02:00")
@@ -30,7 +30,7 @@ def test_roots_follow_their_anchors_and_orphans_come_last() -> None:
 
 def test_replies_form_a_tree_in_the_order_they_were_written() -> None:
     text = (
-        "# [lma:Root]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:Root]\nx = 1\n\n# [marj:threads]\n"
         + _comment("Root", "01:00")
         + _comment("Later", "05:00", re="Root")
         + _comment("Earlier", "02:00", re="Root")
@@ -46,7 +46,7 @@ def test_replies_form_a_tree_in_the_order_they_were_written() -> None:
 
 def test_replies_are_ordered_by_time_not_by_how_the_time_is_written() -> None:
     text = (
-        "# [lma:Root]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:Root]\nx = 1\n\n# [marj:threads]\n"
         + _comment("Root", "01:00")
         + _comment("Fraction", "40:00.900", re="Root")
         + _comment("Whole", "40:00", re="Root")
@@ -59,7 +59,7 @@ def test_replies_are_ordered_by_time_not_by_how_the_time_is_written() -> None:
 
 def test_resolving_a_comment_resolves_every_reply_below_it() -> None:
     text = (
-        "# [lma:Root]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:Root]\nx = 1\n\n# [marj:threads]\n"
         + _comment("Root", "01:00")
         + _comment("Closed", "02:00", re="Root")
         + _comment("Below", "03:00", re="Closed")
@@ -80,7 +80,7 @@ def test_resolving_a_comment_resolves_every_reply_below_it() -> None:
 
 def test_a_reused_id_and_a_cycle_are_left_out_of_the_tree() -> None:
     text = (
-        "# [lma:Root]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:Root]\nx = 1\n\n# [marj:threads]\n"
         + _comment("Root", "01:00")
         + _comment("Root", "02:00", re="Root")
         + _comment("A1", "03:00", re="B2")
@@ -102,7 +102,7 @@ def test_a_very_long_chain_of_replies_is_read_without_recursion() -> None:
         f'"at": "2026-11-19T19:00:00Z", "body": "b"}}\n'
         for i in range(2000)
     ]
-    doc = parse.parse("# [lma:C0]\nx = 1\n\n# [lma:threads]\n" + "".join(records), "python")
+    doc = parse.parse("# [marj:C0]\nx = 1\n\n# [marj:threads]\n" + "".join(records), "python")
 
     result = threads.threads(doc)
 

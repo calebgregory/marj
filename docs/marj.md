@@ -23,22 +23,24 @@ in `MARJ_STATE_DIR`, else `~/.local/state/marj`.
 
 ## Anchors
 
-An anchor's id is the id of the thread's first comment. Markers and the threads section are spelled `lma:` (`[lma:Id]`, `[lma:threads]`), as they were before marj was a plugin: files already hold many of them, so the spelling stays.
+An anchor's id is the id of the thread's first comment. Markers and the threads section are spelled with the key `marj:` (`[marj:k7q]`, `[marj:threads]`), and marj writes no spaces inside a marker's HTML comment.
 
 | Marker | Where | What removing it removes |
 |---|---|---|
-| `# [lma:SleepRib]`, `# [/lma:SleepRib]` | Python, alone on a line | its line and the line ending after it |
-| `<!-- [lma:SleepRib] -->`, `<!-- [/lma:SleepRib] -->` | Markdown, inline | only itself |
-| `<wbr><!-- [lma:SleepRib] wbr -->` | Markdown, inline, where a comment starts a line's text (see below) | only itself, its own `<wbr>` included |
-| `<!-- [lma:SleepRib]: -->`, `<!-- [/lma:SleepRib]: -->` | Markdown, alone on a line | its line and the line ending after it |
+| `# [marj:k7q]`, `# [/marj:k7q]` | Python, alone on a line | its line and the line ending after it |
+| `<!--[marj:k7q]-->`, `<!--[/marj:k7q]-->` | Markdown, inline | only itself |
+| `<wbr><!--[marj:k7q] wbr-->` | Markdown, inline, where a comment starts a line's text (see below) | only itself, its own `<wbr>` included |
+| `<!--[marj:k7q]:-->`, `<!--[/marj:k7q]:-->` | Markdown, alone on a line | its line and the line ending after it |
+
+marj reads a marker with spaces or tabs inside its HTML comment (`<!-- [marj:k7q] -->`), so a hand-written one works. It also reads the key `lma:`, which pith and marj wrote before (`<!-- [lma:SleepRib] -->`, `[lma:threads]`), until `marj migrate` has rewritten those files (see "Ids").
 
 A marker with no closing marker is a point anchor.
 
 ```python
 def f():
-    # [lma:SleepRib]
+    # [marj:k7q]
     results = executor.map(work, items)
-    # [/lma:SleepRib]
+    # [/marj:k7q]
     return results
 ```
 
@@ -53,7 +55,7 @@ def f():
   it then ends. So marj writes an opening marker after the line's block syntax,
   next to the text: after a heading's `#`s and inside a table row's first cell as is,
   and after a list item's or block quote's markers, or at a paragraph line's start,
-  with an empty `<wbr>` in front, spelled `<wbr><!-- [lma:X] wbr -->`. `<wbr>` is a
+  with an empty `<wbr>` in front, spelled `<wbr><!--[marj:X] wbr-->`. `<wbr>` is a
   workaround: an HTML word-break opportunity, which renders nothing, so the line no
   longer starts with `<!--`; it belongs to the marker, which says so with ` wbr`, and
   goes when the marker does; a `<wbr>` anyone else wrote is left alone. A closing
@@ -91,21 +93,64 @@ def f():
   reads back exactly what it added: the new comment once, its anchor, every marker and
   anchor that was there before, and no new errors. It also refuses an id the file
   already uses.
-- An id matches `[A-Za-z][\w-]*` and is unique in the file. marj makes ids with
-  WordyBin. `threads` is reserved.
+
+## Ids
+
+- marj writes an id as three lowercase letters and digits (`k7q`, `3fa`), unique in its
+  file: it picks one at random that no comment or marker in the file uses, in any case.
+  A file that holds every three-character id gets four. Every command and record names
+  the file with the id, so a short id is enough; in prose, cite a thread with its file
+  ("thread k7q in design.md"), since a search for `k7q` alone finds other files' threads.
+- marj never picks an id on its list of forbidden ids,
+  [`forbidden_ids.txt`](../src/marj/comments/forbidden_ids.txt): three-letter words we
+  don't want in a file, and their spellings with digits.
+- marj reads any id that matches `[A-Za-z0-9][\w-]*`, so ids pith wrote (`SleepRib`) and
+  hand-written ones work. `threads` is reserved.
+- Comments made apart: when a change to an open document (a sync, say) leaves two
+  different comments with one id, the editor server keeps the id for the one with the
+  earlier `at` (the first in the file, when they tie) and gives the other a new id, in
+  its records (every copy), its markers, and the replies and resolutions that name it,
+  as an edit to the buffer, which the editor saves as it saves the buffer; nothing is
+  asked of the person. Records and markers don't say whose is whose, so the server goes
+  by the document's text as it last was with every id its own: the comment it held
+  there is ours (matched by id, author, time and parent, so an edited body still
+  matches), and so are the replies and resolutions it held that name the id. Two anchors
+  with one id have the same markers, so only where ours stood tells them apart: the
+  server takes the body with every marker taken out, which the change must have left as
+  it was, and ours is the one anchor whose markers stand where ours stood in it. A sync
+  that also changed the body's text leaves an anchored collision as it is. One case it
+  can't see: a sync that moves our anchor and puts theirs exactly where ours stood looks
+  like a plain append, so the anchors are assigned by the old place. The rest came with
+  the other comment.
+  The new id comes from the renamed comment's record, so two servers that repair the
+  same text write the same id. The server leaves the id shared, and its error showing,
+  when that can't settle it: a document that opened with the id shared, more than two
+  different comments, a record it held with the id that now differs in author, time or
+  parent, markers that could pair more than one way, a body whose text changed while both
+  comments have anchors, or a
+  repair that wouldn't leave fewer errors. Ids are matched exactly, in
+  their case. — [code](../src/marj/comments/edits/repair.py)
+- `marj migrate <paths>` rewrites files pith or an earlier marj wrote: every marker in
+  today's spelling, every id that isn't three or more lowercase letters and digits
+  replaced by a new one (in its record, the records that name it, and its markers), and
+  the threads header as `[marj:threads]`. It walks directories (but not hidden ones,
+  `node_modules` or `__pycache__`), skips a file an editor holds with unsaved changes,
+  moves unread replies' rows to their new ids, and with `--dry-run` only names the files
+  it would change. Markers inside code stay as written. Ids in inbox rows lemonaid showed
+  before, and in notes that cite a thread, keep the old id.
 
 ## The threads section
 
 ```python
-# [lma:threads]
-# {"id": "SleepRib", "author": "Sam Lee", "at": "2026-11-19T19:40:00Z", "body": "why not `yield_results`?"}
-# {"id": "TinOwl", "re": "SleepRib", "span": [8, 22], "author": "BraveFig (Author)", "at": "2026-11-19T19:41:12Z", "body": "it fails fast"}
-# {"resolves": "TinOwl", "author": "Sam Lee", "at": "2026-11-19T19:50:30Z"}
+# [marj:threads]
+# {"id": "k7q", "author": "Sam Lee", "at": "2026-11-19T19:40:00Z", "body": "why not `yield_results`?"}
+# {"id": "3fa", "re": "k7q", "span": [8, 22], "author": "BraveFig (Author)", "at": "2026-11-19T19:41:12Z", "body": "it fails fast"}
+# {"resolves": "3fa", "author": "Sam Lee", "at": "2026-11-19T19:50:30Z"}
 ```
 
 ```markdown
-<!-- [lma:threads]
-{"id": "SleepRib", "author": "Sam Lee", "at": "2026-11-19T19:40:00Z", "body": "..."}
+<!-- [marj:threads]
+{"id": "k7q", "author": "Sam Lee", "at": "2026-11-19T19:40:00Z", "body": "..."}
 -->
 ```
 
@@ -479,5 +524,5 @@ Put your preferences for guides in `~/.lemons/skills/review-guide/overlay.md`.
   until the person marks it read.
 
 - In Markdown, a code span that runs over several lines, one of which is exactly
-  `<!-- [lma:threads]`, is read as the threads section, and `strip` removes it. Write
+  `<!-- [marj:threads]`, is read as the threads section, and `strip` removes it. Write
   such an example in a fenced block instead.
