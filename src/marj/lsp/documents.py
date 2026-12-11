@@ -47,10 +47,21 @@ class CommentsServer(LanguageServer):
         # A save that leaves one out removed it. See `sync.note` and `server.did_save`.
         self.held_since_save: dict[str, set[str] | None] = {}
         self.bridge: asyncio.Server | None = None
+        # The repair under way of each document with shared comment ids, with the open
+        # document it is for, and its text when it last had no shared ids
+        # (`server._repair_shared_ids`). The task is kept so it lives until it ends.
+        self.repairing: dict[str, tuple[TextDocument, asyncio.Task[None]]] = {}
+        self.unshared_text: dict[str, str] = {}
 
     def forget(self, uri: str) -> None:
         """Drop what we remember about a document the editor opened afresh or closed."""
-        for remembered in (self.sent_keys, self.in_sync, self.disk_baseline, self.held_since_save):
+        for remembered in (
+            self.sent_keys,
+            self.in_sync,
+            self.disk_baseline,
+            self.held_since_save,
+            self.unshared_text,
+        ):
             remembered.pop(key(uri), None)
 
 

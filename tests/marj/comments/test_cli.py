@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+import typing as ty
 
 import pytest
 
@@ -92,7 +93,7 @@ def test_add_through_a_symlink_changes_the_file_and_keeps_the_link(code, tmp_pat
     assert _run("add", str(alias), "--lines", "4", "--as", "a", "hi") == 0
 
     assert alias.is_symlink()
-    assert "# [lma:" in code.read_text()
+    assert "# [marj:" in code.read_text()
 
 
 def test_a_save_made_while_we_compute_is_kept(code) -> None:
@@ -126,7 +127,7 @@ def test_a_link_with_another_extension_is_read_as_the_file_it_names(code, tmp_pa
 
     assert _run("add", str(alias), "--lines", "4", "--as", "a", "hi") == 0
 
-    assert "# [lma:" in code.read_text() and "<!--" not in code.read_text()
+    assert "# [marj:" in code.read_text() and "<!--" not in code.read_text()
 
 
 def test_an_add_whose_file_changes_meanwhile_is_refused_not_moved(code) -> None:
@@ -211,7 +212,7 @@ def test_a_link_retargeted_during_add_changes_only_the_file_it_first_named(
 
     assert _run("add", str(alias), "--lines", "1", "--as", "a", "hi") == 0
 
-    assert "<!-- [lma:" in first.read_text()
+    assert "<!-- [marj:" in first.read_text()
     assert second.read_text() == "x = 1\n"
 
 
@@ -232,7 +233,7 @@ def test_self_is_refused_with_lemonaid_s_reason_when_there_is_no_signature(code,
     refused = _run("add", str(code), "--lines", "4", "--self", "why?")
 
     assert refused == 2 and "no signature: no brief" in capsys.readouterr().err
-    assert "lma:" not in code.read_text()
+    assert "marj:" not in code.read_text()
 
 
 def test_a_second_reply_must_name_the_newest_reply_it_read(code, capsys) -> None:
@@ -384,7 +385,7 @@ def test_strip_says_so_when_the_inbox_can_t_be_updated(code, monkeypatch, capsys
 
     status = _run("strip", str(code))
 
-    assert status == 0 and "lma:" not in code.read_text()
+    assert status == 0 and "marj:" not in code.read_text()
     assert "inbox rows for it weren't updated" in capsys.readouterr().err
 
 
@@ -456,7 +457,7 @@ def test_strip_drops_the_comments_it_removed_including_one_written_just_before(
 
     _run("strip", str(code))
 
-    assert "lma:" not in code.read_text() and notice.unread_ids(code) == []
+    assert "marj:" not in code.read_text() and notice.unread_ids(code) == []
 
 
 def test_a_comment_written_while_the_inbox_is_unreachable_still_succeeds(
@@ -479,3 +480,83 @@ def test_a_comment_written_while_the_inbox_is_unreachable_still_succeeds(
     said = capsys.readouterr()
     assert status == 0 and said.out.strip() in code.read_text()
     assert "the inbox wasn't told" in said.err
+
+
+def _run_migrate(*argv: str) -> int:
+    parser = argparse.ArgumentParser()
+    cli.setup_migrate_parser(parser.add_subparsers(dest="command"))
+    args = parser.parse_args(["migrate", *argv])
+    with pytest.raises(SystemExit) as exited:
+        args.func(args)
+    return exited.value.code
+
+
+_OLD_NOTES: ty.Final = (
+    "We <!-- [lma:SleepRib] -->drop<!-- [/lma:SleepRib] --> it.\n"
+    "\n<!-- [lma:threads]\n"
+    '{"id": "SleepRib", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "why?"}\n'
+    '{"id": "GroupHad", "re": "SleepRib", "author": "HillyHad (Author)",'
+    ' "at": "2026-12-11T16:12:36Z", "body": "because", "by": "lemon"}\n'
+    "-->\n"
+)
+_OLD_CODE: ty.Final = (
+    "# [lma:SleepRib]\nx = 1\n\n# [lma:threads]\n"
+    '# {"id": "SleepRib", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "why?"}\n'
+)
+
+
+def test_migrate_rewrites_the_files_below_a_directory_and_skips_hidden_ones(
+    tmp_path, capsys
+) -> None:
+    notes, code, hidden, plain = (
+        tmp_path / "notes.md",
+        tmp_path / "pkg" / "code.py",
+        tmp_path / ".git" / "old.md",
+        tmp_path / "plain.md",
+    )
+    for path, text in ((notes, _OLD_NOTES), (code, _OLD_CODE), (hidden, _OLD_NOTES)):
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+    plain.write_text("No comments.\n")
+
+    status = _run_migrate(str(tmp_path))
+
+    out = capsys.readouterr().out
+    assert status == 0
+    assert "lma:" not in notes.read_text() and "lma:" not in code.read_text()
+    assert parse.parse(notes.read_text(), "markdown").errors == ()
+    assert [c.id for c in parse.parse(code.read_text(), "python").comments] != ["SleepRib"]
+    assert hidden.read_text() == _OLD_NOTES and plain.read_text() == "No comments.\n"
+    assert sorted(line.split(":")[0] for line in out.splitlines()) == sorted(
+        [str(code.resolve()), str(notes.resolve())]
+    )
+
+
+def test_migrate_with_dry_run_names_the_files_and_changes_none(tmp_path, capsys) -> None:
+    notes = tmp_path / "notes.md"
+    notes.write_text(_OLD_NOTES)
+
+    status = _run_migrate("--dry-run", str(notes))
+
+    assert status == 0
+    assert capsys.readouterr().out == f"{notes.resolve()}: would migrate\n"
+    assert notes.read_text() == _OLD_NOTES
+
+
+def test_migrate_moves_a_reply_s_unread_row_to_its_new_id(tmp_path) -> None:
+    from marj.comments import notice
+
+    notes = tmp_path / "notes.md"
+    notes.write_text(_OLD_NOTES)
+    notice.replied(notes, "HillyHad (Author)", "GroupHad", "because", "claude:hilly")
+
+    status = _run_migrate(str(notes))
+
+    reply = next(c for c in parse.parse(notes.read_text(), "markdown").comments if c.re)
+    assert status == 0
+    assert notice.unread_ids(notes) == [reply.id]
+
+
+def test_migrate_refuses_a_path_that_doesn_t_exist(tmp_path, capsys) -> None:
+    assert _run_migrate(str(tmp_path / "missing")) == 2
+    assert "no such file or directory" in capsys.readouterr().err

@@ -1,6 +1,7 @@
 """`marj`: review comments kept in the files they are about.
 
 marj comments …        read and write a file's comment threads
+marj migrate <paths>   rewrite files an earlier marj or pith wrote in today's markers and ids
 marj lsp               the language server an editor starts
 marj editor …          open a file or show a message in that editor
 marj doc-plugin        lemonaid's document plugin, which lemonaid starts
@@ -33,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     comments_cli.setup_parser(subparsers)
+    comments_cli.setup_migrate_parser(subparsers)
     lsp_cli.setup_parser(subparsers)
     subparsers.add_parser(
         "doc-plugin", help="serve lemonaid's document plugin protocol"

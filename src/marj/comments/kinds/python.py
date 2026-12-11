@@ -9,9 +9,13 @@ import typing as ty
 from .. import lines, model, records
 
 _MARKER: ty.Final = re.compile(
-    r"^[ \t]*#[ \t]*\[(?P<close>/)?lma:(?P<id>[A-Za-z][\w-]*)\][ \t\r]*$", re.M
+    rf"^(?P<indent>[ \t]*)#[ \t]*\[(?P<close>/)?{model.KEYS}:(?P<id>{model.ID_PATTERN})\]"
+    # what follows the marker on its line, a CR included, is not part of the match, so an
+    # edit to the marker ends where its text does
+    r"(?=[ \t\r]*$)",
+    re.M,
 )
-_SECTION: ty.Final = re.compile(r"^# \[lma:threads\]\r?$", re.M)
+_SECTION: ty.Final = re.compile(rf"^# \[{model.KEYS}:{model.SECTION_NAME}\]\r?$", re.M)
 _SHEBANG: ty.Final = "#!"
 _CODING: ty.Final = re.compile(r"[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+")
 _STRING_STARTS: ty.Final = frozenset({"FSTRING_START", "TSTRING_START"})
@@ -91,7 +95,13 @@ def encode_record(json_line: str, newline: str) -> str:
 
 
 def new_section(record_line: str, newline: str) -> str:
-    return f"{newline}# [lma:{model.SECTION_NAME}]{newline}{record_line}"
+    return f"{newline}# {model.SECTION_HEADER}{newline}{record_line}"
+
+
+def spell_marker(match: re.Match[str], comment_id: str) -> str:
+    """The marker `match` found, spelled as we write it today, for `comment_id`, with its
+    indentation kept."""
+    return f"{match.group('indent')}{_marker(comment_id, closing=bool(match.group('close')))}"
 
 
 def place_anchor(
@@ -120,14 +130,18 @@ def place_anchor(
     last_line_end = body_end if found == -1 else found
 
     indent = _least_indent(text[first_line:last_line_end])
-    opening = model.Edit(first_line, first_line, f"{indent}# [lma:{comment_id}]{newline}")
+    opening = model.Edit(first_line, first_line, f"{indent}{_marker(comment_id)}{newline}")
     if start == end:
         return [opening]
 
-    closing_marker = f"{indent}# [/lma:{comment_id}]"
+    closing_marker = f"{indent}{_marker(comment_id, closing=True)}"
     if found == -1:
         return [opening, model.Edit(body_end, body_end, f"{newline}{closing_marker}")]
     return [opening, model.Edit(found + 1, found + 1, f"{closing_marker}{newline}")]
+
+
+def _marker(comment_id: str, *, closing: bool = False) -> str:
+    return f"# [{'/' if closing else ''}{model.KEY}:{comment_id}]"
 
 
 class _Layout(ty.NamedTuple):

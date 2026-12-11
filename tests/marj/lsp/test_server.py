@@ -216,10 +216,10 @@ def _drive(env: dict[str, str], root: Path, scenario: ty.Callable[[_Editor], ty.
 def test_opening_a_document_sends_its_threads_and_a_hint_at_each_anchor(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
         '# {"id": "TinOwl", "re": "SleepRib", "author": "BraveFig (Author)", "at": "2026-11-19T19:41:00Z", "body": "because"}\n'
     )
@@ -272,10 +272,10 @@ def test_threads_are_sent_again_only_when_comments_change(env, tmp_path) -> None
 def test_the_editor_commands_reply_and_resolve_in_your_name(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "BraveFig (Author)", "at": "2026-11-19T19:40:00Z", "body": "a draft comment"}\n'
     )
 
@@ -298,11 +298,11 @@ def test_the_editor_commands_reply_and_resolve_in_your_name(env, tmp_path) -> No
 def test_the_editor_deletes_a_comment_and_its_replies(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
-        "# [/lma:SleepRib]\n"
+        "# [/marj:SleepRib]\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "q"}\n'
         '# {"id": "TinOwl", "re": "SleepRib", "author": "A (Author)", "at": "2026-11-19T19:41:00Z", "body": "a", "by": "lemon"}\n'
         '# {"id": "MossCap", "re": "SleepRib", "author": "B (Reviewer)", "at": "2026-11-19T19:42:00Z", "body": "same", "by": "lemon"}\n'
@@ -380,10 +380,10 @@ def test_a_lemon_reply_to_a_saved_buffer_writes_the_file(env, tmp_path) -> None:
 def test_an_edit_the_editor_skips_is_sent_again_once(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
     )
 
@@ -415,7 +415,7 @@ def test_an_add_the_editor_skips_is_refused(env, tmp_path) -> None:
 
         assert status == 2
         assert "check them and try again" in err
-        assert "[lma:" not in editor.texts[uri]
+        assert "[marj:" not in editor.texts[uri]
 
     _drive(env, tmp_path, scenario)
 
@@ -473,7 +473,7 @@ def test_writes_before_the_editor_reloads_all_go_to_the_file(env, tmp_path) -> N
         first = await editor.lemonaid(*_add(code, "1"))
         second = await editor.lemonaid(*_add(code, "2"))
         editor.reload(uri)
-        await _until(lambda: "lma:" in editor.texts[uri])
+        await _until(lambda: "marj:" in editor.texts[uri])
         third = await editor.lemonaid(*_add(code, "2", "after the reload"))
 
         assert [status for status, _, _ in (first, second, third)] == [0, 0, 0]
@@ -525,7 +525,7 @@ def test_an_add_computed_from_a_buffer_that_has_since_changed_is_refused(
         )
 
         assert "check them and try again" in answer["error"]
-        assert "[lma:" not in editor.texts[uri]
+        assert "[marj:" not in editor.texts[uri]
 
     _drive(env, tmp_path, scenario)
 
@@ -550,7 +550,7 @@ def test_a_file_whose_name_needs_escaping_is_still_found(env, tmp_path, name) ->
         assert (status, err) == (0, "")
         assert answer["id"] in editor.texts[uri]
         assert out.strip() in editor.texts[uri]
-        assert "lma:" not in notes.read_text()
+        assert "marj:" not in notes.read_text()
 
     _drive(env, tmp_path, scenario)
 
@@ -558,10 +558,10 @@ def test_a_file_whose_name_needs_escaping_is_still_found(env, tmp_path, name) ->
 def test_a_reply_stops_when_the_editor_closes_the_file(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
     )
     on_disk = code.read_text()
@@ -611,7 +611,7 @@ def test_a_write_is_refused_while_buffer_and_file_have_both_changed(env, tmp_pat
         assert first[0] == 0
         assert status == 2
         assert "save or reload" in err
-        assert "lma:" not in editor.texts[uri]
+        assert "marj:" not in editor.texts[uri]
         assert parse.parse(code.read_text(), "python").comment(first[1].strip()) is not None
         assert editor.edits_received == 0
 
@@ -675,10 +675,10 @@ def test_an_editor_comment_is_refused_while_buffer_and_file_have_both_changed(
 def test_a_retry_is_refused_once_the_file_changes_under_an_unsaved_buffer(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
     )
 
@@ -724,7 +724,7 @@ def test_an_editor_comment_waits_for_the_reload_after_a_lemon_writes_the_file(
             )
         assert refusal.value.data == {"reason": "diverged"}
         editor.reload(uri)
-        await _until(lambda: "lma:" in editor.texts[uri])
+        await _until(lambda: "marj:" in editor.texts[uri])
         answer = await editor.command(
             "marj.comment",
             {
@@ -752,8 +752,8 @@ def test_a_buffer_unsaved_when_it_opens_notices_the_file_changing(env, tmp_path)
 
         assert status == 2
         assert "save or reload" in err
-        assert "lma:" not in editor.texts[uri]
-        assert "lma:" not in notes.read_text()
+        assert "marj:" not in editor.texts[uri]
+        assert "marj:" not in notes.read_text()
 
     _drive(env, tmp_path, scenario)
 
@@ -789,10 +789,10 @@ def test_an_editor_comment_the_editor_skips_is_refused_as_moved(env, tmp_path) -
 def test_a_reply_refused_after_its_edit_went_out_is_not_marked_for_a_resend(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
     )
 
@@ -817,10 +817,10 @@ def test_a_reply_about_part_of_a_comment_checks_it_still_says_that(
 ) -> None:
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "hello world"}\n'
     )
     argument = {"re": "SleepRib", "body": "about it", "span": [6, 11], "quote": quote}
@@ -847,10 +847,10 @@ def test_a_save_that_removes_a_comment_drops_it_from_the_inbox(env, tmp_path, mo
     monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])  # the server's unread replies
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:Kept]\n"
+        "# [marj:Kept]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "Kept", "author": "A", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
     )
     notice.replied(code, "A (Author)", "Kept", "one")
@@ -874,15 +874,15 @@ def test_a_save_that_removes_a_comment_drops_it_from_the_inbox(env, tmp_path, mo
 def test_a_closing_marker_added_to_a_point_sends_the_threads_again(env, tmp_path) -> None:
     notes = tmp_path / "notes.md"
     section = (
-        '\n<!-- [lma:threads]\n{"id": "Point", "author": "A", "at": "2026-11-19T19:40:00Z",'
+        '\n<!-- [marj:threads]\n{"id": "Point", "author": "A", "at": "2026-11-19T19:40:00Z",'
         ' "body": "b"}\n-->\n'
     )
-    notes.write_text("<!-- [lma:Point] -->some words\nmore\n" + section)
+    notes.write_text("<!--[marj:Point]-->some words\nmore\n" + section)
 
     async def scenario(editor: _Editor) -> None:
         uri = editor.open(notes)
         await _until(lambda: len(editor.threads) == 1)
-        editor.change(uri, "<!-- [lma:Point] -->some words\nmore<!-- [/lma:Point] -->\n" + section)
+        editor.change(uri, "<!--[marj:Point]-->some words\nmore<!--[/marj:Point]-->\n" + section)
         await _until(lambda: len(editor.threads) == 2)
 
         [thread] = editor.threads[-1]["threads"]
@@ -904,10 +904,10 @@ def test_a_slow_inbox_holds_up_neither_the_editor_nor_the_lemons_writing_through
     monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
     code = tmp_path / "code.py"
     code.write_text(
-        "# [lma:Root]\n"
+        "# [marj:Root]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "Root", "author": "A (Author)", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
     )
     notice.replied(code, "A (Author)", "Root", "why?", lemon="claude:a")
@@ -933,10 +933,10 @@ def test_a_slow_inbox_holds_up_neither_the_editor_nor_the_lemons_writing_through
 
 def test_editor_open_finds_an_unsaved_reply_in_the_buffer(env, tmp_path, monkeypatch) -> None:
     saved = (
-        "# [lma:SleepRib]\n"
+        "# [marj:SleepRib]\n"
         "x = 1\n"
         "\n"
-        "# [lma:threads]\n"
+        "# [marj:threads]\n"
         '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
     )
     reply = '# {"id": "TinOwl", "re": "SleepRib", "author": "BraveFig (Author)", "at": "2026-11-19T19:41:00Z", "body": "because"}\n'
@@ -956,5 +956,58 @@ def test_editor_open_finds_an_unsaved_reply_in_the_buffer(env, tmp_path, monkeyp
         assert (status, err) == (0, "")
         [shown] = editor.shown
         assert shown.selection is not None and shown.selection.start.line == 2  # x = 1, line 3
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_change_that_brings_two_comments_with_one_id_gives_the_later_a_new_id(
+    env, tmp_path
+) -> None:
+    mine = '{"id": "abc", "author": "A", "at": "2026-12-11T16:00:00Z", "body": "mine"}'
+    theirs = '{"id": "abc", "author": "B", "at": "2026-12-11T16:00:30Z", "body": "theirs"}'
+    reply = '{"id": "r02", "re": "abc", "author": "B", "at": "2026-12-11T16:01:00Z", "body": "B"}'
+    notes = tmp_path / "notes.md"
+    notes.write_text(
+        f"One <!--[marj:abc]-->a<!--[/marj:abc]-->.\nTwo b.\n\n<!-- [marj:threads]\n{mine}\n-->\n"
+    )
+    synced = (
+        "One <!--[marj:abc]-->a<!--[/marj:abc]-->.\nTwo <!--[marj:abc]-->b<!--[/marj:abc]-->.\n"
+        f"\n<!-- [marj:threads]\n{mine}\n{theirs}\n{reply}\n-->\n"
+    )
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(notes)
+        await _until(lambda: bool(editor.threads))
+        editor.change(uri, synced)
+        await _until(lambda: editor.texts[uri] != synced)
+
+        doc = parse.parse(editor.texts[uri], "markdown")
+        new_id = next(c.id for c in doc.comments if c.body == "theirs")
+        assert doc.errors == ()
+        assert [(c.id, c.re) for c in doc.comments] == [
+            ("abc", None),
+            (new_id, None),
+            ("r02", new_id),
+        ]
+        assert f"Two <!--[marj:{new_id}]-->b<!--[/marj:{new_id}]-->" in editor.texts[uri]
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_document_that_opens_with_two_comments_with_one_id_keeps_its_error(env, tmp_path) -> None:
+    mine = '{"id": "abc", "author": "A", "at": "2026-12-11T16:00:00Z", "body": "mine"}'
+    theirs = '{"id": "abc", "author": "B", "at": "2026-12-11T16:00:30Z", "body": "theirs"}'
+    notes = tmp_path / "notes.md"
+    text = f"Text.\n\n<!-- [marj:threads]\n{mine}\n{theirs}\n-->\n"
+    notes.write_text(text)
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(notes)
+        await _until(lambda: bool(editor.diagnostics))
+        await asyncio.sleep(0.3)
+
+        assert editor.texts[uri] == text
+        messages = [d.message for d in editor.diagnostics[-1].diagnostics]
+        assert any("used twice" in m for m in messages)
 
     _drive(env, tmp_path, scenario)

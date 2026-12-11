@@ -100,9 +100,9 @@ The user may also comment with Relay in a Markdown file, beside its threads; the
 When the user asks you to commit reviewed work:
 
 1. Run `marj comments strip <path>` on each file you are committing that has threads, and go on only if it exits 0. If one of its threads is unresolved, ask the user first.
-2. Check that the file on disk is clean: `grep -n 'lma:' <path>`. Don't use `marj comments list` here, since it reads the editor's buffer. If the threads header is still there, the user's buffer had unsaved changes and the strip went into it; ask them to save the file, then check again. A marker-shaped example in the code, such as one in a fenced block, stays after a strip and is not a comment.
+2. Check that the file on disk is clean: `grep -nE '(marj|lma):' <path>`. Don't use `marj comments list` here, since it reads the editor's buffer. If the threads header is still there, the user's buffer had unsaved changes and the strip went into it; ask them to save the file, then check again. A marker-shaped example in the code, such as one in a fenced block, stays after a strip and is not a comment.
 3. Right before you commit, check what the index holds for those files, in two ways, since a hunk the user staged keeps its comment lines whatever happens to the working file:
-   - the staged files themselves, for markers and threads headers: `git grep --cached -n -E '\[/?lma:' -- <paths>`;
+   - the staged files themselves, for markers and threads headers: `git grep --cached -n -E '\[/?(marj|lma):' -- <paths>`;
    - the staged additions, for comment and resolution records, which can be staged without their header: `git diff --cached -U0 -- <paths> | grep -nE '^\+.*\{"(id|resolves)": ?"'`.
 
    A match is a comment unless it is an example in the code that the working file holds too. If a comment is staged, stop and ask the user to unstage those lines, then check again. Don't restage the whole file: if the user stages hunks as they read, that discards their record of what they have read.

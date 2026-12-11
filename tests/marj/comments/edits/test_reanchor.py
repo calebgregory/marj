@@ -76,7 +76,7 @@ def test_moving_a_thread_with_a_second_opening_marker_is_refused() -> None:
         text,
         edits.add_comment(text, "python", 0, 5, author="Sam", body="q", comment_id="Root").edits,
     )
-    text = text.replace("y = 2\n", "y = 2\n# [lma:Root]\n", 1)
+    text = text.replace("y = 2\n", "y = 2\n# [marj:Root]\n", 1)
     at = text.index("z = 3")
 
     with pytest.raises(ValueError, match="more than one opening"):

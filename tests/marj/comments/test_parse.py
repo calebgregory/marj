@@ -19,17 +19,17 @@ def test_a_python_range_anchor_covers_the_lines_between_its_markers() -> None:
     text = textwrap.dedent(
         f"""\
         def f():
-            # [lma:SleepRib]
+            # [marj:SleepRib]
             x = 1
             return x
-            # [/lma:SleepRib]
+            # [/marj:SleepRib]
 
-        # [lma:threads]
+        # [marj:threads]
         # {_record("SleepRib")}
         """
     )
-    opening = (text.index("    # [lma:SleepRib]"), text.index("    x = 1"))
-    closing = (text.index("    # [/lma:SleepRib]"), text.index("\n# [lma:threads]"))
+    opening = (text.index("    # [marj:SleepRib]"), text.index("    x = 1"))
+    closing = (text.index("    # [/marj:SleepRib]"), text.index("\n# [marj:threads]"))
 
     result = parse.parse(text, "python")
 
@@ -56,7 +56,7 @@ def test_a_python_range_anchor_covers_the_lines_between_its_markers() -> None:
         resolutions=(),
         errors=(),
         section=model.Section(
-            start=text.index("\n# [lma:threads]"), insert_at=len(text), end=len(text), closed=True
+            start=text.index("\n# [marj:threads]"), insert_at=len(text), end=len(text), closed=True
         ),
         newline="\n",
         unclosed_string=None,
@@ -65,7 +65,7 @@ def test_a_python_range_anchor_covers_the_lines_between_its_markers() -> None:
 
 
 def test_a_python_point_anchor_covers_the_next_line() -> None:
-    text = f"# [lma:TinOwl]\nx = 1\ny = 2\n\n# [lma:threads]\n# {_record('TinOwl')}\n"
+    text = f"# [marj:TinOwl]\nx = 1\ny = 2\n\n# [marj:threads]\n# {_record('TinOwl')}\n"
 
     result = parse.parse(text, "python")
 
@@ -76,9 +76,9 @@ def test_a_python_point_anchor_covers_the_next_line() -> None:
 def test_markdown_anchors_sit_inline_in_html_comments() -> None:
     text = textwrap.dedent(
         f"""\
-        We <!-- [lma:SleepRib] -->drop the row<!-- [/lma:SleepRib] --> here.<!-- [lma:TinOwl] -->
+        We <!--[marj:SleepRib]-->drop the row<!--[/marj:SleepRib]--> here.<!--[marj:TinOwl]-->
 
-        <!-- [lma:threads]
+        <!-- [marj:threads]
         {_record("SleepRib")}
         {_record("TinOwl")}
         -->
@@ -93,7 +93,7 @@ def test_markdown_anchors_sit_inline_in_html_comments() -> None:
 
 
 def test_markdown_markers_spelled_for_their_own_lines_wrap_paragraphs() -> None:
-    text = f"<!-- [lma:K7]: -->\nOne.\n\nTwo.\n<!-- [/lma:K7]: -->\nAfter.\n\n<!-- [lma:threads]\n{_record('K7')}\n-->\n"
+    text = f"<!--[marj:K7]:-->\nOne.\n\nTwo.\n<!--[/marj:K7]:-->\nAfter.\n\n<!-- [marj:threads]\n{_record('K7')}\n-->\n"
 
     result = parse.parse(text, "markdown")
 
@@ -104,10 +104,10 @@ def test_markdown_markers_spelled_for_their_own_lines_wrap_paragraphs() -> None:
 def test_markdown_markers_inside_code_are_examples_not_markers() -> None:
     text = textwrap.dedent(
         """\
-        Write `<!-- [lma:k7] -->` around a phrase.
+        Write `<!--[marj:k7]-->` around a phrase.
 
         ```markdown
-        <!-- [lma:threads]
+        <!-- [marj:threads]
         {"id": "k7"}
         -->
         ```
@@ -120,7 +120,7 @@ def test_markdown_markers_inside_code_are_examples_not_markers() -> None:
 
 
 def test_python_markers_inside_a_string_are_text() -> None:
-    text = 'DOC = """\n# [lma:K7]\n# [lma:threads]\n"""\nprint(DOC)\n'
+    text = 'DOC = """\n# [marj:K7]\n# [marj:threads]\n"""\nprint(DOC)\n'
 
     result = parse.parse(text, "python")
 
@@ -130,7 +130,7 @@ def test_python_markers_inside_a_string_are_text() -> None:
 def test_a_markdown_backtick_in_a_record_can_t_hide_the_section() -> None:
     body = f"Try {_BACKTICK}len{_BACKTICK}."
     text = (
-        f"Use {_BACKTICK} <!-- [lma:K7] -->here.\n\n<!-- [lma:threads]\n"
+        f"Use {_BACKTICK} <!--[marj:K7]-->here.\n\n<!-- [marj:threads]\n"
         f'{{"id": "K7", "author": "a", "at": "{_AT}", "body": "{body}"}}\n-->\n'
     )
 
@@ -140,8 +140,8 @@ def test_a_markdown_backtick_in_a_record_can_t_hide_the_section() -> None:
 
 
 def test_crlf_files_parse_like_lf_files() -> None:
-    python = f"# [lma:K7]\nx = 1\n# [/lma:K7]\n\n# [lma:threads]\n# {_record('K7')}\n"
-    markdown = f"<!-- [lma:K7] -->x<!-- [/lma:K7] -->\n\n<!-- [lma:threads]\n{_record('K7')}\n-->\n"
+    python = f"# [marj:K7]\nx = 1\n# [/marj:K7]\n\n# [marj:threads]\n# {_record('K7')}\n"
+    markdown = f"<!--[marj:K7]-->x<!--[/marj:K7]-->\n\n<!-- [marj:threads]\n{_record('K7')}\n-->\n"
 
     results = [
         parse.parse(python.replace("\n", "\r\n"), "python"),
@@ -158,7 +158,7 @@ def test_crlf_files_parse_like_lf_files() -> None:
 
 def test_a_line_separator_inside_a_record_does_not_split_it() -> None:
     text = (
-        "# [lma:K7]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:K7]\nx = 1\n\n# [marj:threads]\n"
         f'# {{"id": "K7", "author": "a", "at": "{_AT}", "body": "a{_LINE_SEPARATOR}b"}}\n'
     )
 
@@ -170,7 +170,7 @@ def test_a_line_separator_inside_a_record_does_not_split_it() -> None:
 def test_markdown_bodies_may_escape_angle_brackets() -> None:
     escaped = "\\" + "u003e"
     text = (
-        "<!-- [lma:K7] -->\n\n<!-- [lma:threads]\n"
+        "<!--[marj:K7]-->\n\n<!-- [marj:threads]\n"
         f'{{"id": "K7", "author": "a", "at": "{_AT}", "body": "a --{escaped} b"}}\n-->\n'
     )
 
@@ -180,7 +180,7 @@ def test_markdown_bodies_may_escape_angle_brackets() -> None:
 
 
 def test_unknown_fields_are_kept_apart() -> None:
-    text = f'# [lma:threads]\n# {{"id": "K7", "author": "a", "at": "{_AT}", "body": "b", "mood": "curious"}}\n'
+    text = f'# [marj:threads]\n# {{"id": "K7", "author": "a", "at": "{_AT}", "body": "b", "mood": "curious"}}\n'
 
     result = parse.parse(text, "python")
 
@@ -189,7 +189,7 @@ def test_unknown_fields_are_kept_apart() -> None:
 
 def test_a_reply_and_a_resolution_are_read_from_their_fields() -> None:
     text = (
-        "# [lma:K7]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:K7]\nx = 1\n\n# [marj:threads]\n"
         f"# {_record('K7')}\n"
         f'# {{"id": "M2", "re": "K7", "span": [0, 3], "author": "BraveFig", "at": "{_AT}", "body": "b"}}\n'
         f'# {{"resolves": "M2", "author": "caleb.gregory", "at": "{_AT}"}}\n'
@@ -251,7 +251,7 @@ def test_a_reply_and_a_resolution_are_read_from_their_fields() -> None:
     ],
 )
 def test_a_bad_record_is_reported_and_the_rest_still_read(records: list[str], message: str) -> None:
-    text = "# [lma:K7]\nx = 1\n\n# [lma:threads]\n" + "".join(f"# {r}\n" for r in records)
+    text = "# [marj:K7]\nx = 1\n\n# [marj:threads]\n" + "".join(f"# {r}\n" for r in records)
 
     result = parse.parse(text, "python")
 
@@ -262,14 +262,14 @@ def test_a_bad_record_is_reported_and_the_rest_still_read(records: list[str], me
 @pytest.mark.parametrize(
     "body, message",
     [
-        ("# [lma:K7]\n# [lma:K7]\nx\n# [/lma:K7]\n", "anchor K7 opens twice"),
-        ("# [/lma:K7]\nx\n# [lma:K7]\n", "anchor K7 closes before it opens"),
-        ("# [lma:K7]\nx\n# [/lma:K7]\n# [/lma:K7]\n", "anchor K7 is closed twice"),
-        ("# [lma:K7]\nx\n# [lma:Lost]\ny\n", "anchor Lost has no comment"),
+        ("# [marj:K7]\n# [marj:K7]\nx\n# [/marj:K7]\n", "anchor K7 opens twice"),
+        ("# [/marj:K7]\nx\n# [marj:K7]\n", "anchor K7 closes before it opens"),
+        ("# [marj:K7]\nx\n# [/marj:K7]\n# [/marj:K7]\n", "anchor K7 is closed twice"),
+        ("# [marj:K7]\nx\n# [marj:Lost]\ny\n", "anchor Lost has no comment"),
     ],
 )
 def test_a_bad_anchor_is_reported(body: str, message: str) -> None:
-    text = f"{body}\n# [lma:threads]\n# {_record('K7')}\n"
+    text = f"{body}\n# [marj:threads]\n# {_record('K7')}\n"
 
     result = parse.parse(text, "python")
 
@@ -277,7 +277,7 @@ def test_a_bad_anchor_is_reported(body: str, message: str) -> None:
 
 
 def test_a_threads_marker_in_the_body_is_not_a_marker() -> None:
-    text = f"    # [lma:threads]\n# [lma:K7]\nx\n\n# [lma:threads]\n# {_record('K7')}\n"
+    text = f"    # [marj:threads]\n# [marj:K7]\nx\n\n# [marj:threads]\n# {_record('K7')}\n"
 
     result = parse.parse(text, "python")
 
@@ -285,7 +285,7 @@ def test_a_threads_marker_in_the_body_is_not_a_marker() -> None:
 
 
 def test_text_after_a_markdown_threads_section_is_reported() -> None:
-    text = f"<!-- [lma:K7] -->\n\n<!-- [lma:threads]\n{_record('K7')}\n-->\nmore prose\n"
+    text = f"<!--[marj:K7]-->\n\n<!-- [marj:threads]\n{_record('K7')}\n-->\nmore prose\n"
 
     result = parse.parse(text, "markdown")
 
@@ -295,7 +295,7 @@ def test_text_after_a_markdown_threads_section_is_reported() -> None:
 
 
 def test_a_markdown_threads_section_without_its_closing_runs_to_the_end() -> None:
-    text = f"<!-- [lma:K7] -->\n\n<!-- [lma:threads]\n{_record('K7')}\n"
+    text = f"<!--[marj:K7]-->\n\n<!-- [marj:threads]\n{_record('K7')}\n"
 
     result = parse.parse(text, "markdown")
 
@@ -304,7 +304,7 @@ def test_a_markdown_threads_section_without_its_closing_runs_to_the_end() -> Non
 
 
 def test_a_closing_fence_longer_than_the_opening_one_closes_it() -> None:
-    text = f"```py\nx\n````\n<!-- [lma:K7] -->after\n\n<!-- [lma:threads]\n{_record('K7')}\n-->\n"
+    text = f"```py\nx\n````\n<!--[marj:K7]-->after\n\n<!-- [marj:threads]\n{_record('K7')}\n-->\n"
 
     result = parse.parse(text, "markdown")
 
@@ -326,17 +326,17 @@ def test_an_unclosed_python_string_is_reported() -> None:
 
 
 def test_markers_alone_and_adjacent_never_make_a_backwards_anchor() -> None:
-    text = "# [lma:A]\n# [/lma:A]"
+    text = "# [marj:A]\n# [/marj:A]"
 
     result = parse.parse(text, "python")
 
-    assert [(a.start, a.end) for a in result.anchors] == [(10, 10)]
+    assert [(a.start, a.end) for a in result.anchors] == [(11, 11)]
 
 
 def test_a_record_past_the_decoder_s_limits_is_an_error() -> None:
     extra = "9" * 4301  # past the default limit on digits in an integer
     text = (
-        "# [lma:K7]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:K7]\nx = 1\n\n# [marj:threads]\n"
         f"# {_record('K7')}\n"
         f'# {{"id": "M2", "re": "K7", "author": "a", "at": "{_AT}", "body": "b", "big": {extra}}}\n'
     )
@@ -361,7 +361,7 @@ def test_a_record_nested_past_the_decoder_s_depth_is_an_error(
 
     monkeypatch.setattr(records.json, "loads", decode_until_too_deep)
     text = (
-        "# [lma:K7]\nx = 1\n\n# [lma:threads]\n"
+        "# [marj:K7]\nx = 1\n\n# [marj:threads]\n"
         f"# {_record('K7')}\n"
         f'# {{"id": "M2", "re": "K7", "author": "a", "at": "{_AT}", "body": "b", "deep": [[]]}}\n'
     )
@@ -375,7 +375,7 @@ def test_a_record_nested_past_the_decoder_s_depth_is_an_error(
 def test_a_file_with_bare_cr_line_endings_parses_without_error() -> None:
     record = '# {"id": "Ghost", "author": "Sam", "at": "2026-11-19T19:40:00Z", "body": "boo"}'
 
-    doc = parse.parse(f"x = (1,\r2)\r# [lma:threads]\r{record}\r", "python")
+    doc = parse.parse(f"x = (1,\r2)\r# [marj:threads]\r{record}\r", "python")
 
     assert doc.section is None
 
@@ -383,7 +383,7 @@ def test_a_file_with_bare_cr_line_endings_parses_without_error() -> None:
 def test_a_record_with_an_escaped_surrogate_is_a_record_error() -> None:
     record = '# {"id": "Odd", "author": "Sam", "at": "2026-11-19T19:40:00Z", "body": "\\ud800"}'
 
-    doc = parse.parse(f"x = 1\n\n# [lma:threads]\n{record}\n", "python")
+    doc = parse.parse(f"x = 1\n\n# [marj:threads]\n{record}\n", "python")
 
     assert doc.comments == ()
     assert [e.kind for e in doc.errors] == ["record"]
@@ -399,6 +399,56 @@ def test_a_record_nested_near_the_recursion_limit_leaves_the_others_readable() -
         '# {"id": "Fine", "author": "Sam", "at": "2026-11-19T19:40:00Z", "body": "hi"}',
     ]
 
-    doc = parse.parse("x = 1\n\n# [lma:threads]\n" + "\n".join(records) + "\n", "python")
+    doc = parse.parse("x = 1\n\n# [marj:threads]\n" + "\n".join(records) + "\n", "python")
 
     assert "Fine" in [c.id for c in doc.comments]
+
+
+@pytest.mark.parametrize(
+    "marked",
+    [
+        "We <!--[marj:k7q]-->drop<!--[/marj:k7q]--> it.",
+        "We <!-- [marj:k7q] -->drop<!-- [/marj:k7q] --> it.",
+        "We <!--\t[marj:k7q]\t-->drop<!--[/marj:k7q]   --> it.",
+        "We <!-- [lma:k7q] -->drop<!-- [/lma:k7q] --> it.",
+        "We <!--[lma:k7q]-->drop<!--[/lma:k7q]--> it.",
+    ],
+)
+def test_a_markdown_marker_reads_with_either_key_and_with_or_without_spaces(marked: str) -> None:
+    text = f"{marked}\n\n<!-- [marj:threads]\n{_record('k7q')}\n-->\n"
+
+    result = parse.parse(text, "markdown")
+
+    anchor = result.anchor("k7q")
+    assert anchor is not None and text[anchor.start : anchor.end] == "drop"
+    assert result.errors == ()
+
+
+@pytest.mark.parametrize("key", ["marj", "lma"])
+def test_a_python_marker_and_threads_header_read_with_either_key(key: str) -> None:
+    text = f"# [{key}:k7q]\nx = 1\n#[/{key}:k7q]\n\n# [{key}:threads]\n# {_record('k7q')}\n"
+
+    result = parse.parse(text, "python")
+
+    assert [a.id for a in result.anchors] == ["k7q"] and result.errors == ()
+    assert [c.id for c in result.comments] == ["k7q"]
+
+
+def test_a_markdown_threads_header_reads_with_the_lma_key() -> None:
+    text = f"Text.\n\n<!-- [lma:threads]\n{_record('k7q')}\n-->\n"
+
+    result = parse.parse(text, "markdown")
+
+    assert [c.id for c in result.comments] == ["k7q"] and result.errors == ()
+
+
+@pytest.mark.parametrize("comment_id", ["7kq", "007", "k7q", "SleepRib"])
+def test_an_id_may_start_with_a_digit(comment_id: str) -> None:
+    text = (
+        f"<!--[marj:{comment_id}]-->Word<!--[/marj:{comment_id}]-->\n"
+        f"\n<!-- [marj:threads]\n{_record(comment_id)}\n-->\n"
+    )
+
+    result = parse.parse(text, "markdown")
+
+    assert ([a.id for a in result.anchors], result.errors) == ([comment_id], ())

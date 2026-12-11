@@ -58,7 +58,7 @@ def test_the_body_is_the_text_without_marj_s_markers_and_section() -> None:
 
 
 def test_a_file_marj_doesn_t_read_has_no_threads_and_its_body_as_it_is() -> None:
-    text = "<!-- [lma:X] -->not ours\n"
+    text = "<!--[marj:X]-->not ours\n"
 
     assert doc_plugin.answer("threads", "/notes/data.txt", text, set()) == ""
     assert doc_plugin.answer("body", "/notes/data.txt", text, set()) == text
@@ -81,7 +81,7 @@ def test_it_says_hello_then_answers_each_request_in_turn() -> None:
 
 def _section(*records: str) -> str:
     return (
-        "<!-- [lma:Root] -->Review this.\n\n<!-- [lma:threads]\n" + "\n".join(records) + "\n-->\n"
+        "<!--[marj:Root]-->Review this.\n\n<!-- [marj:threads]\n" + "\n".join(records) + "\n-->\n"
     )
 
 
@@ -133,7 +133,7 @@ def test_a_chain_deeper_than_the_recursion_limit_is_read() -> None:
     chain += [
         _record(f"C{i}", "Me (Author)", "more", re=f"C{i - 1}", minute=1) for i in range(1, 1500)
     ]
-    text = "<!-- [lma:C0] -->Review this.\n\n<!-- [lma:threads]\n" + "\n".join(chain) + "\n-->\n"
+    text = "<!--[marj:C0]-->Review this.\n\n<!-- [marj:threads]\n" + "\n".join(chain) + "\n-->\n"
 
     said = doc_plugin.answer("threads", "/n.md", text, {"Me (Author)"})
 

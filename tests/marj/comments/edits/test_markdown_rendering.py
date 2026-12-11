@@ -178,7 +178,7 @@ def test_a_heading_s_closing_hashes_stay_after_the_comment() -> None:
 
     commented = edits.apply(text, added.edits)
 
-    assert commented.startswith("# <!-- [lma:") and "Title<!-- [/lma:" in commented
+    assert commented.startswith("# <!--[marj:") and "Title<!--[/marj:" in commented
     assert _rendered(commented) == _rendered(text)
 
 
@@ -200,7 +200,7 @@ def test_every_comment_the_rules_place_is_checked_by_rendering(monkeypatch) -> N
         markdown,
         "_opening_inline",
         lambda text, position, comment_id, structure: markdown.model.Edit(
-            position, position, f"<!-- [lma:{comment_id}] -->"
+            position, position, f"<!--[marj:{comment_id}]-->"
         ),
     )
     start = _DOC.index("- second item")
@@ -465,9 +465,9 @@ def test_a_table_row_takes_a_wbr_only_without_a_leading_pipe(
 @pytest.mark.parametrize(
     "text",
     [
-        "- item\n\n      <!-- [lma:Example] -->\n",
-        ">     <!-- [lma:Example] -->\n",
-        "- item\n\n  ```\n  <!-- [lma:Example] -->\n  ```\n",
+        "- item\n\n      <!--[marj:Example]-->\n",
+        ">     <!--[marj:Example]-->\n",
+        "- item\n\n  ```\n  <!--[marj:Example]-->\n  ```\n",
     ],
 )
 def test_a_marker_shaped_example_in_code_inside_a_container_is_text(text: str) -> None:

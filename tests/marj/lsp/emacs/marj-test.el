@@ -121,11 +121,11 @@ BODY fails after `marj-test--seconds' if it lets emacs run timers by then."
      "    return 1"
      ""
      "x = 2"
-     "# [lma:SleepRib]"
+     "# [marj:SleepRib]"
      "y = 3"
-     "# [/lma:SleepRib]"
+     "# [/marj:SleepRib]"
      ""
-     "# [lma:threads]"
+     "# [marj:threads]"
      "# {\"id\": \"SleepRib\", \"author\": \"Caleb Gregory\", \"at\": \"2026-11-19T19:40:00Z\", \"body\": \"why 3?\\nsecond line\"}"
      "# {\"id\": \"TinOwl\", \"re\": \"SleepRib\", \"span\": [0, 3], \"author\": \"BraveFig (Author)\", \"at\": \"2026-11-19T19:41:00Z\", \"body\": \"because\"}")))
 
@@ -365,7 +365,7 @@ buffer's text in the argument's range when it went.")
     (should (marj-test--wait 10 (lambda () (= (length marj--threads) 1))))
     (save-buffer)
     (let* ((id (marj-comment-id (marj-thread-root (car marj--threads))))
-           (opening (format "<!-- [lma:%s] -->" id)))
+           (opening (format "<!--[marj:%s]-->" id)))
       (should (equal (marj-test--anchored-text (car marj--threads)) "claim"))
       (marj-test--goto-line 3)
       (should (search-forward opening (line-end-position) t))
@@ -384,14 +384,14 @@ buffer's text in the argument's range when it went.")
      (marj-test--file
       "hidden.py"
       '("EXAMPLE = \"\"\""
-        "# [lma:Root]"
+        "# [marj:Root]"
         "\"\"\""
-        "# [lma:Root]"
+        "# [marj:Root]"
         "x = 1"
-        "# [/lma:Root]"
-        "# [lma:Reply]"
+        "# [/marj:Root]"
+        "# [marj:Reply]"
         ""
-        "# [lma:threads]"
+        "# [marj:threads]"
         "# {\"id\": \"Root\", \"author\": \"Caleb Gregory\", \"at\": \"2026-11-19T19:40:00Z\", \"body\": \"why?\"}"
         "# {\"id\": \"Reply\", \"re\": \"Root\", \"author\": \"BraveFig (Author)\", \"at\": \"2026-11-19T19:41:00Z\", \"body\": \"because\"}")))
     (should (equal (marj-test--hidden-lines) '(4 6)))
@@ -576,9 +576,9 @@ buffer's text in the argument's range when it went.")
     (marj-test--visit
      (marj-test--file
       "order.md"
-      '("# Order" "" "<!-- [lma:Two] -->second<!-- [/lma:Two] --> and <!-- [lma:One] -->first<!-- [/lma:One] -->"
+      '("# Order" "" "<!--[marj:Two]-->second<!--[/marj:Two]--> and <!--[marj:One]-->first<!--[/marj:One]-->"
         ""
-        "<!-- [lma:threads]"
+        "<!-- [marj:threads]"
         "{\"id\": \"One\", \"author\": \"Caleb Gregory\", \"at\": \"2026-11-19T19:40:00Z\", \"body\": \"later in the record\"}"
         "{\"id\": \"Gone\", \"author\": \"Caleb Gregory\", \"at\": \"2026-11-19T19:40:00Z\", \"body\": \"an orphan\"}"
         "{\"id\": \"Two\", \"author\": \"Caleb Gregory\", \"at\": \"2026-11-19T19:40:00Z\", \"body\": \"done with\"}"
@@ -825,7 +825,7 @@ buffer's text in the argument's range when it went.")
   (marj-test--with-work
     (let* ((path (marj-test--file "orphan.md"
                                   '("# Orphan" ""
-                                    "<!-- [lma:threads]"
+                                    "<!-- [marj:threads]"
                                     "{\"id\": \"Gone\", \"author\": \"Caleb Gregory\", \"at\": \"2026-11-19T19:40:00Z\", \"body\": \"an orphan\"}"
                                     "-->"))))
       (marj-test--visit path)

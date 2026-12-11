@@ -30,7 +30,7 @@ def test_lines_past_the_last_line_are_refused(text, lines) -> None:
 _FILE = (
     "x = 1\n"
     "\n"
-    "# [lma:threads]\n"
+    "# [marj:threads]\n"
     '# {"id": "SleepRib", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why?"}\n'
 )
 

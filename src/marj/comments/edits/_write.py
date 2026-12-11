@@ -2,31 +2,61 @@
 the threads section, and the checks before and after a write."""
 
 import datetime as dt
-import os
+import functools
+import importlib.resources
+import itertools
+import random
 import re
+import string
 import typing as ty
 from collections import abc
-
-import wordybin
 
 from .. import kinds, model, parse, records
 from ._edit import apply
 
-_ID_ATTEMPTS: ty.Final = 50
+_ID_ALPHABET: ty.Final = string.ascii_lowercase + string.digits
+_ID_LENGTH: ty.Final = 3
+# Random tries at one length before we list every id of that length to find a free one.
+_RANDOM_TRIES: ty.Final = 50
 
 
 def now() -> str:
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def new_id(doc: model.Document) -> str:
-    """A WordyBin name no comment or anchor in `doc` uses."""
+def new_id(
+    doc: model.Document, *, also_taken: abc.Iterable[str] = (), seed: str | None = None
+) -> str:
+    """Three lowercase letters and digits that no comment or anchor in `doc` uses, nor any
+    of `also_taken`, and that aren't forbidden (`forbidden_ids`). A file that holds every
+    such id gets four characters. With `seed`, the same seed and the same taken ids give
+    the same id, so two machines that rename one comment give it one new id."""
     taken = {c.id.lower() for c in doc.comments} | {m.id.lower() for m in doc.markers}
-    for _ in range(_ID_ATTEMPTS):
-        candidate = wordybin.encode(os.urandom(2))
-        if candidate.lower() not in taken:
-            return candidate
-    raise ValueError(f"No free comment id after {_ID_ATTEMPTS} tries")
+    taken |= {i.lower() for i in also_taken}
+    choose = random.Random(seed).choice if seed is not None else random.SystemRandom().choice
+
+    def free(candidate: str) -> bool:
+        return candidate not in taken and candidate not in forbidden_ids()
+
+    for length in itertools.count(_ID_LENGTH):
+        for _ in range(_RANDOM_TRIES):
+            candidate = "".join(choose(_ID_ALPHABET) for _ in range(length))
+            if free(candidate):
+                return candidate
+        every_id = ("".join(chars) for chars in itertools.product(_ID_ALPHABET, repeat=length))
+        if (found := next(filter(free, every_id), None)) is not None:
+            return found
+    raise AssertionError("unreachable")
+
+
+@functools.cache
+def forbidden_ids() -> frozenset[str]:
+    """Ids `new_id` never picks: words, and spellings of them with digits, that we don't
+    want in a file. One per line in `forbidden_ids.txt`; `#` starts a comment."""
+    listed = importlib.resources.files("marj.comments").joinpath("forbidden_ids.txt").read_text()
+    return frozenset(
+        word.lower() for line in listed.splitlines() if (word := line.split("#", 1)[0].strip())
+    )
 
 
 def encode(record: abc.Mapping[str, ty.Any], kind: model.FileKind, newline: str = "\n") -> str:

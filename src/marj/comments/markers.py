@@ -1,21 +1,32 @@
 """Finding anchor markers in a file's body, and pairing opening and closing markers into
 anchors. Each kind says how its markers are spelled and what removing one removes."""
 
+import re
+from collections import abc
+
 from . import kinds, model
 
 
 def find(text: str, body_scan: str, kind: kinds.Kind) -> tuple[model.Marker, ...]:
     """Markers in `body_scan`, the body with its code masked, with carriers measured in
     `text`."""
+    return tuple(
+        model.Marker(m.group("id"), bool(m.group("close")), carrier)
+        for m, carrier in yield_matches(text, body_scan, kind)
+    )
+
+
+def yield_matches(
+    text: str, body_scan: str, kind: kinds.Kind
+) -> abc.Iterator[tuple[re.Match[str], tuple[int, int]]]:
+    """Each marker's match in `body_scan`, whose offsets are `text`'s, and its carrier."""
     body_end = len(body_scan)
-    found = []
     for m in kind.marker_pattern().finditer(body_scan):
         if m.group("id") == model.SECTION_NAME:
             continue
         carrier = kind.marker_carrier(text, m, body_end)
         if carrier is not None:
-            found.append(model.Marker(m.group("id"), bool(m.group("close")), carrier))
-    return tuple(found)
+            yield m, carrier
 
 
 def pair(
