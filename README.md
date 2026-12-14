@@ -8,12 +8,13 @@ marj was called pith, and shipped inside lemonaid, until it moved here (see [Mov
 
 ## Installing
 
-With [uv](https://docs.astral.sh/uv/), from a clone:
+With [uv](https://docs.astral.sh/uv/):
 
 ```sh
-git clone https://github.com/calebgregory/marj
-uv tool install -e ./marj
+uv tool install marj
 ```
+
+To run marj from a clone instead, so your edits take effect without reinstalling: `git clone https://github.com/calebgregory/marj && uv tool install -e ./marj`.
 
 Then set up your editor's client:
 
@@ -84,3 +85,5 @@ uv run pytest
 ```
 
 The nvim and emacs client tests run when nvim 0.12 and emacs 30 are on `PATH`, and skip otherwise. Some tests run the real `lemonaid`, from the `lemonaid-inbox` dev dependency, with an inbox, config and state of their own.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change, and how releases are made.
