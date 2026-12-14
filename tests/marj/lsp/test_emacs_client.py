@@ -1,6 +1,7 @@
 """The emacs client (`src/marj/lsp/emacs`), driven by ERT in `emacs --batch` against a real
 `marj lsp` (`emacs/marj-test.el`). Skipped without emacs 30. The evil tests run when evil is
-found: in `EMACS_EVIL_DIR`, else in `~/.emacs.d/elpa`; they are skipped otherwise."""
+found: in `EMACS_EVIL_DIR`, else in `~/.emacs.d/elpa`; they are skipped otherwise.
+`MARJ_EMACS_NO_SKIPS=1` (CI sets it) fails the run when any ERT test skipped."""
 
 import contextlib
 import glob
@@ -89,6 +90,8 @@ def test_the_emacs_client(tmp_path) -> None:
     )
     assert ran is not None, output
     assert int(ran[1]) == int(ran[2]) + int(ran[3] or 0), output
+    if os.environ.get("MARJ_EMACS_NO_SKIPS") == "1":
+        assert ran[3] is None, output
 
 
 def _run_to_the_end(
