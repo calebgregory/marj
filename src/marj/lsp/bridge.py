@@ -3,6 +3,7 @@
 
 import asyncio
 import atexit
+import dataclasses
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from lsprotocol import types
 from pygls import uris
+from pygls.exceptions import JsonRpcException
 
 from .. import location
 from ..comments import edits, listing, model, operations
@@ -23,6 +25,11 @@ _LOG: ty.Final = logging.getLogger(__name__)
 # past any comment a person or a lemon writes, and it bounds what a stray client can make
 # the server hold.
 _REQUEST_LIMIT: ty.Final = 64 * 1024 * 1024
+# A request to the editor, `{uri}`, answered `{holds}`: whether it has a buffer of the file,
+# which the server knows of only for the files it was given (Python and Markdown).
+HOLDS: ty.Final = "marj/holds"
+# How long `holds` waits for the editor: well within the probe `marj editor open` makes.
+_HOLDS_SECONDS: ty.Final = 0.3
 
 
 async def start(ls: CommentsServer) -> None:
@@ -41,22 +48,35 @@ async def start(ls: CommentsServer) -> None:
     roots = [Path(uris.to_fs_path(folder.uri) or "") for folder in ls.workspace.folders.values()]
     if not roots and ls.workspace.root_path:
         roots = [Path(ls.workspace.root_path)]
-    registry.write(
-        registry.Record(
-            pid=pid,
-            socket=str(path),
-            roots=tuple(str(root.resolve()) for root in roots if str(root)),
-            location=location.here(),
-            started=time.time(),
-        )
+    ls.record = registry.Record(
+        pid=pid,
+        socket=str(path),
+        roots=tuple(str(root.resolve()) for root in roots if str(root)),
+        location=location.here(),
+        started=time.time(),
+        # a report the client sent as soon as it could, before we got here
+        focused=ls.focus[0] if ls.focus else None,
+        in_focus=ls.focus[1] if ls.focus else False,
     )
+    registry.write(ls.record)
     atexit.register(registry.remove, pid)
+
+
+def note_focus(ls: CommentsServer, in_focus: bool) -> None:
+    """The editor gained focus, or lost it: record when in the record beside the socket, so
+    `marj editor open` can prefer the editor you were last in without asking each one."""
+    ls.focus = (time.time(), in_focus)
+    if ls.record is None:  # not written yet, or no socket to write it beside
+        return
+    ls.record = dataclasses.replace(ls.record, focused=ls.focus[0], in_focus=in_focus)
+    registry.write(ls.record)
 
 
 def stop(ls: CommentsServer) -> None:
     if ls.bridge is not None:
         ls.bridge.close()
         ls.bridge = None
+    ls.record = None
     registry.remove(os.getpid())
 
 
@@ -96,6 +116,24 @@ def _reply_line(ls: CommentsServer, path: Path, reply: str) -> int | None:
     return listing.reply_line(text, kind, reply)
 
 
+async def _editor_holds(ls: CommentsServer, path: Path) -> bool | None:
+    """Whether the editor has a buffer of *path*, as it says; None when it doesn't answer in
+    time, so `marj editor open` asks it last, as it does a server that doesn't answer. An
+    editor that can't say, as an older client can't, has none."""
+    try:
+        answer = await asyncio.wait_for(
+            ls.protocol.send_request_async(HOLDS, {"uri": uris.from_fs_path(str(path))}),
+            _HOLDS_SECONDS,
+        )
+    except TimeoutError:
+        return None
+    except JsonRpcException:  # an error answer, as "method not found" from an older client
+        return False
+    # a custom request's result arrives as a namespace object
+    holds = answer.get("holds") if isinstance(answer, dict) else getattr(answer, "holds", None)
+    return holds is True
+
+
 async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, ty.Any]:
     match message["op"]:
         case "buffer":
@@ -103,6 +141,11 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
             if document is None:
                 return {"open": False}
             return {"open": True, "text": document.source, "state": sync.state(ls, document)}
+        case "holds":
+            path = Path(message["path"])
+            if documents.open_by_path(ls, path) is not None:
+                return {"holds": True}
+            return {"holds": await _editor_holds(ls, path)}
         case "apply":
             document = documents.open_by_path(ls, Path(message["path"]))
             if document is None:

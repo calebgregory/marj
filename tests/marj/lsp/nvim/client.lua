@@ -1056,6 +1056,65 @@ vim.api.nvim_feedkeys(vim.keycode("]u"), "x", false)
 check("]u says the unread comments are in orphaned threads", vim.iter(vim.list_slice(notes, notes_before_orphan + 1))
   :any(function(n) return n:find("orphaned", 1, true) ~= nil end), vim.list_slice(notes, notes_before_orphan + 1))
 vim.cmd("write")
+
+-- 53. focus gained and lost reaches every marj server's record, for `marj editor open`
+local function records()
+  return vim.tbl_map(function(path) return vim.json.decode(table.concat(vim.fn.readfile(path), "\n")) end,
+    vim.fn.glob(vim.env.MARJ_STATE_DIR .. "/lsp/*.json", false, true))
+end
+local function all_records(pred)
+  local found = records()
+  return #found > 0 and vim.iter(found):all(pred)
+end
+vim.api.nvim_exec_autocmds("FocusGained", {})
+check("focus gained is recorded", wait(5000, function()
+  return all_records(function(r) return r.in_focus == true and type(r.focused) == "number" end)
+end), records())
+vim.api.nvim_exec_autocmds("FocusLost", {})
+check("focus lost is recorded", wait(5000, function()
+  return all_records(function(r) return r.in_focus == false and type(r.focused) == "number" end)
+end), records())
+
+-- 54. a server that starts after nvim heard of focus hears of it at once
+vim.api.nvim_exec_autocmds("FocusGained", {})
+local seed_root = work .. "/seed"
+vim.fn.mkdir(seed_root .. "/.git", "p")
+vim.fn.writefile({ "x = 1" }, seed_root .. "/seed.py")
+vim.cmd("edit " .. seed_root .. "/seed.py")
+local function seed_record()
+  return vim.iter(records()):find(function(r) return vim.tbl_contains(r.roots, vim.fn.resolve(seed_root)) end)
+end
+check("a server started while nvim has focus records it", wait(8000, function()
+  local r = seed_record()
+  return r ~= nil and r.in_focus == true
+end), records())
+
+-- 55. `holds`: the server asks nvim about a file it wasn't given, so `open` won't start a
+-- second nvim on it
+local sample = work .. "/sample.txt"
+vim.fn.writefile({ "plain text" }, sample)
+vim.cmd("edit " .. sample)
+local probe = [[
+import json, sys
+from marj.lsp import registry
+print(json.dumps(sorted(
+    registry.request(r, {"op": "holds", "path": p}, timeout=5)["holds"]
+    for r in registry.live() for p in sys.argv[1:2]
+)))
+]]
+local function holds(path)
+  local done
+  -- not :wait(), which would stop nvim answering the server's question
+  vim.system({ "python", "-c", probe, path }, { text = true }, function(o) done = o end)
+  wait(10000, function() return done ~= nil end)
+  return done and done.code == 0 and vim.json.decode(done.stdout) or done
+end
+local held = holds(vim.fn.resolve(sample))
+check("every server says nvim holds a plain text file it has open", type(held) == "table" and #held > 0
+  and vim.iter(held):all(function(h) return h == true end), held)
+local not_held = holds(vim.fn.resolve(work) .. "/never-opened.txt")
+check("and not one it hasn't", type(not_held) == "table" and #not_held > 0
+  and vim.iter(not_held):all(function(h) return h == false end), not_held)
 end
 
 -- a script error must still write the results and quit, or nvim waits for input

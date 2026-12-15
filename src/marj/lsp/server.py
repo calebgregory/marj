@@ -5,7 +5,7 @@ at each anchor and format error, and sends `marj/threads` when a document's comm
 change. Editor commands (`marj.comment`, `marj.reply`, `marj.resolve`,
 `marj.delete`, `marj.reanchor`) come back as `workspace/applyEdit`, so only the server edits the
 threads; `marj.refresh` sends the threads again, and `marj.seen` marks a file's
-inbox row read.
+inbox row read. The `marj/focus` notification says the editor gained or lost focus.
 
     documents   the server and its open documents
     sync        whether a buffer and its file still agree
@@ -42,6 +42,8 @@ DELETE: ty.Final = "marj.delete"  # the editor's alone: the CLI and its socket c
 REANCHOR: ty.Final = "marj.reanchor"  # the editor's alone, like delete
 REFRESH: ty.Final = "marj.refresh"
 SEEN: ty.Final = "marj.seen"
+# A notification, `{focused}`: the editor gained focus (true) or lost it (false).
+FOCUS: ty.Final = "marj/focus"
 # LSP's RequestFailed: the request was well formed, and the server declined it.
 _REQUEST_FAILED: ty.Final = -32803
 
@@ -56,6 +58,14 @@ def build() -> CommentsServer:
     @server.feature(types.SHUTDOWN)
     def shutdown(ls: CommentsServer, _: None) -> None:
         bridge.stop(ls)
+
+    @server.feature(FOCUS)
+    def focus(ls: CommentsServer, params: ty.Any) -> None:
+        # a custom notification's params arrive as a namespace object
+        focused = (
+            params.get("focused") if isinstance(params, dict) else getattr(params, "focused", None)
+        )
+        bridge.note_focus(ls, focused is True)
 
     @server.feature(types.TEXT_DOCUMENT_DID_OPEN)
     def did_open(ls: CommentsServer, params: types.DidOpenTextDocumentParams) -> None:

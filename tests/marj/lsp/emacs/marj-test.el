@@ -933,6 +933,75 @@ buffer's text in the argument's range when it went.")
       (should (marj-test--wait 10 (lambda () (marj-test--said "marj: hello from a lemon"))))
       (marj-test--wait 5 (lambda () (not (process-live-p process)))))))
 
+(defun marj-test--records ()
+  "The records beside the servers' sockets, as alists."
+  (mapcar (lambda (path)
+            (with-temp-buffer
+              (insert-file-contents path)
+              (json-parse-buffer :object-type 'alist :false-object nil :null-object nil)))
+          (file-expand-wildcards (expand-file-name "lsp/*.json" (getenv "MARJ_STATE_DIR")))))
+
+(defun marj-test--every-record (predicate)
+  (let ((records (marj-test--records)))
+    (and records (cl-every predicate records))))
+
+(ert-deftest marj-test-gaining-and-losing-focus-reaches-the-servers-records ()
+  (marj-test--with-work
+    (marj-test--visit (marj-test--python-file))
+    (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) t)))
+      (funcall after-focus-change-function))
+    (should (marj-test--wait 10 (lambda ()
+                                  (marj-test--every-record
+                                   (lambda (r) (and (alist-get 'in_focus r) (numberp (alist-get 'focused r))))))))
+    (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) nil)))
+      (funcall after-focus-change-function))
+    (should (marj-test--wait 10 (lambda ()
+                                  (marj-test--every-record
+                                   (lambda (r) (and (not (alist-get 'in_focus r))
+                                                    (numberp (alist-get 'focused r))))))))))
+
+(ert-deftest marj-test-a-server-started-while-emacs-has-focus-records-it ()
+  (marj-test--with-work
+    (let* ((root (file-name-as-directory (make-temp-file (expand-file-name "seed" marj-test--work) t)))
+           (code (expand-file-name "seed.py" root)))
+      (make-directory (expand-file-name ".git" root))
+      (with-temp-file code (insert "x = 1\n"))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) t)))
+        (marj-test--visit code)
+        (should (marj-test--wait
+                 10 (lambda ()
+                      (cl-some (lambda (r)
+                                 (and (member (directory-file-name (file-truename root))
+                                              (append (alist-get 'roots r) nil))
+                                      (alist-get 'in_focus r)))
+                               (marj-test--records))))))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) nil)))
+        (funcall after-focus-change-function)))))
+
+(defun marj-test--holds (path)
+  "What every server says when asked whether its editor holds PATH: a list of t and nil.
+Asked from a process emacs doesn't wait on, so it can answer the server meanwhile."
+  (let* ((output (generate-new-buffer " *holds*"))
+         (probe "import json, sys
+from marj.lsp import registry
+print(json.dumps([registry.request(r, {'op': 'holds', 'path': sys.argv[1]}, timeout=5)['holds'] for r in registry.live()]))")
+         (process (make-process :name "holds" :buffer output :sentinel #'ignore
+                                :command (list "python" "-c" probe path))))
+    (should (marj-test--wait 15 (lambda () (not (process-live-p process)))))
+    (prog1 (with-current-buffer output
+             (append (json-parse-string (string-trim (buffer-string)) :false-object nil) nil))
+      (kill-buffer output))))
+
+(ert-deftest marj-test-holds-says-whether-emacs-visits-a-file-the-server-wasnt-given ()
+  (marj-test--with-work
+    (marj-test--visit (marj-test--python-file))
+    (let ((sample (marj-test--file "sample.txt" '("plain text"))))
+      (find-file sample)
+      (let ((held (marj-test--holds (file-truename sample))))
+        (should (and held (cl-every #'identity held))))
+      (let ((not-held (marj-test--holds (expand-file-name "never-opened.txt" marj-test--work))))
+        (should (and not-held (cl-notany #'identity not-held)))))))
+
 ;;; Another comment system's keys
 
 (defvar-keymap marj-test-other-mode-map "C-c ; c" #'marj-test-other-comment)

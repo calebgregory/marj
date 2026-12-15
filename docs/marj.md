@@ -325,39 +325,22 @@ marj editor open <path> [--line <n>] [--lemon <channel>] [--focus]
 marj editor notify <message>
 ```
 
-`open` shows a file in an editor with `window/showDocument`, and which editor depends on
-whether the call names a lemon.
+`open` shows a file in an editor with `window/showDocument`. It asks, in turn, passing to the next when one doesn't answer:
 
-- With `--lemon`, as the inbox opener does with the row's lemon (`{under}`), the file opens
-  beside that lemon: in the editor in its terminal workspace, which lemonaid reports
-  (`lemonaid lemon where`), else in a new one there. Editors elsewhere aren't tried, even
-  one whose workspace holds the file, since it may be in any terminal workspace. When
-  lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back
-  to the row's URI.
-- Without it, or with an empty `--lemon` (a row drawn under no lemon), `open` asks in turn,
-  passing to the next when none answers: the servers whose workspace holds the path; the
-  one in the terminal workspace of the lemon whose latest reply there you haven't read;
-  the one in the caller's own; and failing all, a new editor beside that lemon, or beside
-  the caller when a lemon runs the command. With no server answering and no lemon, it
-  prints why and exits 1.
+1. an editor that already has the file open, in any buffer, wherever it is. A second nvim on the file would stop at the swap-file prompt, and two buffers on one file can overwrite each other's changes. The server knows only the Python and Markdown files the editor gave it, so for any other file it asks the editor (`marj/holds`, a request with `{uri}` answered `{holds}`).
+2. among the editors allowed, the one you were in most recently, if you were in it within `recent_focus_minutes` (10 by default; marj's config, [README](../README.md#configuring)). The editor in focus now comes first.
+3. failing those, a new editor beside the lemon.
 
-A server that doesn't answer passes the choice to the next. A new editor is `$EDITOR`
-(else nvim), started with `+<line>` before the file, as vi and emacs take it, in a new
-window or tab beside the lemon (`lemonaid lemon open-beside`; see
-[open-beside.md](https://github.com/petergaultney/lemonaid/blob/main/docs/open-beside.md)). Only nvim and emacs (`emacs` or `emacsclient`) have a marj
-client, so marj warns that any other editor opens the file without its comments. The program is found on `PATH` first,
-so a missing one fails here and the inbox falls back to the row's URI.
+Which editors are allowed in step 2 depends on whether the call names a lemon:
 
-Without `--line`, the file opens at the anchor of the thread holding that lemon's latest
-reply you haven't read, if there is one. Without `--focus` the cursor stays where it is;
-with it, lemonaid also brings the editor's pane forward (`lemonaid go --pane`), from a
-pane of the same tmux server or WezTerm instance. When several servers qualify for a step,
-the one that already has the file open wins, then one whose workspace holds it, then the
-one in the caller's terminal workspace, then the newest; an editor that doesn't say
-quickly whether it has the file open goes last. A terminal workspace is a tmux session or
-a WezTerm workspace (`marj.location`); cmux has none, so there the caller's terminal
-workspace doesn't count. `notify` shows a message, and with no server prints why and exits
-1.
+- With `--lemon`, as the inbox opener does with the row's lemon (`{under}`), those in that lemon's terminal workspace, which lemonaid reports (`lemonaid lemon where`). An editor elsewhere, even one whose workspace holds the file, may be in any terminal workspace. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI.
+- Without it, or with an empty `--lemon` (a row drawn under no lemon), the servers whose workspace holds the path, the one in the terminal workspace of the lemon whose latest reply there you haven't read, and the one in the caller's own. The new editor of step 3 opens beside that lemon, or beside the caller when a lemon runs the command. With no lemon to open one beside, every editor allowed is asked after the recent ones, however long ago you were in it; with none answering, `open` prints why and exits 1.
+
+Each editor's client tells its server when the editor gains or loses focus (`marj/focus`, a notification with `{focused}`), and a server that starts later as soon as it starts. The server records the time in its record beside the socket, so `open` ranks editors without asking each one. An editor that never reported focus counts from when its server started. In tmux, an editor hears of focus only with `set -g focus-events on` in `tmux.conf`. Without it, marj knows only when each editor started, so after `recent_focus_minutes` an editor that doesn't have the file open gives way to a new one beside the lemon. Editors last in focus at the same time keep the order of the list above: the one whose workspace holds the file, then the one beside the lemon, then the caller's. An editor that doesn't say quickly whether it has the file open, or whose server can't get an answer from it, is asked last; every editor is asked at once, so a stalled one holds up the rest for at most a second.
+
+A new editor is `$EDITOR` (else nvim), started with `+<line>` before the file, as vi and emacs take it, in a new window or tab beside the lemon (`lemonaid lemon open-beside`; see [open-beside.md](https://github.com/petergaultney/lemonaid/blob/main/docs/open-beside.md)). It closes when you quit the editor. Only nvim and emacs (`emacs` or `emacsclient`) have a marj client, so marj warns that any other editor opens the file without its comments. The program is found on `PATH` first, so a missing one fails here and the inbox falls back to the row's URI.
+
+Without `--line`, the file opens at the anchor of the thread holding that lemon's latest reply you haven't read, if there is one. Without `--focus` the cursor stays where it is; with it, lemonaid also brings the editor's pane forward (`lemonaid go --pane`), from a pane of the same tmux server or WezTerm instance. A terminal workspace is a tmux session or a WezTerm workspace (`marj.location`); cmux has none, so there the caller's terminal workspace doesn't count. `notify` shows a message, and with no server prints why and exits 1.
 
 ## The nvim client
 
@@ -386,6 +369,10 @@ require("marj").start_server() -- so `marj editor open` reaches nvim before a fi
 `vim.fn.system` waits for Python to start; to keep startup fast, ask with
 `vim.system` and set up in its callback, as enabling after startup attaches the
 server to the buffers already open.
+
+In tmux, add `set -g focus-events on` to `tmux.conf`, so nvim hears when you move in
+and out of its pane and `marj editor open` can prefer the nvim you were last in (see
+"The editor server").
 
 - **Threads.** The client lights up the text each thread is about, puts the first
   line of its first comment after it (on a line of its own below when the line would
@@ -437,7 +424,9 @@ server to the buffers already open.
   keeping your draft.
 - **`marj editor open`** shows the file in a vertical split of the current tab,
   or in the window already showing it, and leaves the cursor where it was unless
-  given `--focus`.
+  given `--focus`. The client tells the server when nvim gains or loses focus
+  (`FocusGained`, `FocusLost`), so `open` prefers the editor you were last in. In
+  tmux, nvim hears of focus only with `set -g focus-events on`.
 
 ## The emacs client
 
@@ -473,7 +462,10 @@ users the nvim client's keys.
   frames in several terminals, and the server can't tell the client which one is beside
   the lemon, so the frame you last used stands in for it. The server records the terminal
   of the frame selected when it started (an `emacsclient -t` frame carries its client's
-  `TMUX` and `WEZTERM_PANE`), so `--focus` brings that terminal forward.
+  `TMUX` and `WEZTERM_PANE`), so `--focus` brings that terminal forward. The client tells
+  the server when emacs gains or loses focus (`after-focus-change-function`), so `open`
+  prefers the editor you were last in; a terminal frame hears of focus only when its
+  terminal reports it, in tmux with `set -g focus-events on`.
 
 ## Watching a file for comments
 

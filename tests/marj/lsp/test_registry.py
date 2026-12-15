@@ -53,3 +53,15 @@ def test_a_state_directory_too_long_for_a_socket_gives_none(monkeypatch, tmp_pat
     monkeypatch.setenv("MARJ_STATE_DIR", str(tmp_path / ("x" * 120)))
 
     assert registry.socket_path(1) is None
+
+
+def test_a_record_written_before_the_focus_report_reads_as_never_focused() -> None:
+    record = _record(os.getpid(), session="tools", started=5.0)
+    data = registry.dataclasses.asdict(record)
+    del data["focused"], data["in_focus"]
+    registry.directory().mkdir(parents=True, exist_ok=True)
+    (registry.directory() / f"{record.pid}.json").write_text(registry.json.dumps(data))
+
+    [read] = registry.live()
+
+    assert (read, read.last_in_focus()) == (record, 5.0)
