@@ -181,25 +181,7 @@ frame `emacsclient -t' made carries its client's environment."
         (message "marj: the server doesn't count in UTF-32; comments near wide characters may be misplaced")))
     (jsonrpc-notify connection :initialized (make-hash-table))
     (puthash root connection marj--connections)
-    (add-function :after after-focus-change-function #'marj--report-focus)
-    ;; Focus may have come before the hook did, and a new server hears no change while
-    ;; you stay in emacs: tell every server, and this one whether emacs has focus now.
-    (marj--report-focus)
-    (when marj--focused (jsonrpc-notify connection :marj/focus '(:focused t)))
     connection))
-
-(defvar marj--focused nil "Whether the servers last heard that this emacs has focus.")
-
-(defun marj--report-focus ()
-  "Tell every server when this emacs gains or loses focus, so `marj editor open'
-prefers the editor you were last in.  A terminal frame hears of focus only when
-its terminal reports it: in tmux, with `focus-events on'."
-  (let ((focused (and (cl-some (lambda (frame) (eq (frame-focus-state frame) t)) (frame-list)) t)))
-    (unless (eq focused marj--focused)
-      (setq marj--focused focused)
-      (dolist (connection (hash-table-values marj--connections))
-        (when (jsonrpc-running-p connection)
-          (jsonrpc-notify connection :marj/focus (list :focused (if focused t :json-false))))))))
 
 (defun marj--on-shutdown (connection)
   (maphash (lambda (root running)

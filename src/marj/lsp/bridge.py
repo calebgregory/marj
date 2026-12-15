@@ -3,7 +3,6 @@
 
 import asyncio
 import atexit
-import dataclasses
 import json
 import logging
 import os
@@ -48,35 +47,22 @@ async def start(ls: CommentsServer) -> None:
     roots = [Path(uris.to_fs_path(folder.uri) or "") for folder in ls.workspace.folders.values()]
     if not roots and ls.workspace.root_path:
         roots = [Path(ls.workspace.root_path)]
-    ls.record = registry.Record(
-        pid=pid,
-        socket=str(path),
-        roots=tuple(str(root.resolve()) for root in roots if str(root)),
-        location=location.here(),
-        started=time.time(),
-        # a report the client sent as soon as it could, before we got here
-        focused=ls.focus[0] if ls.focus else None,
-        in_focus=ls.focus[1] if ls.focus else False,
+    registry.write(
+        registry.Record(
+            pid=pid,
+            socket=str(path),
+            roots=tuple(str(root.resolve()) for root in roots if str(root)),
+            location=location.here(),
+            started=time.time(),
+        )
     )
-    registry.write(ls.record)
     atexit.register(registry.remove, pid)
-
-
-def note_focus(ls: CommentsServer, in_focus: bool) -> None:
-    """The editor gained focus, or lost it: record when in the record beside the socket, so
-    `marj editor open` can prefer the editor you were last in without asking each one."""
-    ls.focus = (time.time(), in_focus)
-    if ls.record is None:  # not written yet, or no socket to write it beside
-        return
-    ls.record = dataclasses.replace(ls.record, focused=ls.focus[0], in_focus=in_focus)
-    registry.write(ls.record)
 
 
 def stop(ls: CommentsServer) -> None:
     if ls.bridge is not None:
         ls.bridge.close()
         ls.bridge = None
-    ls.record = None
     registry.remove(os.getpid())
 
 

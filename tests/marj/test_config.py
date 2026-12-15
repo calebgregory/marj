@@ -35,28 +35,3 @@ def test_a_config_that_isnt_utf8_is_reported_and_ignored(tmp_path, monkeypatch, 
 
     assert loaded == config.Config()
     assert f"marj couldn't read {path}" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    ("toml", "minutes", "warned"),
-    [
-        ("recent_focus_minutes = 30\n", 30.0, False),
-        ("recent_focus_minutes = 2.5\n", 2.5, False),
-        ("recent_focus_minutes = 0\n", 0.0, False),
-        ("", 10.0, False),
-        ("recent_focus_minutes = -1\n", 10.0, True),
-        ('recent_focus_minutes = "5"\n', 10.0, True),
-        ("recent_focus_minutes = true\n", 10.0, True),
-    ],
-)
-def test_recent_focus_minutes_comes_from_marjs_config(
-    tmp_path, monkeypatch, capsys, toml, minutes, warned
-) -> None:
-    path = tmp_path / "config.toml"
-    path.write_text(toml)
-    monkeypatch.setenv("MARJ_CONFIG", str(path))
-
-    loaded = config.load()
-
-    assert loaded == config.Config(recent_focus_minutes=minutes)
-    assert ("recent_focus_minutes" in capsys.readouterr().err) == warned

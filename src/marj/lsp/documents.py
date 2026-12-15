@@ -14,7 +14,7 @@ from pygls.lsp.server import LanguageServer
 from pygls.workspace import TextDocument
 
 from ..comments import model
-from . import positions, publish, registry
+from . import positions, publish
 
 RefusalReason = ty.Literal["diverged", "moved"]
 
@@ -47,9 +47,6 @@ class CommentsServer(LanguageServer):
         # A save that leaves one out removed it. See `sync.note` and `server.did_save`.
         self.held_since_save: dict[str, set[str] | None] = {}
         self.bridge: asyncio.Server | None = None
-        self.record: registry.Record | None = None  # beside the bridge's socket
-        # When the editor last reported focus, and whether it had it (`bridge.note_focus`).
-        self.focus: tuple[float, bool] | None = None
         # The repair under way of each document with shared comment ids, with the open
         # document it is for, and its text when it last had no shared ids
         # (`server._repair_shared_ids`). The task is kept so it lives until it ends.

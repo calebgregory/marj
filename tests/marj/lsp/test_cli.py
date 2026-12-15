@@ -111,12 +111,12 @@ def test_nvim_path_prints_the_client_plugin_directory(capsys) -> None:
 _SERVER: ty.Final = "/tmp/tmux-1/default"
 
 
-_NOW: ty.Final = time.time()
+_JUST_NOW: ty.Final = time.time()
 
 
 def _editors(tmp_path, *workspaces: str) -> None:
-    """A live editor server in each tmux session given, its root a repo the file isn't in,
-    each last in focus a moment ago."""
+    """A live editor server in each tmux session given, started just now, its root a repo the
+    file isn't in."""
     for pid, workspace in zip((os.getpid(), os.getppid()), workspaces, strict=False):
         registry.write(
             registry.Record(
@@ -124,8 +124,7 @@ def _editors(tmp_path, *workspaces: str) -> None:
                 socket="/nowhere.sock",
                 roots=(str(tmp_path / "repo"),),
                 location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
-                started=1.0,
-                focused=_NOW,
+                started=_JUST_NOW,
             )
         )
 
@@ -173,7 +172,7 @@ def _editor_open(*words: str) -> int:
     return exited.value.code
 
 
-def test_open_outside_every_root_prefers_the_editor_beside_the_lemon_that_wrote_in_it(
+def test_an_editor_beside_the_lemon_without_the_file_open_gives_way_to_a_new_one(
     monkeypatch, shown, tmp_path
 ) -> None:
     note = tmp_path / "notes" / "guide.md"
@@ -182,7 +181,10 @@ def test_open_outside_every_root_prefers_the_editor_beside_the_lemon_that_wrote_
 
     _editor_open(str(note))
 
-    assert shown == ["work"]
+    assert (shown, terminal_commands()) == (
+        [],
+        [["lemon", "open-beside", "claude:abc", "--", "/opt/bin/nvim", str(note.resolve())]],
+    )
 
 
 def test_open_with_no_editor_near_the_lemon_or_you_starts_one_beside_the_lemon(
@@ -257,7 +259,7 @@ def test_a_refused_focus_still_shows_the_file(monkeypatch, capsys, shown, tmp_pa
     assert "not brought forward" in capsys.readouterr().err
 
 
-def test_of_editors_last_in_focus_together_the_one_whose_workspace_holds_the_file_comes_first(
+def test_with_no_lemon_the_editor_whose_workspace_holds_the_file_comes_before_your_own(
     monkeypatch, shown, tmp_path
 ) -> None:
     guide = tmp_path / "repo" / "guide.md"
@@ -272,17 +274,15 @@ def test_of_editors_last_in_focus_together_the_one_whose_workspace_holds_the_fil
                 roots=(str(tmp_path / root),),
                 location=location.Location("tmux", _SERVER, workspace, pane="%1"),
                 started=1.0,
-                focused=_NOW,
             )
         )
-    _lemon_wrote_in(monkeypatch, guide, session="lma")
 
     _editor_open(str(guide))
 
     assert shown == ["repo-editor"]
 
 
-def test_lemon_names_whose_editor_to_use_over_the_latest_replier(
+def test_lemon_names_whom_to_open_beside_over_the_latest_replier(
     monkeypatch, shown, tmp_path
 ) -> None:
     note = tmp_path / "notes" / "guide.md"
@@ -297,13 +297,12 @@ def test_lemon_names_whose_editor_to_use_over_the_latest_replier(
 
     _editor_open(str(note), "--lemon", "claude:a")
 
-    assert shown == ["a-session"]
+    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:a"])
 
 
 def test_an_editor_that_doesnt_answer_passes_to_the_next(monkeypatch, shown, tmp_path) -> None:
-    note = tmp_path / "notes" / "guide.md"
+    guide = tmp_path / "repo" / "guide.md"  # no lemon wrote in it, so no lemon to open beside
     _editors(tmp_path, "work", "lma")
-    _lemon_wrote_in(monkeypatch, note, session="work")
 
     def request(record, message, timeout=None):
         if record.location.workspace == "work":
@@ -315,26 +314,9 @@ def test_an_editor_that_doesnt_answer_passes_to_the_next(monkeypatch, shown, tmp
 
     monkeypatch.setattr(cli.registry, "request", request)
 
-    exit_code = _editor_open(str(note))
+    exit_code = _editor_open(str(guide))
 
     assert (exit_code, shown) == (0, ["lma"])
-
-
-@pytest.mark.parametrize(
-    "lemonaid", ["knows no such lemon", "isn't installed"], ids=["where fails", "no lemonaid"]
-)
-def test_without_the_lemons_location_your_own_editor_shows_it(
-    monkeypatch, shown, tmp_path, lemonaid
-) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    _editors(tmp_path, "lma")
-    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:abc")
-    if lemonaid == "isn't installed":
-        monkeypatch.setenv("MARJ_LEMONAID", str(tmp_path / "no-such-lemonaid"))
-
-    _editor_open(str(note))
-
-    assert shown == ["lma"]
 
 
 def test_with_no_nvim_to_start_the_command_fails_so_the_inbox_can_fall_back(
@@ -450,9 +432,9 @@ def test_without_a_line_the_editor_opens_at_the_lemons_latest_unread_reply(
     assert terminal_commands()[0][5] == expected
 
 
-def test_a_named_lemon_s_file_opens_only_beside_that_lemon(monkeypatch, shown, tmp_path) -> None:
+def test_a_named_lemon_s_file_opens_in_a_new_editor_beside_it(monkeypatch, shown, tmp_path) -> None:
     guide = tmp_path / "repo" / "guide.md"
-    _editors(tmp_path, "elsewhere", "lma")  # both hold the file; lma is your own
+    _editors(tmp_path, "work", "lma")  # both started just now, neither with the file open
     lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
     monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
 
@@ -468,8 +450,6 @@ def _editor(
     workspace: str = "work",
     roots: tuple[str, ...] = (),
     started: float = 1.0,
-    focused: float | None = None,
-    in_focus: bool = False,
 ) -> None:
     """A live editor server in tmux session *workspace*."""
     registry.write(
@@ -479,8 +459,6 @@ def _editor(
             roots=roots,
             location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
             started=started,
-            focused=focused,
-            in_focus=in_focus,
         )
     )
 
@@ -509,7 +487,7 @@ def _shown_by(monkeypatch, *, holding: int | None = None) -> list[int]:
 def test_a_stalled_editor_doesn_t_hold_up_one_that_has_the_file_open(monkeypatch, tmp_path) -> None:
     note = tmp_path / "notes" / "guide.md"
     healthy, stalled = os.getppid(), os.getpid()
-    _editor(stalled, focused=_NOW, in_focus=True)
+    _editor(stalled)
     _editor(healthy)
     _lemon_in_work(monkeypatch)
     asked: list[tuple[int, str, float | None]] = []
@@ -561,11 +539,12 @@ def test_every_editor_is_asked_at_once_whether_it_has_the_file_open(monkeypatch,
     ["its server doesn't answer", "its server answers, its editor doesn't"],
 )
 def test_an_editor_that_didn_t_answer_is_asked_to_show_last(monkeypatch, tmp_path, silence) -> None:
-    note = tmp_path / "repo" / "guide.md"
+    guide = tmp_path / "repo" / "guide.md"  # no lemon wrote in it, so no lemon to open beside
     healthy, stalled = os.getppid(), os.getpid()
-    _editor(stalled, focused=_NOW, in_focus=True)  # in focus, and yet asked last
-    _editor(healthy, focused=_NOW - 60)
-    _lemon_in_work(monkeypatch)
+    repo = (str(tmp_path / "repo"),)
+    _editor(stalled, workspace="lma", roots=repo, started=2.0)  # yours, and newer: else first
+    _editor(healthy, workspace="work", roots=repo)
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
     shows: list[int] = []
 
     def request(record, message, timeout=None):
@@ -580,109 +559,22 @@ def test_an_editor_that_didn_t_answer_is_asked_to_show_last(monkeypatch, tmp_pat
 
     monkeypatch.setattr(cli.registry, "request", request)
 
-    _editor_open(str(note), "--lemon", "claude:abc")
+    _editor_open(str(guide))
 
     assert shows == [healthy]
 
 
-def test_the_editor_you_were_in_last_comes_before_one_started_later(monkeypatch, tmp_path) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    older, newer = os.getpid(), os.getppid()
-    _editor(older, started=_NOW - 3600, focused=_NOW - 60)
-    _editor(newer, started=_NOW - 600, focused=_NOW - 300)
-    _lemon_in_work(monkeypatch)
-    shown_by = _shown_by(monkeypatch)
-
-    _editor_open(str(note), "--lemon", "claude:abc")
-
-    assert shown_by == [older]
-
-
-def test_the_editor_in_focus_comes_before_one_you_left_later(monkeypatch, tmp_path) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    in_focus, left = os.getpid(), os.getppid()
-    _editor(in_focus, focused=_NOW - 3600, in_focus=True)  # you went in an hour ago, and stayed
-    _editor(left, focused=_NOW - 60)
-    _lemon_in_work(monkeypatch)
-    shown_by = _shown_by(monkeypatch)
-
-    _editor_open(str(note), "--lemon", "claude:abc")
-
-    assert shown_by == [in_focus]
-
-
-@pytest.mark.parametrize(
-    ("minutes_ago", "config", "reused"),
-    [(9, "", True), (11, "", False), (11, "recent_focus_minutes = 30\n", True)],
-    ids=["within the default", "past the default", "within the config's"],
-)
-def test_an_editor_you_weren_t_in_recently_gives_way_to_a_new_one_beside_the_lemon(
-    monkeypatch, tmp_path, minutes_ago, config, reused
-) -> None:
-    (tmp_path / "marj.toml").write_text(config)
-    monkeypatch.setenv("MARJ_CONFIG", str(tmp_path / "marj.toml"))
-    note = tmp_path / "notes" / "guide.md"
-    _editor(os.getpid(), focused=time.time() - minutes_ago * 60)
-    _lemon_in_work(monkeypatch)
-    shown_by = _shown_by(monkeypatch)
-
-    _editor_open(str(note), "--lemon", "claude:abc")
-
-    assert (shown_by, terminal_commands()) == (
-        ([os.getpid()], [])
-        if reused
-        else (
-            [],
-            [["lemon", "open-beside", "claude:abc", "--", "/opt/bin/nvim", str(note.resolve())]],
-        )
-    )
-
-
-def test_an_editor_from_before_the_focus_report_counts_from_its_start(
-    monkeypatch, tmp_path
-) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    _editor(os.getpid(), started=time.time() - 60)  # no focus reported
-    _editor(os.getppid(), started=time.time() - 3600)
-    _lemon_in_work(monkeypatch)
-    shown_by = _shown_by(monkeypatch)
-
-    _editor_open(str(note), "--lemon", "claude:abc")
-
-    assert shown_by == [os.getpid()]
-
-
-def test_an_editor_with_the_file_open_is_used_wherever_and_whenever_you_were_in_it(
-    monkeypatch, tmp_path
-) -> None:
+def test_an_editor_with_the_file_open_is_used_wherever_it_is(monkeypatch, tmp_path) -> None:
     note = tmp_path / "notes" / "guide.md"
     elsewhere, beside = os.getpid(), os.getppid()
-    _editor(elsewhere, workspace="other", focused=_NOW - 86400)
-    _editor(beside, focused=_NOW, in_focus=True)
+    _editor(elsewhere, workspace="other")
+    _editor(beside)
     _lemon_in_work(monkeypatch)
     shown_by = _shown_by(monkeypatch, holding=elsewhere)
 
     _editor_open(str(note), "--lemon", "claude:abc")
 
     assert (shown_by, terminal_commands()) == ([elsewhere], [])
-
-
-def test_without_a_lemon_named_the_editor_you_were_in_last_comes_before_one_holding_the_root(
-    monkeypatch, tmp_path
-) -> None:
-    guide = tmp_path / "repo" / "guide.md"
-    holds_root, yours = os.getpid(), os.getppid()
-    _editor(
-        holds_root, workspace="repo-editor", roots=(str(tmp_path / "repo"),), focused=_NOW - 300
-    )
-    _editor(yours, workspace="lma", focused=_NOW - 60)
-    monkeypatch.setenv("FAKE_CHANNEL", "claude:self")
-    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
-    shown_by = _shown_by(monkeypatch)
-
-    _editor_open(str(guide))
-
-    assert shown_by == [yours]
 
 
 def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(
@@ -697,7 +589,6 @@ def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(
                 roots=(),
                 location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
                 started=1.0,
-                focused=_NOW,
             )
         )
     lemons = {
@@ -721,7 +612,7 @@ def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(
 
     _editor_open(str(note))
 
-    assert shown == [("a-session", "First")]
+    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:a"])
 
 
 def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, tmp_path) -> None:
@@ -734,7 +625,6 @@ def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, tmp_p
                 roots=(),
                 location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
                 started=1.0,
-                focused=_NOW,
             )
         )
     lemons = {
@@ -757,7 +647,7 @@ def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, tmp_p
 
     _editor_open(str(note))
 
-    assert shown == ["beta"]
+    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:beta"])
 
 
 def test_a_server_older_than_holds_is_asked_whether_it_has_the_buffer(
@@ -765,7 +655,7 @@ def test_a_server_older_than_holds_is_asked_whether_it_has_the_buffer(
 ) -> None:
     note = tmp_path / "notes" / "guide.md"
     older = os.getpid()
-    _editor(older, workspace="other")  # outside the lemon's workspace, and long out of focus
+    _editor(older, workspace="other")  # outside the lemon's workspace
     _lemon_in_work(monkeypatch)
     asked: list[str] = []
 

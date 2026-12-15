@@ -449,32 +449,6 @@ def test_editor_open_refuses_a_file_outside_every_workspace(env, tmp_path) -> No
     _drive(env, tmp_path, scenario)
 
 
-def test_the_server_records_when_its_editor_gains_and_loses_focus(
-    env, tmp_path, monkeypatch
-) -> None:
-    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])  # where `registry` reads
-
-    def record() -> registry.Record:
-        [only] = registry.live()
-        return only
-
-    async def scenario(editor: _Editor) -> None:
-        started = record()
-        assert (started.focused, started.in_focus) == (None, False)
-
-        editor.client.protocol.notify("marj/focus", {"focused": True})
-        await _until(lambda: record().in_focus)
-        gained = record()
-        editor.client.protocol.notify("marj/focus", {"focused": False})
-        await _until(lambda: not record().in_focus)
-        lost = record()
-
-        assert gained.focused is not None and lost.focused is not None
-        assert started.started <= gained.focused <= lost.focused
-
-    _drive(env, tmp_path, scenario)
-
-
 @pytest.mark.parametrize(
     ("answers", "holds"),
     [(True, True), (False, False), (None, False), ("late", None)],
