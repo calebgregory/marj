@@ -9,15 +9,17 @@ the editor that started it.
 """
 
 import argparse
+import concurrent.futures
 import functools
 import os
 import pathlib
 import shlex
 import shutil
 import sys
+import time
 import typing as ty
 
-from .. import host, location
+from .. import config, host, location
 from ..comments import listing, model, notice
 from . import registry
 
@@ -59,21 +61,6 @@ def _open(a: argparse.Namespace) -> None:
         replier = latest.lemon if latest else ""
         return a.lemon or replier or host.own_channel()
 
-    # Named a lemon (as a reply row's Enter does), the file opens beside that lemon: in the
-    # editor in its terminal workspace, else a new one there. An editor elsewhere whose
-    # workspace holds the file would be in some other workspace, often not the one you mean.
-    # With no lemon named: the editor whose workspace holds the file, then the one beside the
-    # lemon the file is about, then the one in your own terminal workspace; failing all, a new
-    # one beside the lemon. A tier whose editors don't answer passes to the next.
-    tiers: list[ty.Callable[[], list[registry.Record]]] = (
-        [lambda: _near(servers, host.lemon_location(a.lemon))]
-        if a.lemon
-        else [
-            lambda: [record for record in servers if record.covers(target)],
-            lambda: _near(servers, host.lemon_location(lemon()) if lemon() else None),
-            lambda: _near(servers, location.here()),
-        ]
-    )
     # With no line asked for, it opens at that reply, which an editor finds in its buffer,
     # where an unsaved reply is too.
     reply = latest.comment if latest and a.line is None else None
@@ -85,15 +72,14 @@ def _open(a: argparse.Namespace) -> None:
         "focus": a.focus,
     }
     unreachable: list[str] = []
-    for tier in tiers:
-        candidates = tier()
-        if not candidates:
-            continue
+    for server in _editors_to_ask(servers, target, a.lemon, lemon):
         try:
-            server, answer = _ask(candidates, message)
-        except _Unreachable as error:
+            answer = registry.request(server, message)
+        except registry.Unreachable as error:
             unreachable.append(str(error))
             continue
+        if "error" in answer:
+            raise _NoEditor(answer["error"])
         if not answer.get("shown"):
             raise _NoEditor(f"the editor didn't open {a.path}")
         if a.focus and server.location.pane:  # and take you there
@@ -104,6 +90,73 @@ def _open(a: argparse.Namespace) -> None:
         return
     line = a.line or (_line_on_disk(target, reply) if reply else None)
     _open_beside(lemon(), target, line, a.focus, unreachable)
+
+
+def _editors_to_ask(
+    servers: list[registry.Record],
+    target: pathlib.Path,
+    named_lemon: str,
+    lemon: ty.Callable[[], str],
+) -> list[registry.Record]:
+    """The editors to ask in turn to show *target*. When none of them shows it, the caller
+    opens a new one beside the lemon.
+
+    First, an editor that already has the file open, wherever it is: a second nvim on the file
+    would stop at the swap-file prompt, and two buffers on one file can overwrite each other.
+    Then, among the editors allowed, the one you were in most recently, if you were in it
+    within `recent_focus_minutes` (marj's config). With a lemon named (as a reply row's Enter
+    does), the editors allowed are those in its terminal workspace: an editor elsewhere would
+    be in some other workspace, often not the one you mean. With none named, they are those
+    whose workspace holds the file, those beside the lemon the file is about, and those in
+    your own terminal workspace. With no lemon to open a new editor beside, every editor
+    allowed comes last, however long ago you were in it. An editor that doesn't say quickly
+    whether it has the file open is asked last."""
+    if not servers:
+        return []
+    allowed = (
+        _near(servers, host.lemon_location(named_lemon))
+        if named_lemon
+        else [
+            *[record for record in servers if record.covers(target)],
+            *_near(servers, host.lemon_location(lemon()) if lemon() else None),
+            *_near(servers, location.here()),
+        ]
+    )
+    holding, silent = _probe(servers, target)
+    recent_seconds = config.load().recent_focus_minutes * 60
+    now = time.time()
+    recently_focused = [
+        record
+        for record in registry.by_focus(allowed)
+        if record.focused_within(recent_seconds, now)
+    ]
+    stale = [] if lemon() else registry.by_focus(allowed)
+    ordered = _unique([*holding, *recently_focused, *stale])
+    return sorted(ordered, key=lambda record: record.pid in silent)
+
+
+def _probe(
+    servers: list[registry.Record], path: pathlib.Path
+) -> tuple[list[registry.Record], set[int]]:
+    """The servers that have *path* open, the one you were in most recently first, and the
+    pids of those that didn't answer in time. All are asked at once, so a stalled editor
+    holds up the rest no longer than one probe."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(servers)) as pool:
+        answers = list(pool.map(lambda record: _has_open(record, path), servers))
+    holding = [record for record, has_it in zip(servers, answers, strict=True) if has_it]
+    silent = {record.pid for record, has_it in zip(servers, answers, strict=True) if has_it is None}
+    return registry.by_focus(holding), silent
+
+
+def _unique(records: list[registry.Record]) -> list[registry.Record]:
+    """*records* without repeats, each where it first appears."""
+    seen: set[int] = set()
+    unique = []
+    for record in records:
+        if record.pid not in seen:
+            seen.add(record.pid)
+            unique.append(record)
+    return unique
 
 
 def _line_on_disk(target: pathlib.Path, reply: str) -> int | None:
@@ -180,26 +233,9 @@ def _ask(
     servers: list[registry.Record], message: dict[str, ty.Any]
 ) -> tuple[registry.Record, dict[str, ty.Any]]:
     """Ask the server in the caller's terminal workspace, else the newest, passing over any
-    that doesn't answer. To show a file, one that already has it open comes first, then one
-    whose workspace holds it."""
+    that doesn't answer."""
     unreachable = []
-    ordered = registry.by_preference(servers, location.here())
-    if message["op"] == "show" and len(ordered) > 1:
-        path = pathlib.Path(message["path"])
-        ordered = sorted(ordered, key=lambda r: not r.covers(path))
-        # The first that says it has the file open goes first, and we stop asking there; one
-        # that didn't answer goes last, behind every one that did.
-        answered, silent = [], []
-        for record in ordered:
-            has_it = _has_open(record, path)
-            if has_it:
-                rest = ordered[ordered.index(record) + 1 :]
-                ordered = [record, *answered, *rest, *silent]
-                break
-            (answered if has_it is False else silent).append(record)
-        else:
-            ordered = [*answered, *silent]
-    for server in ordered:
+    for server in registry.by_preference(servers, location.here()):
         try:
             answer = registry.request(server, message)
         except registry.Unreachable as error:
@@ -212,9 +248,16 @@ def _ask(
 
 
 def _has_open(server: registry.Record, path: pathlib.Path) -> bool | None:
-    """Whether *server* has *path* open, asked briefly; None when it didn't answer in time, so
-    a stalled editor can't hold up one that answers."""
+    """Whether *server*'s editor has *path* open, in any buffer, asked briefly; None when it
+    didn't answer in time, so a stalled editor can't hold up one that answers. A server older
+    than `holds` knows only the files it was given, so we ask it that."""
     try:
+        answer = registry.request(
+            server, {"op": "holds", "path": str(path)}, timeout=_PROBE_SECONDS
+        )
+        if "error" not in answer:
+            holds = answer.get("holds")
+            return None if holds is None else bool(holds)  # None: its editor didn't answer
         answer = registry.request(
             server, {"op": "buffer", "path": str(path)}, timeout=_PROBE_SECONDS
         )
@@ -248,11 +291,12 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
 
     opening = sub.add_parser(
         "open",
-        help="open a file in an editor. With --lemon, in the editor in that lemon's terminal"
-        " workspace (tmux session, WezTerm workspace), else in a new one beside it ($EDITOR,"
-        " else nvim). Without it, in the editor whose workspace holds the file, else the one"
-        " beside the lemon whose reply in it you haven't read, else the one in your terminal"
-        " workspace, else in a new one beside that lemon",
+        help="open a file in an editor: one that already has it open; else the one you were in"
+        " most recently, if within recent_focus_minutes (marj's config), among those in the"
+        " --lemon's terminal workspace (tmux session, WezTerm workspace), or without --lemon,"
+        " those whose workspace holds the file, beside the lemon whose reply in it you haven't"
+        " read, or in your terminal workspace; else a new one beside that lemon ($EDITOR, else"
+        " nvim)",
     )
     opening.add_argument("path", type=pathlib.Path)
     opening.add_argument("--line", type=int, help="the line to show, from 1")
@@ -260,9 +304,10 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
         "--lemon",
         default="",
         help="the lemon (its channel) the file is about, as an inbox opener's {under} gives it."
-        " Naming one opens the file only beside it: in the editor in its terminal workspace,"
-        " else a new one there, never an editor elsewhere. Without it, or empty, the lemon is"
-        " the one whose reply in the file you haven't read, else the caller",
+        " Naming one opens the file beside it: in an editor in its terminal workspace, else a"
+        " new one there, and elsewhere only in an editor that already has the file open."
+        " Without it, or empty, the lemon is the one whose reply in the file you haven't read,"
+        " else the caller",
     )
     opening.add_argument(
         "--focus",

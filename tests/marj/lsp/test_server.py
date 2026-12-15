@@ -449,6 +449,94 @@ def test_editor_open_refuses_a_file_outside_every_workspace(env, tmp_path) -> No
     _drive(env, tmp_path, scenario)
 
 
+def test_the_server_records_when_its_editor_gains_and_loses_focus(
+    env, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])  # where `registry` reads
+
+    def record() -> registry.Record:
+        [only] = registry.live()
+        return only
+
+    async def scenario(editor: _Editor) -> None:
+        started = record()
+        assert (started.focused, started.in_focus) == (None, False)
+
+        editor.client.protocol.notify("marj/focus", {"focused": True})
+        await _until(lambda: record().in_focus)
+        gained = record()
+        editor.client.protocol.notify("marj/focus", {"focused": False})
+        await _until(lambda: not record().in_focus)
+        lost = record()
+
+        assert gained.focused is not None and lost.focused is not None
+        assert started.started <= gained.focused <= lost.focused
+
+    _drive(env, tmp_path, scenario)
+
+
+@pytest.mark.parametrize(
+    ("answers", "holds"),
+    [(True, True), (False, False), (None, False), ("late", None)],
+    ids=["the editor has it", "it hasn't", "it can't say", "it doesn't answer in time"],
+)
+def test_holds_asks_the_editor_about_a_file_the_server_wasn_t_given(
+    env, tmp_path, monkeypatch, answers, holds
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    sample = tmp_path / "sample.txt"
+    sample.write_text("not Python or Markdown\n")
+
+    async def main() -> None:
+        editor = _Editor(env)
+        asked: list[str] = []
+        answered = asyncio.Event()  # stopping the client mid-answer fails in pygls
+        if answers is None:
+            answered.set()
+        else:
+
+            @editor.client.feature("marj/holds")
+            async def holds_request(params: ty.Any) -> dict[str, bool]:
+                asked.append(_plain(params)["uri"])
+                if answers == "late":
+                    await asyncio.sleep(1)
+                answered.set()
+                return {"holds": answers is True}
+
+        await editor.start(tmp_path)
+        try:
+            [server] = registry.live()
+            answer = await asyncio.to_thread(
+                registry.request, server, {"op": "holds", "path": str(sample)}
+            )
+            assert answer == {"holds": holds}
+            assert asked == ([uris.from_fs_path(str(sample))] if answers is not None else [])
+        finally:
+            await asyncio.wait_for(answered.wait(), _WAIT)
+            await editor.stop()
+
+    asyncio.run(main())
+
+
+def test_holds_is_true_for_a_document_the_server_has_open(env, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    code = tmp_path / "code.py"
+    code.write_text(_CODE)
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(code)
+        await _until(lambda: bool(editor.diagnostics))
+        [server] = registry.live()
+
+        answer = await asyncio.to_thread(
+            registry.request, server, {"op": "holds", "path": str(code)}
+        )
+
+        assert answer == {"holds": True}
+
+    _drive(env, tmp_path, scenario)
+
+
 def test_the_server_removes_its_record_when_it_shuts_down(env, tmp_path) -> None:
     async def main() -> None:
         editor = _Editor(env)

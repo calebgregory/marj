@@ -31,9 +31,22 @@ class Record:
     roots: tuple[str, ...]
     location: location.Location  # the editor's terminal, where the server started
     started: float
+    # When the editor last gained or lost focus, as its client reports (`marj/focus`); None
+    # until it reports either, as from a server older than the report.
+    focused: float | None = None
+    in_focus: bool = False  # the editor's last report was that it gained focus
 
     def covers(self, path: Path) -> bool:
         return any(path.is_relative_to(root) for root in self.roots)
+
+    def last_in_focus(self) -> float:
+        """When you were last in the editor, as far as we know: when it last gained or lost
+        focus, else when its server started, which is when you started it or opened its first
+        file."""
+        return self.focused if self.focused is not None else self.started
+
+    def focused_within(self, seconds: float, now: float) -> bool:
+        return self.in_focus or now - self.last_in_focus() <= seconds
 
 
 def text_digest(text: str) -> str:
@@ -94,6 +107,12 @@ def by_preference(records: ty.Iterable[Record], caller: location.Location) -> li
     first within each."""
     newest_first = sorted(records, key=lambda r: r.started, reverse=True)
     return sorted(newest_first, key=lambda r: not location.near(r.location, caller))
+
+
+def by_focus(records: ty.Iterable[Record]) -> list[Record]:
+    """The editor in focus first, then the one you were in most recently; ties keep their
+    order."""
+    return sorted(records, key=lambda r: (r.in_focus, r.last_in_focus()), reverse=True)
 
 
 def request(

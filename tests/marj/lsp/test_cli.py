@@ -3,6 +3,8 @@ import json
 import os
 import pathlib
 import subprocess
+import threading
+import time
 import typing as ty
 
 import pytest
@@ -44,7 +46,13 @@ def _open_in(monkeypatch, tmp_path, *, server_at: str, caller_at: str) -> list[d
     )
     asked: list[dict] = []
     monkeypatch.setattr(
-        cli.registry, "request", lambda record, message: asked.append(message) or {"shown": True}
+        cli.registry,
+        "request",
+        lambda record, message, timeout=None: (
+            {"holds": False}
+            if message["op"] == "holds"
+            else asked.append(message) or {"shown": True}
+        ),
     )
     parser = argparse.ArgumentParser()
     cli.setup_parser(parser.add_subparsers(dest="command"))
@@ -103,8 +111,12 @@ def test_nvim_path_prints_the_client_plugin_directory(capsys) -> None:
 _SERVER: ty.Final = "/tmp/tmux-1/default"
 
 
+_NOW: ty.Final = time.time()
+
+
 def _editors(tmp_path, *workspaces: str) -> None:
-    """A live editor server in each tmux session given, its root a repo the file isn't in."""
+    """A live editor server in each tmux session given, its root a repo the file isn't in,
+    each last in focus a moment ago."""
     for pid, workspace in zip((os.getpid(), os.getppid()), workspaces, strict=False):
         registry.write(
             registry.Record(
@@ -113,6 +125,7 @@ def _editors(tmp_path, *workspaces: str) -> None:
                 roots=(str(tmp_path / "repo"),),
                 location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
                 started=1.0,
+                focused=_NOW,
             )
         )
 
@@ -128,12 +141,17 @@ def _nvim_installed(monkeypatch) -> None:
 
 @pytest.fixture
 def shown(monkeypatch) -> list[str]:
-    """The tmux session of each editor asked to show a file; the caller runs in session lma."""
+    """The tmux session of each editor asked to show a file, none of which has it open; the
+    caller runs in session lma."""
     asked: list[str] = []
     monkeypatch.setattr(
         cli.registry,
         "request",
-        lambda record, message: asked.append(record.location.workspace) or {"shown": True},
+        lambda record, message, timeout=None: (
+            {"holds": False}
+            if message["op"] == "holds"
+            else asked.append(record.location.workspace) or {"shown": True}
+        ),
     )
     monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
     return asked
@@ -239,7 +257,7 @@ def test_a_refused_focus_still_shows_the_file(monkeypatch, capsys, shown, tmp_pa
     assert "not brought forward" in capsys.readouterr().err
 
 
-def test_the_editor_whose_workspace_holds_the_file_comes_before_every_other(
+def test_of_editors_last_in_focus_together_the_one_whose_workspace_holds_the_file_comes_first(
     monkeypatch, shown, tmp_path
 ) -> None:
     guide = tmp_path / "repo" / "guide.md"
@@ -254,6 +272,7 @@ def test_the_editor_whose_workspace_holds_the_file_comes_before_every_other(
                 roots=(str(tmp_path / root),),
                 location=location.Location("tmux", _SERVER, workspace, pane="%1"),
                 started=1.0,
+                focused=_NOW,
             )
         )
     _lemon_wrote_in(monkeypatch, guide, session="lma")
@@ -281,14 +300,16 @@ def test_lemon_names_whose_editor_to_use_over_the_latest_replier(
     assert shown == ["a-session"]
 
 
-def test_an_editor_that_doesnt_answer_passes_to_the_next_tier(monkeypatch, shown, tmp_path) -> None:
+def test_an_editor_that_doesnt_answer_passes_to_the_next(monkeypatch, shown, tmp_path) -> None:
     note = tmp_path / "notes" / "guide.md"
     _editors(tmp_path, "work", "lma")
     _lemon_wrote_in(monkeypatch, note, session="work")
 
-    def request(record, message):
+    def request(record, message, timeout=None):
         if record.location.workspace == "work":
             raise registry.Unreachable("the socket is gone")
+        if message["op"] == "holds":
+            return {"holds": False}
         shown.append(record.location.workspace)
         return {"shown": True}
 
@@ -441,98 +462,227 @@ def test_a_named_lemon_s_file_opens_only_beside_that_lemon(monkeypatch, shown, t
     assert terminal_commands()[0][:3] == ["lemon", "open-beside", "claude:abc"]
 
 
-def test_the_editor_that_already_has_the_file_open_comes_before_a_newer_one(
-    monkeypatch, tmp_path
+def _editor(
+    pid: int,
+    *,
+    workspace: str = "work",
+    roots: tuple[str, ...] = (),
+    started: float = 1.0,
+    focused: float | None = None,
+    in_focus: bool = False,
 ) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    for pid, started in ((os.getpid(), 1.0), (os.getppid(), 2.0)):  # the parent's is newer
-        registry.write(
-            registry.Record(
-                pid=pid,
-                socket="/nowhere.sock",
-                roots=(),
-                location=location.Location("tmux", _SERVER, "work", pane=f"%{pid}"),
-                started=started,
-            )
+    """A live editor server in tmux session *workspace*."""
+    registry.write(
+        registry.Record(
+            pid=pid,
+            socket="/nowhere.sock",
+            roots=roots,
+            location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
+            started=started,
+            focused=focused,
+            in_focus=in_focus,
         )
+    )
+
+
+def _lemon_in_work(monkeypatch) -> None:
+    """claude:abc runs in tmux session work; the caller runs in session lma."""
     lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
     monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
+
+
+def _shown_by(monkeypatch, *, holding: int | None = None) -> list[int]:
+    """The pid of each editor asked to show a file; only *holding* has it open."""
     shown_by: list[int] = []
 
     def request(record, message, timeout=None):
-        if message["op"] == "buffer":
-            return {"open": record.pid == os.getpid()}
+        if message["op"] == "holds":
+            return {"holds": record.pid == holding}
         shown_by.append(record.pid)
         return {"shown": True}
 
     monkeypatch.setattr(cli.registry, "request", request)
-    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
-
-    _editor_open(str(note), "--lemon", "claude:abc")
-
-    assert shown_by == [os.getpid()]
+    return shown_by
 
 
-def test_a_stalled_editor_isn_t_asked_once_another_has_the_file_open(monkeypatch, tmp_path) -> None:
+def test_a_stalled_editor_doesn_t_hold_up_one_that_has_the_file_open(monkeypatch, tmp_path) -> None:
     note = tmp_path / "notes" / "guide.md"
     healthy, stalled = os.getppid(), os.getpid()
-    for pid, started in ((stalled, 1.0), (healthy, 2.0)):  # the healthy one is newer
-        registry.write(
-            registry.Record(
-                pid=pid,
-                socket="/nowhere.sock",
-                roots=(),
-                location=location.Location("tmux", _SERVER, "work", pane=f"%{pid}"),
-                started=started,
-            )
-        )
-    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
-    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    _editor(stalled, focused=_NOW, in_focus=True)
+    _editor(healthy)
+    _lemon_in_work(monkeypatch)
     asked: list[tuple[int, str, float | None]] = []
 
     def request(record, message, timeout=None):
         asked.append((record.pid, message["op"], timeout))
         if record.pid == stalled:
             raise registry.Unreachable("the editor server didn't answer: timed out")
-        return {"open": True} if message["op"] == "buffer" else {"shown": True}
+        return {"holds": True} if message["op"] == "holds" else {"shown": True}
 
     monkeypatch.setattr(cli.registry, "request", request)
-    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
 
     _editor_open(str(note), "--lemon", "claude:abc")
 
-    assert asked == [(healthy, "buffer", cli._PROBE_SECONDS), (healthy, "show", None)]
+    probes, shows = asked[:2], asked[2:]
+    assert sorted(probes) == sorted(
+        [(healthy, "holds", cli._PROBE_SECONDS), (stalled, "holds", cli._PROBE_SECONDS)]
+    )
+    assert shows == [(healthy, "show", None)]
 
 
-def test_an_editor_that_didn_t_answer_is_asked_to_show_last(monkeypatch, tmp_path) -> None:
-    note = tmp_path / "repo" / "guide.md"
-    healthy, stalled = os.getppid(), os.getpid()
-    for pid, started, roots in ((stalled, 1.0, (str(tmp_path / "repo"),)), (healthy, 2.0, ())):
-        registry.write(
-            registry.Record(
-                pid=pid,
-                socket="/nowhere.sock",
-                roots=roots,
-                location=location.Location("tmux", _SERVER, "work", pane=f"%{pid}"),
-                started=started,
-            )
-        )
-    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
-    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
-    asked: list[tuple[int, str]] = []
+def test_every_editor_is_asked_at_once_whether_it_has_the_file_open(monkeypatch, tmp_path) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editor(os.getpid())
+    _editor(os.getppid())
+    _lemon_in_work(monkeypatch)
+    both_asking = threading.Barrier(2, timeout=5)  # broken if one probe waits for the other
+    shown_by: list[int] = []
 
     def request(record, message, timeout=None):
-        asked.append((record.pid, message["op"]))
-        if record.pid == stalled:
-            raise registry.Unreachable("the editor server didn't answer: timed out")
-        return {"open": False} if message["op"] == "buffer" else {"shown": True}
+        if message["op"] == "holds":
+            try:
+                both_asking.wait()
+            except threading.BrokenBarrierError:
+                raise registry.Unreachable("timed out") from None
+            return {"holds": record.pid == os.getpid()}
+        shown_by.append(record.pid)
+        return {"shown": True}
 
     monkeypatch.setattr(cli.registry, "request", request)
-    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
 
     _editor_open(str(note), "--lemon", "claude:abc")
 
-    assert asked == [(stalled, "buffer"), (healthy, "buffer"), (healthy, "show")]
+    assert shown_by == [os.getpid()]
+
+
+@pytest.mark.parametrize(
+    "silence",
+    ["its server doesn't answer", "its server answers, its editor doesn't"],
+)
+def test_an_editor_that_didn_t_answer_is_asked_to_show_last(monkeypatch, tmp_path, silence) -> None:
+    note = tmp_path / "repo" / "guide.md"
+    healthy, stalled = os.getppid(), os.getpid()
+    _editor(stalled, focused=_NOW, in_focus=True)  # in focus, and yet asked last
+    _editor(healthy, focused=_NOW - 60)
+    _lemon_in_work(monkeypatch)
+    shows: list[int] = []
+
+    def request(record, message, timeout=None):
+        if message["op"] == "holds":
+            if record.pid != stalled:
+                return {"holds": False}
+            if silence == "its server doesn't answer":
+                raise registry.Unreachable("the editor server didn't answer: timed out")
+            return {"holds": None}
+        shows.append(record.pid)
+        return {"shown": True}
+
+    monkeypatch.setattr(cli.registry, "request", request)
+
+    _editor_open(str(note), "--lemon", "claude:abc")
+
+    assert shows == [healthy]
+
+
+def test_the_editor_you_were_in_last_comes_before_one_started_later(monkeypatch, tmp_path) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    older, newer = os.getpid(), os.getppid()
+    _editor(older, started=_NOW - 3600, focused=_NOW - 60)
+    _editor(newer, started=_NOW - 600, focused=_NOW - 300)
+    _lemon_in_work(monkeypatch)
+    shown_by = _shown_by(monkeypatch)
+
+    _editor_open(str(note), "--lemon", "claude:abc")
+
+    assert shown_by == [older]
+
+
+def test_the_editor_in_focus_comes_before_one_you_left_later(monkeypatch, tmp_path) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    in_focus, left = os.getpid(), os.getppid()
+    _editor(in_focus, focused=_NOW - 3600, in_focus=True)  # you went in an hour ago, and stayed
+    _editor(left, focused=_NOW - 60)
+    _lemon_in_work(monkeypatch)
+    shown_by = _shown_by(monkeypatch)
+
+    _editor_open(str(note), "--lemon", "claude:abc")
+
+    assert shown_by == [in_focus]
+
+
+@pytest.mark.parametrize(
+    ("minutes_ago", "config", "reused"),
+    [(9, "", True), (11, "", False), (11, "recent_focus_minutes = 30\n", True)],
+    ids=["within the default", "past the default", "within the config's"],
+)
+def test_an_editor_you_weren_t_in_recently_gives_way_to_a_new_one_beside_the_lemon(
+    monkeypatch, tmp_path, minutes_ago, config, reused
+) -> None:
+    (tmp_path / "marj.toml").write_text(config)
+    monkeypatch.setenv("MARJ_CONFIG", str(tmp_path / "marj.toml"))
+    note = tmp_path / "notes" / "guide.md"
+    _editor(os.getpid(), focused=time.time() - minutes_ago * 60)
+    _lemon_in_work(monkeypatch)
+    shown_by = _shown_by(monkeypatch)
+
+    _editor_open(str(note), "--lemon", "claude:abc")
+
+    assert (shown_by, terminal_commands()) == (
+        ([os.getpid()], [])
+        if reused
+        else (
+            [],
+            [["lemon", "open-beside", "claude:abc", "--", "/opt/bin/nvim", str(note.resolve())]],
+        )
+    )
+
+
+def test_an_editor_from_before_the_focus_report_counts_from_its_start(
+    monkeypatch, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editor(os.getpid(), started=time.time() - 60)  # no focus reported
+    _editor(os.getppid(), started=time.time() - 3600)
+    _lemon_in_work(monkeypatch)
+    shown_by = _shown_by(monkeypatch)
+
+    _editor_open(str(note), "--lemon", "claude:abc")
+
+    assert shown_by == [os.getpid()]
+
+
+def test_an_editor_with_the_file_open_is_used_wherever_and_whenever_you_were_in_it(
+    monkeypatch, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    elsewhere, beside = os.getpid(), os.getppid()
+    _editor(elsewhere, workspace="other", focused=_NOW - 86400)
+    _editor(beside, focused=_NOW, in_focus=True)
+    _lemon_in_work(monkeypatch)
+    shown_by = _shown_by(monkeypatch, holding=elsewhere)
+
+    _editor_open(str(note), "--lemon", "claude:abc")
+
+    assert (shown_by, terminal_commands()) == ([elsewhere], [])
+
+
+def test_without_a_lemon_named_the_editor_you_were_in_last_comes_before_one_holding_the_root(
+    monkeypatch, tmp_path
+) -> None:
+    guide = tmp_path / "repo" / "guide.md"
+    holds_root, yours = os.getpid(), os.getppid()
+    _editor(
+        holds_root, workspace="repo-editor", roots=(str(tmp_path / "repo"),), focused=_NOW - 300
+    )
+    _editor(yours, workspace="lma", focused=_NOW - 60)
+    monkeypatch.setenv("FAKE_CHANNEL", "claude:self")
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
+    shown_by = _shown_by(monkeypatch)
+
+    _editor_open(str(guide))
+
+    assert shown_by == [yours]
 
 
 def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(
@@ -547,6 +697,7 @@ def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(
                 roots=(),
                 location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
                 started=1.0,
+                focused=_NOW,
             )
         )
     lemons = {
@@ -563,7 +714,7 @@ def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(
     def request(record, message, timeout=None):
         if message["op"] == "show":
             shown.append((record.location.workspace, message["reply"]))
-        return {"open": False} if message["op"] == "buffer" else {"shown": True}
+        return {"holds": False} if message["op"] == "holds" else {"shown": True}
 
     monkeypatch.setattr(cli.registry, "request", request)
     monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
@@ -583,6 +734,7 @@ def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, tmp_p
                 roots=(),
                 location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
                 started=1.0,
+                focused=_NOW,
             )
         )
     lemons = {
@@ -598,7 +750,7 @@ def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, tmp_p
     def request(record, message, timeout=None):
         if message["op"] == "show":
             shown.append(record.location.workspace)
-        return {"open": False} if message["op"] == "buffer" else {"shown": True}
+        return {"holds": False} if message["op"] == "holds" else {"shown": True}
 
     monkeypatch.setattr(cli.registry, "request", request)
     monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
@@ -606,3 +758,28 @@ def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, tmp_p
     _editor_open(str(note))
 
     assert shown == ["beta"]
+
+
+def test_a_server_older_than_holds_is_asked_whether_it_has_the_buffer(
+    monkeypatch, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    older = os.getpid()
+    _editor(older, workspace="other")  # outside the lemon's workspace, and long out of focus
+    _lemon_in_work(monkeypatch)
+    asked: list[str] = []
+
+    def request(record, message, timeout=None):
+        asked.append(message["op"])
+        match message["op"]:
+            case "holds":
+                return {"error": "unknown request 'holds'"}
+            case "buffer":
+                return {"open": True, "text": "", "state": "clean"}
+        return {"shown": True}
+
+    monkeypatch.setattr(cli.registry, "request", request)
+
+    _editor_open(str(note), "--lemon", "claude:abc")
+
+    assert (asked, terminal_commands()) == (["holds", "buffer", "show"], [])
