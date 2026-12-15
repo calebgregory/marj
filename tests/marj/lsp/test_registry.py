@@ -2,6 +2,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from marj import location
 from marj.lsp import registry
 
@@ -55,13 +57,18 @@ def test_a_state_directory_too_long_for_a_socket_gives_none(monkeypatch, tmp_pat
     assert registry.socket_path(1) is None
 
 
-def test_a_record_written_before_the_focus_report_reads_as_never_focused() -> None:
-    record = _record(os.getpid(), session="tools", started=5.0)
-    data = registry.dataclasses.asdict(record)
-    del data["focused"], data["in_focus"]
+def test_a_record_with_a_field_this_version_doesn_t_know_is_still_read() -> None:
+    record = _record(os.getpid(), session="tools")
+    data = {**registry.dataclasses.asdict(record), "focused": None, "in_focus": False}
     registry.directory().mkdir(parents=True, exist_ok=True)
     (registry.directory() / f"{record.pid}.json").write_text(registry.json.dumps(data))
 
-    [read] = registry.live()
+    assert registry.live() == [record]
 
-    assert (read, read.last_in_focus()) == (record, 5.0)
+
+@pytest.mark.parametrize("text", ["[]", "null", "3", "{"])
+def test_a_record_that_isn_t_a_json_object_is_passed_over(text) -> None:
+    registry.write(_record(os.getpid(), session="tools"))
+    (registry.directory() / "1.json").write_text(text)
+
+    assert registry.live() == [_record(os.getpid(), session="tools")]

@@ -27,7 +27,6 @@ marj reads `~/.config/marj/config.toml` (`MARJ_CONFIG` names another file):
 
 ```toml
 author = "Caleb Gregory"   # what your own comments are signed with; else your login name
-recent_focus_minutes = 10  # how recently you were in an editor for `marj editor open` to use it
 ```
 
 ## Using marj with lemonaid

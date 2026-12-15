@@ -16,10 +16,9 @@ import pathlib
 import shlex
 import shutil
 import sys
-import time
 import typing as ty
 
-from .. import config, host, location
+from .. import host, location
 from ..comments import listing, model, notice
 from . import registry
 
@@ -72,7 +71,7 @@ def _open(a: argparse.Namespace) -> None:
         "focus": a.focus,
     }
     unreachable: list[str] = []
-    for server in _editors_to_ask(servers, target, a.lemon, lemon):
+    for server in _editors_to_ask(servers, target, lemon):
         try:
             answer = registry.request(server, message)
         except registry.Unreachable as error:
@@ -93,59 +92,41 @@ def _open(a: argparse.Namespace) -> None:
 
 
 def _editors_to_ask(
-    servers: list[registry.Record],
-    target: pathlib.Path,
-    named_lemon: str,
-    lemon: ty.Callable[[], str],
+    servers: list[registry.Record], target: pathlib.Path, lemon: ty.Callable[[], str]
 ) -> list[registry.Record]:
-    """The editors to ask in turn to show *target*. When none of them shows it, the caller
-    opens a new one beside the lemon.
-
-    First, an editor that already has the file open, wherever it is: a second nvim on the file
-    would stop at the swap-file prompt, and two buffers on one file can overwrite each other.
-    Then, among the editors allowed, the one you were in most recently, if you were in it
-    within `recent_focus_minutes` (marj's config). With a lemon named (as a reply row's Enter
-    does), the editors allowed are those in its terminal workspace: an editor elsewhere would
-    be in some other workspace, often not the one you mean. With none named, they are those
-    whose workspace holds the file, those beside the lemon the file is about, and those in
-    your own terminal workspace. With no lemon to open a new editor beside, every editor
-    allowed comes last, however long ago you were in it. An editor that doesn't say quickly
-    whether it has the file open is asked last."""
+    """The editors to ask in turn to show *target*: those that already have it open, wherever
+    they are, since a second nvim on the file would stop at the swap-file prompt, and two
+    buffers on one file can overwrite each other. When none of them shows it, the caller opens
+    a new editor beside the lemon. With no lemon to open one beside, as when you run the
+    command in a shell, the editors whose workspace holds the file and those in your own
+    terminal workspace come after. An editor that doesn't say quickly whether it has the file
+    open is asked last."""
     if not servers:
         return []
-    allowed = (
-        _near(servers, host.lemon_location(named_lemon))
-        if named_lemon
+    holding, silent = _probe(servers, target)
+    without_a_lemon = (
+        []
+        if lemon()
         else [
             *[record for record in servers if record.covers(target)],
-            *_near(servers, host.lemon_location(lemon()) if lemon() else None),
             *_near(servers, location.here()),
         ]
     )
-    holding, silent = _probe(servers, target)
-    recent_seconds = config.load().recent_focus_minutes * 60
-    now = time.time()
-    recently_focused = [
-        record
-        for record in registry.by_focus(allowed)
-        if record.focused_within(recent_seconds, now)
-    ]
-    stale = [] if lemon() else registry.by_focus(allowed)
-    ordered = _unique([*holding, *recently_focused, *stale])
+    ordered = _unique([*holding, *without_a_lemon])
     return sorted(ordered, key=lambda record: record.pid in silent)
 
 
 def _probe(
     servers: list[registry.Record], path: pathlib.Path
 ) -> tuple[list[registry.Record], set[int]]:
-    """The servers that have *path* open, the one you were in most recently first, and the
-    pids of those that didn't answer in time. All are asked at once, so a stalled editor
+    """The servers that have *path* open, the one in the caller's terminal workspace first,
+    then the newest, and the pids of those that didn't answer in time. All are asked at once, so a stalled editor
     holds up the rest no longer than one probe."""
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(servers)) as pool:
         answers = list(pool.map(lambda record: _has_open(record, path), servers))
     holding = [record for record, has_it in zip(servers, answers, strict=True) if has_it]
     silent = {record.pid for record, has_it in zip(servers, answers, strict=True) if has_it is None}
-    return registry.by_focus(holding), silent
+    return registry.by_preference(holding, location.here()), silent
 
 
 def _unique(records: list[registry.Record]) -> list[registry.Record]:
@@ -291,12 +272,10 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
 
     opening = sub.add_parser(
         "open",
-        help="open a file in an editor: one that already has it open; else the one you were in"
-        " most recently, if within recent_focus_minutes (marj's config), among those in the"
-        " --lemon's terminal workspace (tmux session, WezTerm workspace), or without --lemon,"
-        " those whose workspace holds the file, beside the lemon whose reply in it you haven't"
-        " read, or in your terminal workspace; else a new one beside that lemon ($EDITOR, else"
-        " nvim)",
+        help="open a file in an editor that already has it open, wherever it is; else in a new"
+        " one ($EDITOR, else nvim) in a new window beside the lemon, in its terminal workspace"
+        " (tmux session, WezTerm workspace). With no lemon, in an editor whose workspace holds"
+        " the file or one in your terminal workspace",
     )
     opening.add_argument("path", type=pathlib.Path)
     opening.add_argument("--line", type=int, help="the line to show, from 1")
@@ -304,10 +283,8 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
         "--lemon",
         default="",
         help="the lemon (its channel) the file is about, as an inbox opener's {under} gives it."
-        " Naming one opens the file beside it: in an editor in its terminal workspace, else a"
-        " new one there, and elsewhere only in an editor that already has the file open."
-        " Without it, or empty, the lemon is the one whose reply in the file you haven't read,"
-        " else the caller",
+        " A new editor opens beside it. Without it, or empty, the lemon is the one whose reply"
+        " in the file you haven't read, else the caller",
     )
     opening.add_argument(
         "--focus",

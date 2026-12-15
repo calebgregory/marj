@@ -229,12 +229,14 @@ check("a buffer with its own comments keeps its comment key", vim.b[vbuf].other_
 vim.cmd("edit " .. code)
 
 -- 9. editor open shows a file in a split without taking the cursor
+-- run as from a shell, with no lemon: a lemon's call opens a new editor beside it instead
+local as_shell = { text = true, env = { FAKE_CHANNEL = "" } }
 vim.cmd("write")
 local guide = work .. "/guide.md"
 vim.fn.writefile({ "# Guide", "", "line three" }, guide)
 local wins_before, cur = #vim.api.nvim_tabpage_list_wins(0), vim.api.nvim_get_current_win()
 local opened
-vim.system({ "marj", "editor", "open", guide, "--line", "3" }, { text = true }, function(o) opened = o end)
+vim.system({ "marj", "editor", "open", guide, "--line", "3" }, as_shell, function(o) opened = o end)
 wait(8000, function() return opened ~= nil end)
 check("editor open exits 0", opened and opened.code == 0, opened)
 check("a split shows the guide", wait(2000, function() return vim.fn.bufwinid(vim.fn.bufnr(guide)) ~= -1 end))
@@ -400,7 +402,7 @@ vim.cmd("edit!")
 -- 18. editor open on the file you are in leaves your cursor alone
 vim.api.nvim_win_set_cursor(0, { 1, 0 })
 local reopened
-vim.system({ "marj", "editor", "open", spanned, "--line", "2" }, { text = true }, function(o) reopened = o end)
+vim.system({ "marj", "editor", "open", spanned, "--line", "2" }, as_shell, function(o) reopened = o end)
 wait(8000, function() return reopened ~= nil end)
 wait(300)
 check("the cursor stays on line 1", vim.api.nvim_win_get_cursor(0)[1] == 1 and vim.api.nvim_get_current_buf() == sbuf)
@@ -1057,39 +1059,7 @@ check("]u says the unread comments are in orphaned threads", vim.iter(vim.list_s
   :any(function(n) return n:find("orphaned", 1, true) ~= nil end), vim.list_slice(notes, notes_before_orphan + 1))
 vim.cmd("write")
 
--- 53. focus gained and lost reaches every marj server's record, for `marj editor open`
-local function records()
-  return vim.tbl_map(function(path) return vim.json.decode(table.concat(vim.fn.readfile(path), "\n")) end,
-    vim.fn.glob(vim.env.MARJ_STATE_DIR .. "/lsp/*.json", false, true))
-end
-local function all_records(pred)
-  local found = records()
-  return #found > 0 and vim.iter(found):all(pred)
-end
-vim.api.nvim_exec_autocmds("FocusGained", {})
-check("focus gained is recorded", wait(5000, function()
-  return all_records(function(r) return r.in_focus == true and type(r.focused) == "number" end)
-end), records())
-vim.api.nvim_exec_autocmds("FocusLost", {})
-check("focus lost is recorded", wait(5000, function()
-  return all_records(function(r) return r.in_focus == false and type(r.focused) == "number" end)
-end), records())
-
--- 54. a server that starts after nvim heard of focus hears of it at once
-vim.api.nvim_exec_autocmds("FocusGained", {})
-local seed_root = work .. "/seed"
-vim.fn.mkdir(seed_root .. "/.git", "p")
-vim.fn.writefile({ "x = 1" }, seed_root .. "/seed.py")
-vim.cmd("edit " .. seed_root .. "/seed.py")
-local function seed_record()
-  return vim.iter(records()):find(function(r) return vim.tbl_contains(r.roots, vim.fn.resolve(seed_root)) end)
-end
-check("a server started while nvim has focus records it", wait(8000, function()
-  local r = seed_record()
-  return r ~= nil and r.in_focus == true
-end), records())
-
--- 55. `holds`: the server asks nvim about a file it wasn't given, so `open` won't start a
+-- 53. `holds`: the server asks nvim about a file it wasn't given, so `open` won't start a
 -- second nvim on it
 local sample = work .. "/sample.txt"
 vim.fn.writefile({ "plain text" }, sample)

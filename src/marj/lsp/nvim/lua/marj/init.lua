@@ -560,25 +560,6 @@ function M.start_server()
   vim.lsp.start(vim.tbl_extend("force", server, { root_dir = vim.fn.getcwd() }), { attach = false })
 end
 
--- Whether nvim has focus, as it last heard; nil until it hears either way.  In tmux, nvim
--- hears of focus only with `focus-events on`.
-local in_focus = nil
-
--- Tells every marj server of this nvim that it gained or lost focus, so `marj editor open`
--- prefers the editor you were last in.
-local function report_focus(focused)
-  in_focus = focused
-  for _, client in ipairs(vim.lsp.get_clients({ name = "marj" })) do
-    client:notify("marj/focus", { focused = focused })
-  end
-end
-
--- A server that starts after nvim heard of focus hears of it at once, as it would hear of
--- no change while you stay in nvim.
-function M.on_init(client)
-  if in_focus ~= nil then client:notify("marj/focus", { focused = in_focus }) end
-end
-
 -- The server's `marj/holds`: whether a loaded buffer is of the file, which the server knows
 -- of only for the files it was given, so `marj editor open` doesn't start a second nvim on it.
 function M.holds(_, params)
@@ -595,9 +576,6 @@ end
 
 function M.setup(opts)
   opts = opts or {}
-  local focus = vim.api.nvim_create_augroup("marj_focus", { clear = true })
-  vim.api.nvim_create_autocmd("FocusGained", { group = focus, callback = function() report_focus(true) end })
-  vim.api.nvim_create_autocmd("FocusLost", { group = focus, callback = function() report_focus(false) end })
   config.keys = vim.tbl_extend("force", config.keys, opts.keys or {})
   config.yield_to = opts.yield_to or config.yield_to
   if opts.autosave ~= nil then config.autosave = opts.autosave end

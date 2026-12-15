@@ -14,6 +14,5 @@ return {
     ["window/showDocument"] = marj.show_document,
     ["marj/holds"] = marj.holds,
   },
-  on_init = marj.on_init,
   on_attach = marj.on_attach,
 }

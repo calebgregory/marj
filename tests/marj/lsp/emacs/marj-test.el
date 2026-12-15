@@ -888,8 +888,10 @@ buffer's text in the argument's range when it went.")
 ;;; Being reached by a lemon
 
 (defun marj-test--editor-open (&rest arguments)
-  "Run `marj editor open' with ARGUMENTS, answering the server meanwhile; its exit code."
-  (let ((process (make-process :name "marj editor open" :buffer (generate-new-buffer " *open*")
+  "Run `marj editor open' with ARGUMENTS, answering the server meanwhile; its exit code.
+It runs as from a shell, with no lemon: a lemon's call opens a new editor beside it instead."
+  (let* ((process-environment (cons "FAKE_CHANNEL=" process-environment))
+         (process (make-process :name "marj editor open" :buffer (generate-new-buffer " *open*")
                                :command (append '("marj" "editor" "open") arguments))))
     (should (marj-test--wait 15 (lambda () (not (process-live-p process)))))
     (process-exit-status process)))
@@ -932,51 +934,6 @@ buffer's text in the argument's range when it went.")
     (let ((process (make-process :name "notify" :command '("marj" "editor" "notify" "hello from a lemon"))))
       (should (marj-test--wait 10 (lambda () (marj-test--said "marj: hello from a lemon"))))
       (marj-test--wait 5 (lambda () (not (process-live-p process)))))))
-
-(defun marj-test--records ()
-  "The records beside the servers' sockets, as alists."
-  (mapcar (lambda (path)
-            (with-temp-buffer
-              (insert-file-contents path)
-              (json-parse-buffer :object-type 'alist :false-object nil :null-object nil)))
-          (file-expand-wildcards (expand-file-name "lsp/*.json" (getenv "MARJ_STATE_DIR")))))
-
-(defun marj-test--every-record (predicate)
-  (let ((records (marj-test--records)))
-    (and records (cl-every predicate records))))
-
-(ert-deftest marj-test-gaining-and-losing-focus-reaches-the-servers-records ()
-  (marj-test--with-work
-    (marj-test--visit (marj-test--python-file))
-    (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) t)))
-      (funcall after-focus-change-function))
-    (should (marj-test--wait 10 (lambda ()
-                                  (marj-test--every-record
-                                   (lambda (r) (and (alist-get 'in_focus r) (numberp (alist-get 'focused r))))))))
-    (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) nil)))
-      (funcall after-focus-change-function))
-    (should (marj-test--wait 10 (lambda ()
-                                  (marj-test--every-record
-                                   (lambda (r) (and (not (alist-get 'in_focus r))
-                                                    (numberp (alist-get 'focused r))))))))))
-
-(ert-deftest marj-test-a-server-started-while-emacs-has-focus-records-it ()
-  (marj-test--with-work
-    (let* ((root (file-name-as-directory (make-temp-file (expand-file-name "seed" marj-test--work) t)))
-           (code (expand-file-name "seed.py" root)))
-      (make-directory (expand-file-name ".git" root))
-      (with-temp-file code (insert "x = 1\n"))
-      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) t)))
-        (marj-test--visit code)
-        (should (marj-test--wait
-                 10 (lambda ()
-                      (cl-some (lambda (r)
-                                 (and (member (directory-file-name (file-truename root))
-                                              (append (alist-get 'roots r) nil))
-                                      (alist-get 'in_focus r)))
-                               (marj-test--records))))))
-      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) nil)))
-        (funcall after-focus-change-function)))))
 
 (defun marj-test--holds (path)
   "What every server says when asked whether its editor holds PATH: a list of t and nil.
