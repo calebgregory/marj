@@ -24,19 +24,26 @@
 
 (defface marj-anchor '((t :inherit lazy-highlight))
   "The text a thread is about, and in the panel the part of a comment a reply
-is about.")
+is about."
+  :group 'marj)
 (defface marj-sign '((t :inherit success))
-  "The margin mark of a thread.")
+  "The margin mark of a thread."
+  :group 'marj)
 (defface marj-unread '((t :inherit warning))
-  "The mark of a thread with a comment you haven't read, and the unread dot.")
+  "The mark of a thread with a comment you haven't read, and the unread dot."
+  :group 'marj)
 (defface marj-resolved '((t :inherit shadow))
-  "A resolved thread or comment.")
+  "A resolved thread or comment."
+  :group 'marj)
 (defface marj-author '((t :inherit (shadow bold)))
-  "A comment's author in the panel, quieter than its text.")
+  "A comment's author in the panel, quieter than its text."
+  :group 'marj)
 (defface marj-hint '((t :inherit font-lock-comment-face))
-  "A thread's first line, after its anchor.")
+  "A thread's first line, after its anchor."
+  :group 'marj)
 (defface marj-focus '((t :inherit isearch))
-  "The anchor of the thread under the panel's cursor.")
+  "The anchor of the thread under the panel's cursor."
+  :group 'marj)
 
 (defconst marj--hint-length 60)
 (defconst marj--recheck-delay 0.1)
@@ -416,7 +423,7 @@ counts as the text after it."
          (point (marj--past-hidden-markers point))
          (line (line-number-at-pos point t)))
     (dolist (thread marj--threads)
-      (when-let ((range (marj-anchor-range thread)))
+      (when-let* ((range (marj-anchor-range thread)))
         (let* ((start (car range)) (end (cdr range))
                (holds (if (= start end)
                           (= line (line-number-at-pos start t))

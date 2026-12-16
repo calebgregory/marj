@@ -150,7 +150,7 @@ with a dot."
   (get-buffer marj--panel-name))
 
 (defun marj-panel-window ()
-  (when-let ((buffer (marj-panel-buffer)))
+  (when-let* ((buffer (marj-panel-buffer)))
     (get-buffer-window buffer t)))
 
 (defun marj-panel-open-p ()
@@ -207,7 +207,7 @@ on LINE."
 
 (defun marj-panel-draw ()
   "Draw the panel again from its source's threads, keeping point on what it was on."
-  (when-let ((buffer (marj-panel-buffer)))
+  (when-let* ((buffer (marj-panel-buffer)))
     (let* ((source (marj-panel-source))
            (window (get-buffer-window buffer t))
            (all (and source (buffer-local-value 'marj--threads source)))
@@ -321,9 +321,9 @@ on LINE."
 
 (defun marj-panel-close ()
   (interactive)
-  (when-let ((window (marj-panel-window)))
+  (when-let* ((window (marj-panel-window)))
     (delete-window window))
-  (when-let ((buffer (marj-panel-buffer)))
+  (when-let* ((buffer (marj-panel-buffer)))
     (kill-buffer buffer)))
 
 (defun marj-panel--closed ()
