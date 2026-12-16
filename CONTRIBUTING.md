@@ -19,7 +19,7 @@ Thanks for helping. For a bug fix or a small change, open a pull request. For a 
 
 ## What CI checks
 
-- **`test`** runs the tests on Python 3.11 to 3.14, and the editor client tests with nvim 0.12 and emacs 30, failing if any client test skipped.
+- **`test`** runs the tests on Python 3.11 to 3.14, and the editor client tests with nvim 0.12 and emacs 30 and 31, failing if any client test skipped.
 - **`changes`** checks that a PR that changes `src/` adds exactly one well-formed change file, and that it leaves the version and older change files alone.
 
 ## Releases

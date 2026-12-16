@@ -94,6 +94,31 @@ def test_the_emacs_client(tmp_path) -> None:
         assert ran[3] is None, output
 
 
+@pytest.mark.skipif(not _emacs_30(), reason="needs emacs 30")
+def test_the_emacs_client_compiles_without_warnings(tmp_path) -> None:
+    sources = [shutil.copy(source, tmp_path) for source in sorted(cli._EMACS_CLIENT.glob("*.el"))]
+
+    emacs = _run_to_the_end(
+        [
+            "emacs",
+            "--batch",
+            "-Q",
+            "-L",
+            str(tmp_path),
+            "--eval",
+            "(setq byte-compile-error-on-warn t)",
+            "-f",
+            "batch-byte-compile",
+            *sources,
+        ],
+        cwd=tmp_path,
+        env={name: value for name, value in os.environ.items() if name != "EMACSLOADPATH"},
+    )
+
+    assert emacs.returncode == 0, emacs.stderr
+    assert len(list(tmp_path.glob("*.elc"))) == len(sources)
+
+
 def _run_to_the_end(
     command: list[str], *, cwd: Path, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
