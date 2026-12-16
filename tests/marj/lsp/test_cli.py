@@ -432,6 +432,96 @@ def test_without_a_line_the_editor_opens_at_the_lemons_latest_unread_reply(
     assert terminal_commands()[0][5] == expected
 
 
+def test_a_file_whose_replier_has_ended_opens_beside_the_caller_at_that_reply(
+    monkeypatch, shown, tmp_path
+) -> None:
+    code = tmp_path / "scratch" / "code.py"
+    _replied_in(code)  # from claude:abc, which lemonaid no longer has
+    monkeypatch.setenv("FAKE_CHANNEL", "codex:self")
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps({"codex:self": {"front_end": "plain"}}))
+
+    exit_code = _editor_open(str(code))
+
+    assert (exit_code, terminal_commands()) == (
+        0,
+        [["lemon", "open-beside", "codex:self", "--", "/opt/bin/nvim", "+5", str(code.resolve())]],
+    )
+
+
+def test_a_replier_that_has_ended_gives_way_to_the_latest_one_still_running(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    monkeypatch.setenv("FAKE_CHANNEL", "codex:self")
+    lemons = {"claude:a": {"front_end": "plain"}, "codex:self": {"front_end": "plain"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    notice.replied(note, "A (Author)", "First", "one", lemon="claude:a")
+    notice.replied(note, "B (Author)", "Second", "two", lemon="claude:ended")
+
+    _editor_open(str(note))
+
+    assert terminal_commands()[0][:3] == ["lemon", "open-beside", "claude:a"]
+
+
+def test_from_a_shell_a_file_whose_replier_has_ended_opens_in_your_editor(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editors(tmp_path, "work", "lma")
+    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:ended")
+
+    exit_code = _editor_open(str(note))
+
+    assert (exit_code, shown, terminal_commands()) == (0, ["lma"], [])
+
+
+def _ends_after_we_ask(monkeypatch) -> None:
+    """Every replier still runs when marj asks, and may have ended when it opens beside it."""
+    monkeypatch.setattr(cli.host, "has_ended", lambda lemon: False)
+
+
+def test_a_replier_that_ends_while_we_open_gives_way_to_the_caller_at_its_reply(
+    monkeypatch, shown, tmp_path
+) -> None:
+    code = tmp_path / "scratch" / "code.py"
+    _replied_in(code)  # from claude:abc
+    _ends_after_we_ask(monkeypatch)
+    monkeypatch.setenv("FAKE_CHANNEL", "codex:self")
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps({"codex:self": {"front_end": "plain"}}))
+
+    exit_code = _editor_open(str(code))
+
+    assert (exit_code, terminal_commands()) == (
+        0,
+        [["lemon", "open-beside", "codex:self", "--", "/opt/bin/nvim", "+5", str(code.resolve())]],
+    )
+
+
+def test_from_a_shell_a_replier_that_ends_while_we_open_gives_way_to_your_editor(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editors(tmp_path, "work", "lma")
+    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:ended")
+    _ends_after_we_ask(monkeypatch)
+
+    exit_code = _editor_open(str(note))
+
+    assert (exit_code, shown, terminal_commands()) == (0, ["lma"], [])
+
+
+def test_a_named_lemon_that_has_ended_fails_so_the_inbox_can_fall_back(
+    monkeypatch, capsys, shown, tmp_path
+) -> None:
+    monkeypatch.setenv("FAKE_CHANNEL", "codex:self")
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps({"codex:self": {"front_end": "plain"}}))
+
+    exit_code = _editor_open(str(tmp_path / "guide.md"), "--lemon", "claude:ended")
+
+    assert (exit_code, terminal_commands()) == (1, [])
+    assert "couldn't open an editor beside claude:ended" in capsys.readouterr().err
+
+
 def test_a_named_lemon_s_file_opens_in_a_new_editor_beside_it(monkeypatch, shown, tmp_path) -> None:
     guide = tmp_path / "repo" / "guide.md"
     _editors(tmp_path, "work", "lma")  # both started just now, neither with the file open
@@ -575,6 +665,22 @@ def test_an_editor_with_the_file_open_is_used_wherever_it_is(monkeypatch, tmp_pa
     _editor_open(str(note), "--lemon", "claude:abc")
 
     assert (shown_by, terminal_commands()) == ([elsewhere], [])
+
+
+def test_an_editor_with_the_file_open_shows_it_without_asking_where_the_replier_is(
+    monkeypatch, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editor(os.getpid(), workspace="other")
+    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:abc")
+    shown_by = _shown_by(monkeypatch, holding=os.getpid())
+    asked_lemonaid: list[str] = []
+    monkeypatch.setattr(cli.host, "has_ended", lambda lemon: asked_lemonaid.append(lemon) or False)
+    monkeypatch.setattr(cli.host, "own_channel", lambda: asked_lemonaid.append("self") or "")
+
+    _editor_open(str(note))
+
+    assert (shown_by, asked_lemonaid) == ([os.getpid()], [])
 
 
 def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(

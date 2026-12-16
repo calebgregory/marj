@@ -51,18 +51,57 @@ def _open(a: argparse.Namespace) -> None:
         raise _NoEditor("--line counts from 1")
     servers = registry.live()
 
-    # The reply the file is about, the latest unread one (from the named lemon, if one is),
-    # after dismissals, so the lemon chosen and the reply opened at belong together.
-    latest = notice.latest_reply(target, a.lemon)
+    # each lemon's latest unread reply (only the named lemon's, if one is), the newest first
+    latest_replies = notice.latest_replies(target, a.lemon)
 
-    @functools.cache
-    def lemon() -> str:
-        replier = latest.lemon if latest else ""
-        return a.lemon or replier or host.own_channel()
+    # With no line asked for, it opens at the newest of those replies, which an editor finds in
+    # its buffer, where an unsaved reply is too. A lemon that has ended still counts here: you
+    # haven't read its reply, though there is nothing to open an editor beside.
+    reply = latest_replies[0].comment if latest_replies and a.line is None else None
+    show = functools.partial(_show_in_one_of, a, target, reply)
 
-    # With no line asked for, it opens at that reply, which an editor finds in its buffer,
-    # where an unsaved reply is too.
-    reply = latest.comment if latest and a.line is None else None
+    # First the editors that already have it open, wherever they are, since a second nvim on the
+    # file would stop at the swap-file prompt, and two buffers on one file can overwrite each
+    # other. They come before any question to lemonaid, so a slow one can't hold them up.
+    holding, silent = _probe(servers, target) if servers else ([], set())
+    unreachable: list[str] = []
+    if show(holding, unreachable):
+        return
+    line = a.line or (_line_on_disk(target, reply) if reply else None)
+    for lemon in _yield_lemons(a.lemon, latest_replies):
+        if not lemon:
+            others = _without_a_lemon(servers, target, silent)
+            if show([record for record in others if record not in holding], unreachable):
+                return
+        try:
+            _open_beside(lemon, target, line, a.focus, unreachable)
+            return
+        except host.NoLemon as error:  # it ended since we asked, so on to the next
+            failed = _NoEditor(f"couldn't open an editor beside {lemon}: {error}")
+    raise failed
+
+
+def _yield_lemons(named: str, latest_replies: list[notice.Reply]) -> ty.Iterator[str]:
+    """The lemons to open beside, in the order to try them: the *named* one alone, else each
+    replier still running, then the caller ("" when no lemon runs the command)."""
+    if named:
+        yield named
+        return
+    for reply in latest_replies:
+        if not host.has_ended(reply.lemon):
+            yield reply.lemon
+    yield host.own_channel()
+
+
+def _show_in_one_of(
+    a: argparse.Namespace,
+    target: pathlib.Path,
+    reply: str | None,
+    servers: list[registry.Record],
+    unreachable: list[str],
+) -> bool:
+    """Whether one of *servers*, asked in turn, showed *target*. Why each that didn't answer
+    didn't is added to *unreachable*."""
     message = {
         "op": "show",
         "path": str(target),
@@ -70,8 +109,7 @@ def _open(a: argparse.Namespace) -> None:
         "reply": reply,
         "focus": a.focus,
     }
-    unreachable: list[str] = []
-    for server in _editors_to_ask(servers, target, lemon):
+    for server in servers:
         try:
             answer = registry.request(server, message)
         except registry.Unreachable as error:
@@ -86,33 +124,18 @@ def _open(a: argparse.Namespace) -> None:
                 host.bring_forward(server.location)
             except host.Unavailable as error:
                 print(f"marj editor: not brought forward: {error}", file=sys.stderr)
-        return
-    line = a.line or (_line_on_disk(target, reply) if reply else None)
-    _open_beside(lemon(), target, line, a.focus, unreachable)
+        return True
+    return False
 
 
-def _editors_to_ask(
-    servers: list[registry.Record], target: pathlib.Path, lemon: ty.Callable[[], str]
+def _without_a_lemon(
+    servers: list[registry.Record], target: pathlib.Path, silent: set[int]
 ) -> list[registry.Record]:
-    """The editors to ask in turn to show *target*: those that already have it open, wherever
-    they are, since a second nvim on the file would stop at the swap-file prompt, and two
-    buffers on one file can overwrite each other. When none of them shows it, the caller opens
-    a new editor beside the lemon. With no lemon to open one beside, as when you run the
-    command in a shell, the editors whose workspace holds the file and those in your own
-    terminal workspace come after. An editor that doesn't say quickly whether it has the file
-    open is asked last."""
-    if not servers:
-        return []
-    holding, silent = _probe(servers, target)
-    without_a_lemon = (
-        []
-        if lemon()
-        else [
-            *[record for record in servers if record.covers(target)],
-            *_near(servers, location.here()),
-        ]
-    )
-    ordered = _unique([*holding, *without_a_lemon])
+    """The editors to ask in turn when there is no lemon to open one beside, as when you run the
+    command in a shell: those whose workspace holds *target*, then those in your own terminal
+    workspace. One that didn't say quickly whether it has the file open is asked last."""
+    covering = [record for record in servers if record.covers(target)]
+    ordered = _unique([*covering, *_near(servers, location.here())])
     return sorted(ordered, key=lambda record: record.pid in silent)
 
 
@@ -166,7 +189,7 @@ def _open_beside(
             "; ".join(unreachable)
             if unreachable
             else f"no editor server has a workspace that holds {target}, none runs in your"
-            " terminal workspace, and no lemon wrote in it to open an editor beside"
+            " terminal workspace, and no running lemon wrote in it to open an editor beside"
         )
     command = _editor_argv(target, line)
     # By its full path: a pane that can't find the program would close at once, and lemonaid
@@ -185,6 +208,8 @@ def _open_beside(
     command = [str(pathlib.Path(program).absolute()), *command[1:]]
     try:
         host.open_beside(lemon, command, focus)
+    except host.NoLemon:
+        raise
     except host.Unavailable as error:
         raise _NoEditor(f"couldn't open an editor beside {lemon}: {error}") from error
 
@@ -283,8 +308,8 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
         "--lemon",
         default="",
         help="the lemon (its channel) the file is about, as an inbox opener's {under} gives it."
-        " A new editor opens beside it. Without it, or empty, the lemon is the one whose reply"
-        " in the file you haven't read, else the caller",
+        " A new editor opens beside it. Without it, or empty, the lemon is the one still"
+        " running whose reply in the file you haven't read, else the caller",
     )
     opening.add_argument(
         "--focus",

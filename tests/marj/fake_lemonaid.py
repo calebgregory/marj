@@ -3,8 +3,9 @@ nothing from lemonaid. Its inbox is a JSON file, `FAKE_LEMONAID_STATE`; `FAKE_SI
 `FAKE_CHANNEL` are what `watch doc --signature` and `brief id --self --json` answer, with
 `FAKE_INBOX_DOWN` set every inbox command fails, and `FAKE_INBOX_SLOW` makes each one
 take that many seconds first. `FAKE_LEMONS` holds what `lemon where` answers for each channel,
-as JSON; `lemon open-beside` and `go` succeed, unless `FAKE_TERMINAL_REFUSES` is set, and
-each is recorded as a line of JSON in `FAKE_LEMONAID_STATE` with `.terminal` after it."""
+as JSON, and both `lemon where` and `lemon open-beside` fail for a channel not in it, as for a
+lemon that has ended; else `lemon open-beside` and `go` succeed, unless `FAKE_TERMINAL_REFUSES`
+is set, and each is recorded as a line of JSON in `FAKE_LEMONAID_STATE` with `.terminal` after it."""
 
 import argparse
 import json
@@ -22,8 +23,15 @@ def _save(rows: dict) -> None:
     pathlib.Path(os.environ["FAKE_LEMONAID_STATE"]).write_text(json.dumps(rows))
 
 
+def _no_lemon(command: str, channel: str) -> int:
+    said = f"Expected one attached lemon for {channel!r}; found 0"
+    print(f"lemonaid lemon {command}: {said}", file=sys.stderr)
+    return 1
+
+
 def main() -> int:
     args = sys.argv[1:]
+    lemons = json.loads(os.environ.get("FAKE_LEMONS") or "{}")
     if args[:3] == ["brief", "id", "--self"]:
         channel = os.environ.get("FAKE_CHANNEL", "")
         if not channel:
@@ -36,12 +44,12 @@ def main() -> int:
         print(signature or "no signature: no brief")
         return 0 if signature else 2
     if args[:2] == ["lemon", "where"]:
-        found = json.loads(os.environ.get("FAKE_LEMONS") or "{}").get(args[2])
-        if found is None:
-            print(f"lemonaid lemon where: No active lemon for {args[2]!r}", file=sys.stderr)
-            return 1
-        print(json.dumps(found))
+        if args[2] not in lemons:
+            return _no_lemon("where", args[2])
+        print(json.dumps(lemons[args[2]]))
         return 0
+    if args[:2] == ["lemon", "open-beside"] and args[2] not in lemons:
+        return _no_lemon("open-beside", args[2])
     if args[:2] == ["lemon", "open-beside"] or args[0] == "go":
         if os.environ.get("FAKE_TERMINAL_REFUSES"):
             print("not brought forward: you aren't in a pane of that tmux server", file=sys.stderr)
