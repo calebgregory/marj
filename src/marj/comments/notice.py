@@ -261,13 +261,13 @@ class Reply(ty.NamedTuple):
     comment: str
 
 
-def latest_reply(path: pathlib.Path, lemon: str = "") -> Reply | None:
-    """The latest reply in *path* the person hasn't read, from *lemon*, or with none named from
-    any lemon, or None. A reply whose inbox row the person marked read counts as read, as it
-    does for the next change, for every lemon before one is chosen. It shows no pending rows:
+def latest_replies(path: pathlib.Path, lemon: str = "") -> list[Reply]:
+    """Each lemon's latest reply in *path* the person hasn't read, the newest first; with *lemon*
+    named, only its. A reply whose inbox row the person marked read counts as read, as it
+    does for the next change, for every lemon before they are ordered. It shows no pending rows:
     a caller only wants a line to open at, which one failing inbox update mustn't hold up."""
     if not _db_path().exists():
-        return None
+        return []
     resolved = str(path.resolve())
     named = " AND lemon = ?" if lemon else ""
     try:
@@ -287,12 +287,15 @@ def latest_reply(path: pathlib.Path, lemon: str = "") -> Reply | None:
                 _drop_if_dismissed(conn, each, resolved)
             found = conn.execute(
                 "SELECT lemon, comment FROM unread WHERE path = ? AND lemon != ''"
-                f"{named} ORDER BY at DESC LIMIT 1",
+                f"{named} ORDER BY at DESC",
                 (resolved, *([lemon] if lemon else [])),
-            ).fetchone()
+            ).fetchall()
     except sqlite3.Error:
-        return None
-    return Reply(found[0], found[1]) if found else None
+        return []
+    latest_by_lemon: dict[str, Reply] = {}
+    for replier, comment in found:
+        latest_by_lemon.setdefault(replier, Reply(replier, comment))
+    return list(latest_by_lemon.values())
 
 
 def seen(path: pathlib.Path, comment_ids: ty.Iterable[str]) -> None:

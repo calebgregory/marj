@@ -18,6 +18,10 @@ class Unavailable(OSError):
     """lemonaid isn't installed, or a command failed."""
 
 
+class NoLemon(Unavailable):
+    """lemonaid says no lemon runs on a channel: its row is gone, or archived."""
+
+
 def _lemonaid(*args: str, holding: int | None = None) -> str:
     """Run a lemonaid command. *holding* is a file descriptor the command inherits, such as
     a lock's, so the lock stays held until the command ends even if we don't."""
@@ -122,10 +126,36 @@ def lemon_location(lemon: str) -> location.Location | None:
     )
 
 
+def has_ended(lemon: str) -> bool:
+    """Whether lemonaid says no lemon runs on the channel *lemon*. False when it can't say, so
+    that failure isn't mistaken for a lemon that ended."""
+    try:
+        _ask_about(lemon, "where")
+    except NoLemon:
+        return True
+    except Unavailable:
+        return False
+    return False
+
+
+def _ask_about(lemon: str, command: str, *args: str) -> None:
+    """Run `lemonaid lemon <command> <lemon>`; `NoLemon` when no lemon runs on that channel."""
+    try:
+        _lemonaid("lemon", command, lemon, *args)
+    except Unavailable as error:
+        # whole, since an ambiguous name's message differs from a missing one's only at its end
+        missing = f"Expected one attached lemon for {lemon!r}; found 0"
+        archived = f"No active lemon for {lemon!r}"
+        if any(line.endswith((missing, archived)) for line in str(error).splitlines()):
+            raise NoLemon(str(error)) from error
+        raise
+
+
 def open_beside(lemon: str, command: abc.Sequence[str], focus: bool) -> None:
     """Run *command* in a new window or tab of the terminal workspace *lemon* runs in, and with
-    *focus* bring it forward in the caller's terminal, where lemonaid can."""
-    _lemonaid("lemon", "open-beside", lemon, *(["--focus"] if focus else []), "--", *command)
+    *focus* bring it forward in the caller's terminal, where lemonaid can. `NoLemon` when
+    *lemon* has ended."""
+    _ask_about(lemon, "open-beside", *(["--focus"] if focus else []), "--", *command)
 
 
 def bring_forward(where: location.Location) -> None:

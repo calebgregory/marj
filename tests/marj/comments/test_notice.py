@@ -527,9 +527,9 @@ def test_the_latest_unread_reply_leaves_out_one_dismissed_in_the_inbox(tmp_path)
     row = notice.channel(path, "claude:a")
     subprocess.run([os.environ["MARJ_LEMONAID"], "inbox", "read", "--channel", row], check=True)
 
-    latest = notice.latest_reply(path, "claude:a")
+    latest = notice.latest_replies(path, "claude:a")
 
-    assert latest is None
+    assert latest == []
 
 
 def test_the_latest_unread_reply_is_the_newest_one_from_that_lemon(tmp_path) -> None:
@@ -538,7 +538,7 @@ def test_the_latest_unread_reply_is_the_newest_one_from_that_lemon(tmp_path) -> 
     notice.replied(path, "A (Author)", "Second", "two", lemon="claude:a")
     notice.replied(path, "B (Author)", "Third", "three", lemon="claude:b")
 
-    assert notice.latest_reply(path, "claude:a") == notice.Reply("claude:a", "Second")
+    assert notice.latest_replies(path, "claude:a") == [notice.Reply("claude:a", "Second")]
 
 
 def test_the_latest_unread_reply_shows_no_pending_rows(tmp_path, monkeypatch) -> None:
@@ -550,7 +550,19 @@ def test_the_latest_unread_reply_shows_no_pending_rows(tmp_path, monkeypatch) ->
 
     monkeypatch.setattr(notice, "show_pending", failing)
 
-    assert notice.latest_reply(path, "claude:a") == notice.Reply("claude:a", "First")
+    assert notice.latest_replies(path, "claude:a") == [notice.Reply("claude:a", "First")]
+
+
+def test_with_no_lemon_named_each_lemon_s_latest_unread_reply_comes_newest_first(tmp_path) -> None:
+    path = tmp_path / "a.md"
+    notice.replied(path, "A (Author)", "First", "one", lemon="claude:a")
+    notice.replied(path, "B (Author)", "Second", "two", lemon="claude:b")
+    notice.replied(path, "A (Author)", "Third", "three", lemon="claude:a")
+
+    assert notice.latest_replies(path) == [
+        notice.Reply("claude:a", "Third"),
+        notice.Reply("claude:b", "Second"),
+    ]
 
 
 def test_with_no_lemon_named_the_latest_reply_comes_after_dismissals(tmp_path) -> None:
@@ -563,6 +575,6 @@ def test_with_no_lemon_named_the_latest_reply_comes_after_dismissals(tmp_path) -
     row = notice.channel(path, "claude:b")
     subprocess.run([os.environ["MARJ_LEMONAID"], "inbox", "read", "--channel", row], check=True)
 
-    latest = notice.latest_reply(path)
+    latest = notice.latest_replies(path)
 
-    assert latest == notice.Reply("claude:a", "First")
+    assert latest == [notice.Reply("claude:a", "First")]
