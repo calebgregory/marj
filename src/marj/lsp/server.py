@@ -5,7 +5,9 @@ at each anchor and format error, and sends `marj/threads` when a document's comm
 change. Editor commands (`marj.comment`, `marj.reply`, `marj.resolve`,
 `marj.delete`, `marj.reanchor`) come back as `workspace/applyEdit`, so only the server edits the
 threads; `marj.refresh` sends the threads again, and `marj.seen` marks a file's
-inbox row read.
+inbox row read. Comments that arrive by sync, in an open document or (`marj.scan`) in a file
+the editor saw change on disk, become unread when the reader should hear of them
+(`comments.notice.arrived`).
 
     documents   the server and its open documents
     sync        whether a buffer and its file still agree
@@ -22,6 +24,7 @@ import typing as ty
 from collections import abc
 
 from lsprotocol import types
+from pygls import uris
 from pygls.exceptions import JsonRpcException
 
 from .. import config
@@ -42,6 +45,7 @@ DELETE: ty.Final = "marj.delete"  # the editor's alone: the CLI and its socket c
 REANCHOR: ty.Final = "marj.reanchor"  # the editor's alone, like delete
 REFRESH: ty.Final = "marj.refresh"
 SEEN: ty.Final = "marj.seen"
+SCAN: ty.Final = "marj.scan"
 # LSP's RequestFailed: the request was well formed, and the server declined it.
 _REQUEST_FAILED: ty.Final = -32803
 
@@ -208,6 +212,22 @@ def build() -> CommentsServer:
             _in_background(notice.seen, pathlib.Path(document.path), read)
         return {}
 
+    @server.command(SCAN)
+    @_refusals_as_errors
+    async def scan(ls: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
+        """Arguments: `{uri}`. The file changed on disk, as when a sync wrote someone's
+        comment into a note no editor has open: check it for comments that arrived. An open
+        document is checked as it changes, so it is left alone here."""
+        uri = _argument(arguments, "uri", str)
+        if documents.managed(ls, uri) is not None:
+            return {}
+        path = pathlib.Path(uris.to_fs_path(uri) or "")
+        kind = model.file_kind(str(path.resolve()))
+        if kind is None:
+            return {}
+        _in_background(_check_disk, path, kind, _mine())
+        return {}
+
     return server
 
 
@@ -219,6 +239,7 @@ def _refresh(ls: CommentsServer, uri: str) -> None:
     key = documents.key(document.uri)
     doc = parse.parse(document.source, kind)
     _repair_shared_ids(ls, document, kind, doc)
+    _check_arrivals(ls, document, doc)
     codec = documents.codec(ls, document.source)
     ls.text_document_publish_diagnostics(
         types.PublishDiagnosticsParams(
@@ -228,10 +249,12 @@ def _refresh(ls: CommentsServer, uri: str) -> None:
     threads_key = publish.threads_key(doc, document.source)
     if ls.sent_keys.get(key) != threads_key:
         ls.sent_keys[key] = threads_key
+        unread = _unread(document)
+        ls.sent_unread[key] = unread
         ls.protocol.notify(
             THREADS,
             publish.threads_params(
-                document.uri, document.version, document.source, doc, codec, _unread(document)
+                document.uri, document.version, document.source, doc, codec, unread
             ),
         )
     ls.changed.setdefault(key, asyncio.Event()).set()
@@ -337,15 +360,72 @@ def _note_removed(ls: CommentsServer, document: documents.TextDocument) -> None:
     _in_background(notice.removed, pathlib.Path(document.path), held, document.source, kind)
 
 
-def _in_background(change: abc.Callable[..., None], *args: ty.Any) -> None:
+_Result = ty.TypeVar("_Result")
+
+
+def _in_background(
+    change: abc.Callable[..., _Result], *args: ty.Any
+) -> concurrent.futures.Future[_Result]:
     """Run an inbox change on `_INBOX`; a failure is logged, and the row stays pending for the
     next change to show."""
 
-    def logged(done: concurrent.futures.Future[None]) -> None:
+    def logged(done: concurrent.futures.Future[_Result]) -> None:
         if (error := done.exception()) is not None:
             _LOG.warning("couldn't update the inbox rows: %s", error, exc_info=error)
 
-    _INBOX.submit(change, *args).add_done_callback(logged)
+    running = _INBOX.submit(change, *args)
+    running.add_done_callback(logged)
+    return running
+
+
+def _mine() -> frozenset[str]:
+    """The names the reader's comments are signed with."""
+    return frozenset({config.load().signature()})
+
+
+def _check_disk(path: pathlib.Path, kind: model.FileKind, mine: frozenset[str]) -> None:
+    """Check the file on disk for comments that arrived (`notice.arrived`), reading it when
+    the check runs, not when it was asked for, so a check queued behind others never takes
+    an older text for the file as it is."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        _LOG.warning("couldn't check %s for new comments: %s", path, error)
+        return
+    notice.arrived(path, parse.parse(text, kind), mine)
+
+
+def _check_arrivals(
+    ls: CommentsServer, document: documents.TextDocument, doc: model.Document
+) -> None:
+    """Check an open document for comments that arrived (`notice.arrived`) when the comments
+    it holds change, then send its threads again if what is unread differs from what they
+    last carried, so its unread marks show; another editor's server may have recorded the
+    arrival first. A document whose threads can't be read whole isn't checked, nor taken as
+    checked, so the same comments are checked once it reads whole again."""
+    key = documents.key(document.uri)
+    ids = frozenset(notice.identity(c) for c in doc.comments)
+    unreadable = any(e.kind in ("section", "record") for e in doc.errors)
+    if not document.path or unreadable or ls.arrival_ids.get(key) == ids:
+        return
+    ls.arrival_ids[key] = ids
+    loop = asyncio.get_running_loop()
+    uri, path, mine = document.uri, pathlib.Path(document.path), _mine()
+
+    def check() -> list[str]:
+        notice.arrived(path, doc, mine)
+        return notice.unread_ids(path)
+
+    def resend(unread: list[str]) -> None:  # on the server's loop, as `_refresh` runs
+        if documents.managed(ls, uri) is not None and unread != ls.sent_unread.get(key):
+            ls.sent_keys.pop(key, None)
+            _refresh(ls, uri)
+
+    def told(done: concurrent.futures.Future[list[str]]) -> None:
+        if done.exception() is None:
+            loop.call_soon_threadsafe(resend, done.result())
+
+    _in_background(check).add_done_callback(told)
 
 
 def _unread(document: documents.TextDocument) -> list[str]:

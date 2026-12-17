@@ -12,6 +12,7 @@ from lsprotocol import types
 from pygls import uris
 from pygls.lsp.client import LanguageClient
 
+from marj import host
 from marj.comments import cli, notice, operations, parse
 from marj.lsp import positions, registry
 
@@ -1071,5 +1072,154 @@ def test_a_document_that_opens_with_two_comments_with_one_id_keeps_its_error(env
         assert editor.texts[uri] == text
         messages = [d.message for d in editor.diagnostics[-1].diagnostics]
         assert any("used twice" in m for m in messages)
+
+    _drive(env, tmp_path, scenario)
+
+
+def _talk(*replies: str) -> str:
+    """A note with a thread Caleb Gregory started, and a reply from Peter for each id."""
+    records = [
+        '{"id": "k7q", "author": "Caleb Gregory", "at": "2026-12-16T10:00:00Z", "body": "grams?"}',
+        *(
+            f'{{"id": "{rid}", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:0{n + 1}:00Z",'
+            f' "body": "yes"}}'
+            for n, rid in enumerate(replies)
+        ),
+    ]
+    body = "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.\n\n<!-- [marj:threads]\n"
+    return body + "\n".join(records) + "\n-->\n"
+
+
+def test_a_reply_that_arrives_in_an_open_note_is_sent_unread(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk())
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: bool(editor.threads))
+
+        editor.change(uri, _talk("p1a"))
+
+        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+
+    _drive(env, tmp_path, scenario)
+    from ..conftest import inbox_rows
+
+    assert inbox_rows()[notice.channel(note)]["under"] == ""
+
+
+def test_scan_tells_of_a_reply_written_to_a_file_no_editor_has_open(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk())
+    uri = uris.from_fs_path(str(note)) or ""
+
+    async def scenario(editor: _Editor) -> None:
+        await editor.command("marj.scan", {"uri": uri})
+        note.write_text(_talk("p1a"))
+
+        await editor.command("marj.scan", {"uri": uri})
+
+        await _until(lambda: notice.channel(note) in _rows())
+
+    from ..conftest import inbox_rows as _rows
+
+    _drive(env, tmp_path, scenario)
+
+    assert _rows()[notice.channel(note)]["message"] == "Peter: yes"
+
+
+def test_a_reply_that_arrived_while_the_threads_were_broken_is_sent_unread_once_whole(
+    env, tmp_path
+) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk())
+    whole = _talk("p1a")
+    broken = whole.replace("\n-->", '\n{"id": \n-->')
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: bool(editor.threads))
+        editor.change(uri, broken)
+        await asyncio.sleep(0.3)
+
+        editor.change(uri, whole)
+
+        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_reply_another_server_recorded_first_is_still_sent_unread(
+    env, tmp_path, monkeypatch
+) -> None:
+    """Another editor's server (or Obsidian's scan) may record an arrival after this server
+    sent the threads but before its own check runs: the check then finds nothing new, and
+    must still send the reply as unread. A slow inbox holds this server's checks back while
+    the test records the arrival."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk())
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    monkeypatch.setenv("FAKE_INBOX_DOWN", "1")
+    with pytest.raises(host.Unavailable):  # its row stays pending, for the server to show slowly
+        notice.replied(tmp_path / "other.md", "A (Author)", "aaa", "one", lemon="claude:a")
+    monkeypatch.delenv("FAKE_INBOX_DOWN")
+    env["FAKE_INBOX_SLOW"] = "3"  # long enough for the test to step in, even on a busy machine
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _seen(note))
+        editor.change(uri, _talk("p1a"))
+        await _until(
+            lambda: (
+                bool(editor.threads)
+                and any(
+                    c["id"] == "p1a" for t in editor.threads[-1]["threads"] for c in t["comments"]
+                )
+            )
+        )
+        sent_before = editor.threads[-1].get("unread")
+
+        notice.arrived(note, parse.parse(_talk("p1a"), "markdown"), {"Caleb Gregory"})
+
+        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+        assert sent_before == []
+
+    _drive(env, tmp_path, scenario)
+
+
+def _seen(path: Path) -> bool:
+    """Whether marj has recorded a first look at *path*."""
+    import sqlite3
+
+    database = Path(os.environ["MARJ_STATE_DIR"]) / "unread.db"
+    if not database.exists():
+        return False
+    with sqlite3.connect(database) as conn:
+        try:
+            found = conn.execute(
+                "SELECT 1 FROM seen_files WHERE path = ?", (str(path.resolve()),)
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return False
+    return found is not None
+
+
+def test_a_new_reply_that_reuses_a_read_reply_s_id_in_an_open_note_is_sent_unread(
+    env, tmp_path, monkeypatch
+) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk())
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    later = _talk("p1a").replace("10:01:00Z", "11:30:00Z").replace('"body": "yes"', '"body": "no"')
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _seen(note))
+        editor.change(uri, _talk("p1a"))
+        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+        notice.seen(note, ["p1a"])
+        editor.change(uri, later)  # one sync swaps the read reply for a new one with its id
+
+        await _until(lambda: notice.unread_ids(note) == ["p1a"])
 
     _drive(env, tmp_path, scenario)

@@ -578,3 +578,208 @@ def test_with_no_lemon_named_the_latest_reply_comes_after_dismissals(tmp_path) -
     latest = notice.latest_replies(path)
 
     assert latest == [notice.Reply("claude:a", "First")]
+
+
+def _conversation(*replies: tuple[str, str], minute: int = 1) -> str:
+    """A Markdown note with a thread `k7q` that caleb started and the replies, `(id, author)`,
+    posted from *minute* on."""
+    records = [
+        '{"id": "k7q", "author": "caleb", "at": "2026-12-16T10:00:00Z", "body": "what about grams?"}',
+        *(
+            f'{{"id": "{rid}", "re": "k7q", "author": "{author}",'
+            f' "at": "2026-12-16T10:{minute + n:02}:00Z", "body": "reply {rid}\\nmore"}}'
+            for n, (rid, author) in enumerate(replies)
+        ),
+    ]
+    return (
+        "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.\n\n<!-- [marj:threads]\n"
+        + "\n".join(records)
+        + "\n-->\n"
+    )
+
+
+def _arrived(path, text: str, *, on_disk: bool = False) -> list[str]:
+    """What is unread in *path* after marj sees *text* there: in a buffer, or with *on_disk*
+    written to the file and read back, as a scan does."""
+    from marj.comments import parse
+
+    if on_disk:
+        path.write_text(text)
+        text = path.read_text()
+    notice.arrived(path, parse.parse(text, "markdown"), {"caleb"})
+    return notice.unread_ids(path)
+
+
+def test_the_first_look_at_a_file_tells_of_nothing(tmp_path) -> None:
+    path = tmp_path / "plan.md"
+
+    result = _arrived(path, _conversation(("p1a", "peter")))
+
+    assert result == []
+    assert inbox_rows() == {}
+
+
+def test_a_person_s_reply_that_arrives_later_is_unread_in_a_row_of_its_own(tmp_path) -> None:
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+
+    result = _arrived(path, _conversation(("p1a", "peter")))
+
+    row = inbox_rows()[notice.channel(path)]
+    assert result == ["p1a"]
+    assert (row["under"], row["name"], row["message"]) == (
+        "",
+        "↳ 💬 plan.md · 1 unread",
+        "peter: reply p1a",
+    )
+    assert row["metadata"]["opener"] == "editor"
+
+
+def test_a_reply_already_seen_isn_t_told_again(tmp_path) -> None:
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    _arrived(path, _conversation(("p1a", "peter")))
+    notice.seen(path, ["p1a"])
+
+    result = _arrived(path, _conversation(("p1a", "peter")))
+
+    assert result == []
+    assert inbox_rows()[notice.channel(path)]["status"] == "read"
+
+
+def test_a_file_whose_threads_can_t_be_read_whole_changes_nothing(tmp_path) -> None:
+    """A first look at a file whose record is broken mustn't count it as seen without the
+    comments it leaves out, or they would be told of once the record is fixed."""
+    path = tmp_path / "plan.md"
+    whole = _conversation(("p1a", "peter"))
+    broken = whole.replace('"id": "p1a"', '"id": "p1a",,')
+
+    result = _arrived(path, broken)
+    after = _arrived(path, whole)
+
+    assert result == []
+    assert after == []
+
+
+def test_a_new_reply_that_reuses_a_stripped_reply_s_id_is_told(tmp_path) -> None:
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    _arrived(path, _conversation(("p1a", "peter")))
+    notice.seen(path, ["p1a"])
+    _arrived(path, _conversation())
+
+    result = _arrived(path, _conversation(("p1a", "peter"), minute=30))
+
+    assert result == ["p1a"]
+
+
+def test_a_person_s_reply_deleted_before_it_was_read_keeps_its_row(tmp_path) -> None:
+    """Only reading a reply clears it (Caleb, 2026-12-17): its row outlives a deletion, and
+    the person dismisses it."""
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    _arrived(path, _conversation(("p1a", "peter")), on_disk=True)
+
+    result = _arrived(path, _conversation(), on_disk=True)
+
+    assert result == ["p1a"]
+    assert inbox_rows()[notice.channel(path)]["status"] == "unread"
+
+
+def test_a_reply_the_disk_never_held_isn_t_taken_for_deleted(tmp_path) -> None:
+    """A scan of the file can run after an editor saw a reply that isn't saved yet, or read
+    the file before the reply reached it."""
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    _arrived(path, _conversation(("p1a", "peter")))
+
+    result = _arrived(path, _conversation(), on_disk=True)
+
+    assert result == ["p1a"]
+
+
+def test_two_comments_with_one_id_wait_for_their_repair(tmp_path) -> None:
+    """Which of two comments sharing an id is new can't be told by id, so nothing is told
+    or recorded until the server gives one a new id."""
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation(("p1a", "peter")))
+    shared = _conversation(("p1a", "peter"), ("p1a", "caleb"))
+
+    result = _arrived(path, shared)
+    after = _arrived(path, _conversation(("p1a", "peter"), ("x2b", "caleb")))
+
+    assert result == []
+    assert after == []
+
+
+def test_a_buffer_without_a_person_s_reply_leaves_it_unread(tmp_path) -> None:
+    """An editor's buffer may not have taken in a reply the file already holds."""
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    _arrived(path, _conversation(("p1a", "peter")))
+
+    result = _arrived(path, _conversation())
+
+    assert result == ["p1a"]
+
+
+def test_a_reply_no_check_told_of_isn_t_taken_back(tmp_path) -> None:
+    """A row with no lemon may be an old lemon's, whose reply is in another editor's buffer."""
+    path = tmp_path / "plan.md"
+    notice.replied(path, "A (Author)", "NotYetSaved", "two")
+
+    result = _arrived(path, _conversation(), on_disk=True)
+
+    assert result == ["NotYetSaved"]
+
+
+def test_a_row_the_inbox_couldn_t_show_is_shown_by_the_next_look(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    monkeypatch.setenv("FAKE_INBOX_DOWN", "1")
+    _arrived(path, _conversation(("p1a", "peter")))
+    monkeypatch.delenv("FAKE_INBOX_DOWN")
+    missed = dict(inbox_rows())
+
+    result = _arrived(path, _conversation(("p1a", "peter")))
+
+    assert missed == {}
+    assert result == ["p1a"]
+    assert inbox_rows()[notice.channel(path)]["status"] == "unread"
+
+
+def test_migrated_ids_aren_t_taken_for_new_comments(tmp_path) -> None:
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation(("p1a", "peter")))
+    renamed = _conversation(("p1a", "peter")).replace("p1a", "x9z")
+    notice.renamed(path, {"p1a": "x9z"})
+
+    result = _arrived(path, renamed)
+
+    assert result == []
+
+
+def test_a_new_reply_that_reuses_an_id_isn_t_dropped_with_the_old_one(tmp_path) -> None:
+    """The disk held the old `p1a`; a new reply reusing its id is only in a buffer when the
+    disk, with neither, is checked."""
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    _arrived(path, _conversation(("p1a", "peter")), on_disk=True)
+    notice.seen(path, ["p1a"])
+    _arrived(path, _conversation(("p1a", "peter"), minute=30))
+
+    result = _arrived(path, _conversation(), on_disk=True)
+
+    assert result == ["p1a"]
+
+
+def test_a_removal_noted_by_id_leaves_a_person_s_reply_that_took_that_id_unread(tmp_path) -> None:
+    """A save that removed an old `p1a` is noted after a new `p1a` from Peter arrived: only
+    reading Peter's reply clears it."""
+    path = tmp_path / "plan.md"
+    _arrived(path, _conversation())
+    _arrived(path, _conversation(("p1a", "peter")))
+
+    notice.removed(path, {"k7q", "p1a"}, _conversation(), "markdown")
+
+    assert notice.unread_ids(path) == ["p1a"]

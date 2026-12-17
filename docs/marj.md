@@ -244,6 +244,20 @@ marj comments strip <path>
   whole. A comment written to the file posts its row while it holds the file's lock, so
   a strip can't come between the two. When lemonaid can't be reached, the comment is
   still written and the command says the inbox wasn't told.
+- A comment from another person that arrives by sync (Relay writing a colleague's reply
+  into your note) shows a row too, on its own rather than under a lemon, when it answers
+  a thread you started or wrote in: `marj:|<path>`, named like a lemon's. marj keeps the
+  comments it has seen in each file on this machine, by id and time (so a new comment
+  that reuses a stripped one's id is new); a comment it hasn't seen is new. The first time marj sees a file, its comments are taken as known, so old
+  files tell of nothing. A comment is yours when its `author` is your signature
+  (`author` in marj's config). Your own comments, lemons' replies (your own lemons' have
+  their row already), comments in resolved branches, and threads you never wrote in tell
+  of nothing. The editor server checks an open document whenever its comments change,
+  and `marj.scan` checks a file no editor has open, for a client that sees files change
+  on disk, as the Obsidian plugin does for its vault. A file whose threads can't be read
+  whole is left for later. The row clears as a lemon's does, when you read the reply
+  or dismiss the row; a reply deleted before you read it keeps its row until you
+  dismiss it. A row the inbox couldn't show is shown by the next check.
 - A write follows a symlink and changes the file it names, whose extension decides its
   kind. If the file changes while a command computes, whether an editor saved it or
   another command wrote it, `reply`, `resolve` and `strip` start again from the new text,
@@ -295,6 +309,7 @@ and the server answers with `workspace/applyEdit`:
 | `marj.reanchor` | `{uri, id, range}` | `{}` |
 | `marj.refresh` | `{uri}` | `{}`; sends `marj/threads` again |
 | `marj.seen` | `{uri, ids}` | `{}`; drops these comments from the file's inbox row, which is marked read once it lists none |
+| `marj.scan` | `{uri}` | `{}`; checks a file no editor has open for comments that arrived (see above); an open document is checked as it changes |
 
 `delete` removes a comment, every reply below it and their resolutions, and for a
 thread's first comment its markers too; with the file's last comment, the section goes

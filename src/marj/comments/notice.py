@@ -16,6 +16,7 @@ count never lands after a newer one. Readers read a snapshot and never wait.
 
 import contextlib
 import fcntl
+import logging
 import os
 import pathlib
 import sqlite3
@@ -24,7 +25,9 @@ import typing as ty
 from collections import abc
 
 from .. import host
-from . import model, parse
+from . import model, parse, threads
+
+_LOG: ty.Final = logging.getLogger(__name__)
 
 _PREFIX: ty.Final = "marj:"
 _PREVIEW_LENGTH: ty.Final = 200
@@ -37,6 +40,13 @@ _SCHEMA: ty.Final = (
     # lemonaid's id for each row we have shown, to read its status back in one step
     "CREATE TABLE IF NOT EXISTS shown (lemon TEXT NOT NULL, path TEXT NOT NULL,"
     " row_id INTEGER NOT NULL, PRIMARY KEY (lemon, path))",
+    # the comments this machine has seen in each file, so one that arrives by sync is new
+    "CREATE TABLE IF NOT EXISTS seen_files (path TEXT PRIMARY KEY)",
+    "CREATE TABLE IF NOT EXISTS seen (path TEXT NOT NULL, comment TEXT NOT NULL,"
+    " PRIMARY KEY (path, comment))",
+    # the unread replies `arrived` recorded (rows under no lemon), which only reading clears
+    "CREATE TABLE IF NOT EXISTS arrivals (path TEXT NOT NULL, comment TEXT NOT NULL,"
+    " PRIMARY KEY (path, comment))",
 )
 
 
@@ -228,15 +238,74 @@ def _drop_if_dismissed(conn: sqlite3.Connection, lemon: str, path: str) -> None:
 
 def replied(path: pathlib.Path, author: str, comment_id: str, body: str, lemon: str = "") -> None:
     """*lemon*, the replying lemon's channel, places the row under that lemon in the inbox."""
-    first_line = body.strip().splitlines()[0] if body.strip() else ""
     resolved = str(path.resolve())
     with _changing() as conn:
         _drop_if_dismissed(conn, lemon, resolved)
-        conn.execute(
-            "INSERT OR REPLACE INTO unread VALUES (?, ?, ?, ?, ?, ?)",
-            (lemon, resolved, comment_id, author, first_line, time.time()),
-        )
+        _unread(conn, lemon, resolved, comment_id, author, body)
         _pending(conn, lemon, resolved)
+
+
+def _unread(
+    conn: sqlite3.Connection, lemon: str, path: str, comment_id: str, author: str, body: str
+) -> None:
+    first_line = body.strip().splitlines()[0] if body.strip() else ""
+    conn.execute(
+        "INSERT OR REPLACE INTO unread VALUES (?, ?, ?, ?, ?, ?)",
+        (lemon, path, comment_id, author, first_line, time.time()),
+    )
+
+
+def arrived(path: pathlib.Path, doc: model.Document, mine: abc.Set[str]) -> None:
+    """Record the comments *doc*, a text of *path* (an editor's buffer, or the file),
+    holds as seen on this machine. Those that weren't, and that the reader signed *mine*
+    should hear of (`threads.worth_telling`), are unread, in a row of their own: no lemon
+    wrote them. A comment is seen by its id and time, so a new one that reuses a stripped
+    one's id is new. The first time a file is seen, every comment in it is taken as known,
+    so an old file tells of nothing. Only reading a comment (`seen`) makes it read again:
+    a reply deleted before the reader read it keeps its row until they dismiss it.
+
+    A document with two comments of one id is left until the server repairs it, since
+    which comment is new can't be told by id, and one whose threads can't be read whole
+    changes nothing, since a comment it leaves out would come back as new.
+
+    Rows that couldn't be shown before are shown again here, so a check after lemonaid
+    comes back delivers them; one that still can't be shown stays pending."""
+    if any(e.kind in ("section", "record") for e in doc.errors):
+        return
+    if len({c.id for c in doc.comments}) < len(doc.comments):
+        return
+    resolved = str(path.resolve())
+    by_identity = {identity(c): c for c in doc.comments}
+    with _writing() as conn:
+        first_sight = (
+            conn.execute("INSERT OR IGNORE INTO seen_files VALUES (?)", (resolved,)).rowcount == 1
+        )
+        known = {
+            comment
+            for (comment,) in conn.execute("SELECT comment FROM seen WHERE path = ?", (resolved,))
+        }
+        new = {identity for identity in by_identity if identity not in known}
+        conn.executemany(
+            "INSERT OR IGNORE INTO seen VALUES (?, ?)", [(resolved, identity) for identity in new]
+        )
+        new_ids = {by_identity[identity].id for identity in new}
+        told = [] if first_sight or not new_ids else threads.worth_telling(doc, new_ids, mine)
+        if told:
+            _drop_if_dismissed(conn, "", resolved)
+            for comment in told:
+                _unread(conn, "", resolved, comment.id, comment.author, comment.body)
+                conn.execute("INSERT OR IGNORE INTO arrivals VALUES (?, ?)", (resolved, comment.id))
+            _pending(conn, "", resolved)
+    try:
+        show_pending()
+    except (host.Unavailable, ValueError) as error:
+        _LOG.warning("couldn't show the inbox rows; they stay pending: %s", error)
+
+
+def identity(comment: model.Comment) -> str:
+    """A comment as the seen record knows it: an id can come back once its comment is
+    stripped, with another time."""
+    return f"{comment.id}@{comment.at}"
 
 
 def unread_ids(path: pathlib.Path) -> list[str]:
@@ -298,9 +367,11 @@ def latest_replies(path: pathlib.Path, lemon: str = "") -> list[Reply]:
     return list(latest_by_lemon.values())
 
 
-def seen(path: pathlib.Path, comment_ids: ty.Iterable[str]) -> None:
-    """The person has read `comment_ids`, or they are gone from the file. A row stays while a
-    reply that came after them is unread."""
+def seen(path: pathlib.Path, comment_ids: ty.Iterable[str], *, read: bool = True) -> None:
+    """The person has read `comment_ids` (*read*), or they are gone from the file. A row
+    stays while a reply that came after them is unread. A reply `arrived` recorded is
+    cleared only by reading it: by the time a removal is noted, a new reply may have taken
+    the removed one's id."""
     resolved = str(path.resolve())
     with _changing() as conn:
         lemons = conn.execute(
@@ -309,6 +380,12 @@ def seen(path: pathlib.Path, comment_ids: ty.Iterable[str]) -> None:
         for (lemon,) in lemons:  # a row the person dismissed mustn't come back with a lower count
             _drop_if_dismissed(conn, lemon, resolved)
         for comment in set(comment_ids):
+            arrival = conn.execute(
+                "SELECT 1 FROM arrivals WHERE path = ? AND comment = ?", (resolved, comment)
+            ).fetchone()
+            if arrival is not None and not read:
+                continue
+            conn.execute("DELETE FROM arrivals WHERE path = ? AND comment = ?", (resolved, comment))
             for (lemon,) in conn.execute(
                 "DELETE FROM unread WHERE path = ? AND comment = ? RETURNING lemon",
                 (resolved, comment),
@@ -317,13 +394,27 @@ def seen(path: pathlib.Path, comment_ids: ty.Iterable[str]) -> None:
 
 
 def renamed(path: pathlib.Path, new_by_old: abc.Mapping[str, str]) -> None:
-    """The comments in `path` have new ids (`marj migrate`): their unread rows follow them."""
+    """The comments in `path` have new ids (`marj migrate`): their unread rows and the seen
+    record follow them."""
     resolved = str(path.resolve())
     with _writing() as conn:
-        conn.executemany(
-            "UPDATE unread SET comment = ? WHERE path = ? AND comment = ?",
-            [(new, resolved, old) for old, new in new_by_old.items()],
-        )
+        for table in ("unread", "arrivals"):
+            conn.executemany(
+                f"UPDATE {table} SET comment = ? WHERE path = ? AND comment = ?",
+                [(new, resolved, old) for old, new in new_by_old.items()],
+            )
+        # the seen record follows them too, or each would come back as new
+        seen_as = [
+            known
+            for (known,) in conn.execute("SELECT comment FROM seen WHERE path = ?", (resolved,))
+        ]
+        for known in seen_as:
+            old, _, at = known.partition("@")
+            if old in new_by_old:
+                conn.execute(
+                    "UPDATE OR IGNORE seen SET comment = ? WHERE path = ? AND comment = ?",
+                    (f"{new_by_old[old]}@{at}", resolved, known),
+                )
 
 
 def comment_ids(text: str, kind: model.FileKind) -> set[str] | None:
@@ -344,4 +435,4 @@ def removed(path: pathlib.Path, held: set[str] | None, after: str, kind: model.F
     if held is None or held_after is None:
         return
     if gone := held - held_after:
-        seen(path, gone)
+        seen(path, gone, read=False)

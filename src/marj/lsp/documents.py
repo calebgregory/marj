@@ -52,6 +52,12 @@ class CommentsServer(LanguageServer):
         # (`server._repair_shared_ids`). The task is kept so it lives until it ends.
         self.repairing: dict[str, tuple[TextDocument, asyncio.Task[None]]] = {}
         self.unshared_text: dict[str, str] = {}
+        # The comments (by `notice.identity`) each document held when we last checked it for comments that
+        # arrived by sync (`comments.notice.arrived`), so a keystroke doesn't check again.
+        self.arrival_ids: dict[str, frozenset[str]] = {}
+        # The unread comments each document's last `marj/threads` carried, so a check that
+        # finds others unread (another editor's server may have recorded them) sends again.
+        self.sent_unread: dict[str, list[str]] = {}
 
     def forget(self, uri: str) -> None:
         """Drop what we remember about a document the editor opened afresh or closed."""
@@ -61,6 +67,8 @@ class CommentsServer(LanguageServer):
             self.disk_baseline,
             self.held_since_save,
             self.unshared_text,
+            self.arrival_ids,
+            self.sent_unread,
         ):
             remembered.pop(key(uri), None)
 
