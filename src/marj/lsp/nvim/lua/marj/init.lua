@@ -299,7 +299,19 @@ local function with_branch_end(source, comment, answer)
       local who = c == comment and "This comment" or ("%s · %s"):format(c.author, render.when(c.at))
       return who .. ": " .. c.body:match("^[^\n]*")
     end,
-  }, function(chosen) if chosen then answer(chosen) end end)
+  }, function(chosen)
+    if not chosen then return end
+    -- the threads can change while the list is open, and the file can close
+    local _, now = state.find_comment(source, comment.id)
+    -- resolved meanwhile, it would hide your reply; resolved before, you replied there knowing
+    local resolved_meanwhile = now and now.resolved and not comment.resolved
+    if now and not resolved_meanwhile and (chosen.id == now.id or vim.tbl_contains(now.branch_ends, chosen.id)) then
+      local _, current = state.find_comment(source, chosen.id)
+      answer(current)
+    else
+      notify("the thread changed while you chose; reply again to choose from it as it is now", vim.log.levels.WARN)
+    end
+  end)
 end
 
 local function open_reply(source, comment, span)

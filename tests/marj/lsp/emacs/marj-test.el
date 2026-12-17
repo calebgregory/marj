@@ -798,6 +798,44 @@ Asked which of several, it takes the first."
       (should asked)
       (should (marj--in-panel-p)))))
 
+(ert-deftest marj-test-a-choice-made-after-the-thread-changed-is-refused ()
+  (marj-test--with-work
+    (let* ((buffer (marj-test--visit-branching))
+           (resolve-first (lambda (_ choices)
+                            (marj-run buffer "marj.resolve" (lambda () (list :uri marj--uri :id "MidF")) #'ignore)
+                            (should (marj-test--wait 10 (lambda ()
+                                                          (with-current-buffer buffer
+                                                            (marj-comment-resolved (cdr (marj-find-comment "MidG")))))))
+                            (cdar choices))))
+      (marj-test--goto-comment "MidB")
+      (let ((marj-compose-choose-function resolve-first)) (marj-test--keys "C-c ; c"))
+      (should (marj--in-panel-p))
+      (should (marj-test--said "the thread changed while you chose"))
+      ;; and when the file closed meanwhile; the comment itself is refused then too
+      (marj-test--goto-comment "NestB")
+      (setq marj-test--messages nil)
+      (let ((marj-compose-choose-function
+             (lambda (_ choices)
+               (with-current-buffer buffer (set-buffer-modified-p nil))
+               (kill-buffer buffer)
+               (cdar (last choices)))))
+        (marj-test--keys "C-c ; c"))
+      (should (marj-test--said "the thread changed while you chose")))))
+
+(ert-deftest marj-test-a-choice-is-refused-once-its-conversation-is-resolved-meanwhile ()
+  (marj-test--with-work
+    (let* ((buffer (marj-test--visit-branching))
+           (comment (lambda (id) (with-current-buffer buffer (cdr (marj-find-comment id)))))
+           (open (funcall comment "MidB"))
+           (end (funcall comment "MidG")))
+      (with-current-buffer buffer
+        (marj-run buffer "marj.resolve" (lambda () (list :uri marj--uri :id "MidB")) #'ignore))
+      (should (marj-test--wait 10 (lambda () (marj-comment-resolved (funcall comment "MidB")))))
+      (should-not (marj--still-open buffer open end))
+      (should-not (marj--still-open buffer open open))
+      ;; but a reply into a conversation that was resolved before isn't
+      (should (eq (marj--still-open buffer (funcall comment "MidB") end) (funcall comment "MidG"))))))
+
 (ert-deftest marj-test-choices-keep-their-order-and-each-can-be-chosen ()
   (let (offered)
     (cl-letf (((symbol-function 'completing-read)
@@ -805,10 +843,10 @@ Asked which of several, it takes the first."
                  (setq offered (all-completions "" table))
                  (should (eq (alist-get 'display-sort-function (cdr (funcall table "" nil 'metadata)))
                              'identity))
-                 (nth 1 offered))))
-      (should (eq (funcall marj-compose-choose-function "Which? " '(("same" . one) ("same" . two) ("a" . three)))
+                 (nth 2 offered))))
+      (should (eq (funcall marj-compose-choose-function "Which? " '(("same (2)" . zero) ("same" . one) ("same" . two) ("same (2)" . three)))
                   'two)))
-    (should (equal offered '("same" "same (2)" "a")))))
+    (should (equal offered '("same (2)" "same" "same (3)" "same (2) (2)")))))
 
 (ert-deftest marj-test-marjs-config-says-what-a-reply-answers-unless-emacs-does ()
   (marj-test--with-work

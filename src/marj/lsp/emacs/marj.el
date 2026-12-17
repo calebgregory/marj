@@ -334,10 +334,10 @@ lemon asked for focus."
                  (marj--keep draft "The buffer changed while the comment was written; select the text again."))
                 (t (marj--keep draft (marj--error-text error))))))))))
 
-(defun marj--branch-end (thread comment)
-  "The comment of THREAD a reply to the conversation at COMMENT goes to.
+(defun marj--branch-end (source thread comment)
+  "The comment of SOURCE's THREAD a reply to the conversation at COMMENT goes to.
 It is the end of COMMENT's branch, or when several branches are open below
-it, the one you choose."
+it, the one you choose; nil when you choose none, or one that is gone."
   (let ((ends (delq nil (mapcar (lambda (id)
                                   (cl-find id (marj-thread-comments thread)
                                            :key #'marj-comment-id :test #'equal))
@@ -345,15 +345,35 @@ it, the one you choose."
         (first-line (lambda (c) (car (split-string (marj-comment-body c) "\n")))))
     (if (null (cdr ends))
         (or (car ends) comment)
-      (funcall marj-compose-choose-function "Reply to which comment? "
-               (append
-                (mapcar (lambda (end)
-                          ;; the time, since two may start with the same words
-                          (cons (format "%s · %s: %s" (marj-comment-author end)
-                                        (marj--when (marj-comment-at end)) (funcall first-line end))
-                                end))
-                        ends)
-                (list (cons (format "This comment: %s" (funcall first-line comment)) comment)))))))
+      (marj--still-open
+       source comment
+       (funcall marj-compose-choose-function "Reply to which comment? "
+                (append
+                 (mapcar (lambda (end)
+                           ;; the time, since two may start with the same words
+                           (cons (format "%s · %s: %s" (marj-comment-author end)
+                                         (marj--when (marj-comment-at end)) (funcall first-line end))
+                                 end))
+                         ends)
+                 (list (cons (format "This comment: %s" (funcall first-line comment)) comment))))))))
+
+(defun marj--still-open (source comment chosen)
+  "CHOSEN as it is now in SOURCE, if a reply at COMMENT can still go there.
+The threads can change while you choose, and the file can close; then say so."
+  (when chosen
+    (let* ((find (lambda (id)
+                   (and (buffer-live-p source)
+                        (cdr (with-current-buffer source (marj-find-comment id))))))
+           (now (funcall find (marj-comment-id comment)))
+           (id (marj-comment-id chosen))
+           ;; it would hide your reply; resolved before, you replied there knowing
+           (resolved-meanwhile (and now (marj-comment-resolved now)
+                                    (not (marj-comment-resolved comment)))))
+      (if (and now (not resolved-meanwhile)
+               (or (equal id (marj-comment-id now)) (member id (marj-comment-branch-ends now))))
+          (funcall find id)
+        (marj--say "the thread changed while you chose; reply again to choose from it as it is now")
+        nil))))
 
 (defun marj--reply (source to)
   "Reply in the panel to the comment TO says, `branch' or `cursor'.
@@ -366,7 +386,7 @@ With the region active, reply to the comment it is in, about that part."
           (unless comment
             (marj--say "select text inside one comment to reply about it")))
       (pcase-let ((`(,_ ,thread ,here) (marj--panel-target)))
-        (setq comment (if (and here (eq to 'branch)) (marj--branch-end thread here) here))))
+        (setq comment (if (and here (eq to 'branch)) (marj--branch-end source thread here) here))))
     (when comment
       (marj-compose-open
        :path (file-truename (buffer-file-name source)) :kind "reply"

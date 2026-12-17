@@ -144,9 +144,11 @@ Nil when one couldn't be saved."
     ;; two may read the same, and each must be choosable
     (let* ((seen (make-hash-table :test #'equal))
            (choices (mapcar (lambda (choice)
-                              (let ((times (cl-incf (gethash (car choice) seen 0))))
-                                (if (= times 1) choice
-                                  (cons (format "%s (%d)" (car choice) times) (cdr choice)))))
+                              (let ((name (car choice)) (number 1))
+                                (while (gethash name seen)
+                                  (setq name (format "%s (%d)" (car choice) (cl-incf number))))
+                                (puthash name t seen)
+                                (cons name (cdr choice))))
                             choices))
            (names (mapcar #'car choices)))
       ;; in their own order, which a completion UI would otherwise sort

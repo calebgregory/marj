@@ -1168,6 +1168,66 @@ vim.api.nvim_win_set_cursor(panel_win_now(), { header_of("MidB"), 0 })
 local wins_before_asking = #vim.api.nvim_tabpage_list_wins(0)
 vim.api.nvim_feedkeys(vim.keycode(" cc"), "x", false)
 check("choosing nothing opens nothing", #asked == 1 and #vim.api.nvim_tabpage_list_wins(0) == wins_before_asking, asked)
+-- the list stays open while a thread changes under it: what it offered may be no answer now
+local function choosing_after(change, index)
+  local choose
+  vim.ui.select = function(items, _, on_choice) choose = function() on_choice(items[index]) end end
+  sent_reply = nil
+  vim.api.nvim_set_current_win(panel_win_now())
+  vim.api.nvim_win_set_cursor(panel_win_now(), { header_of("MidB"), 0 })
+  vim.api.nvim_feedkeys(vim.keycode(" cc"), "x", false)
+  local windows = #vim.api.nvim_tabpage_list_wins(0)
+  change()
+  choose()
+  local opened = #vim.api.nvim_tabpage_list_wins(0) > windows
+  if opened then vim.cmd("stopinsert"); vim.api.nvim_win_close(0, true) end
+  return opened
+end
+local threads_before = state.get(flbuf).threads
+local function resolved_meanwhile()
+  local changed = vim.deepcopy(threads_before)
+  for _, t in ipairs(changed) do
+    t.root = t.comments[1]
+    for _, c in ipairs(t.comments) do
+      if c.id == "MidF" or c.id == "MidG" then c.resolved = true end
+      c.branch_ends = vim.tbl_filter(function(id) return id ~= "MidG" end, c.branch_ends)
+    end
+  end
+  state.get(flbuf).threads = changed
+end
+check("a branch resolved while you chose is refused", not choosing_after(resolved_meanwhile, 1)
+  and notes[#notes]:find("the thread changed while you chose", 1, true) ~= nil, notes[#notes])
+state.get(flbuf).threads = threads_before
+check("one still open isn't", choosing_after(resolved_meanwhile, 2))
+state.get(flbuf).threads = threads_before
+check("nor is the comment itself", choosing_after(resolved_meanwhile, 3))
+state.get(flbuf).threads = threads_before
+local function fork_resolved(threads)
+  local changed = vim.deepcopy(threads)
+  for _, t in ipairs(changed) do
+    t.root = t.comments[1]
+    for _, c in ipairs(t.comments) do if c.id:find("^Mid.") then c.resolved = true end end
+  end
+  return changed
+end
+local function fork_resolved_meanwhile() state.get(flbuf).threads = fork_resolved(threads_before) end
+for index, what in ipairs({ "one end", "the other end", "the comment itself" }) do
+  check("once the comment itself is resolved meanwhile, " .. what .. " is refused",
+    not choosing_after(fork_resolved_meanwhile, index))
+  state.get(flbuf).threads = threads_before
+end
+-- resolved before the list opened, and shown since one of its comments is unread
+state.get(flbuf).threads = fork_resolved(threads_before)
+state.get(flbuf).unread = { MidG = true }
+panel.draw()
+check("but a reply into a conversation resolved before isn't", choosing_after(fork_resolved_meanwhile, 1))
+state.get(flbuf).threads, state.get(flbuf).unread = threads_before, {}
+panel.draw()
+local find_before = state.find_comment
+local function closed_meanwhile() state.find_comment = function() end end -- as once its buffer is gone
+check("a file closed while you chose is refused", not choosing_after(closed_meanwhile, 3)
+  and notes[#notes]:find("the thread changed while you chose", 1, true) ~= nil, notes[#notes])
+state.find_comment = find_before
 vim.ui.select = select_before
 
 -- 56. a selection answers the comment it is in, past its branch lines and its quote
