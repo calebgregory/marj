@@ -36,6 +36,7 @@ def test_the_nvim_client(tmp_path) -> None:
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
             "PLUGIN": str(cli._NVIM_CLIENT),
             "WORK": str(tmp_path),
+            "BRANCHING": str(Path(__file__).parent / "branching"),
             "MARJ_STATE_DIR": state,
             "MARJ_CONFIG": str(config),
             "XDG_STATE_HOME": str(tmp_path / "nvim-state"),

@@ -643,7 +643,7 @@ buffer's text in the argument's range when it went.")
       (should (eq (get-text-property (match-beginning 0) 'face) 'marj-author)))
     (should (equal (face-attribute 'marj-author :inherit) '(shadow bold)))))
 
-(ert-deftest marj-test-a-redraw-keeps-point-on-a-quote-line ()
+(ert-deftest marj-test-a-redraw-keeps-point-in-a-body-line ()
   (marj-test--with-work
     (marj-test--visit (marj-test--python-file))
     (marj-test--keys "C-c ; p")
@@ -655,6 +655,206 @@ buffer's text in the argument's range when it went.")
       (marj-test--keys "g")
       (should (= (line-number-at-pos) line))
       (should (= (current-column) column)))))
+
+;; a file whose threads branch each way the panel draws, and the panel it makes;
+;; the nvim client's tests read the same two
+
+(defun marj-test--fixture (name)
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name name (getenv "BRANCHING")))
+    (buffer-string)))
+
+(defun marj-test--visit-branching ()
+  "Visit the branching file and select its panel; the file's buffer."
+  (let ((buffer (marj-test--visit
+                 (marj-test--file "branching.md"
+                                  (split-string (string-trim-right (marj-test--fixture "threads.md")) "\n")))))
+    (marj-test--keys "C-c ; p")
+    (select-window (marj-panel-window))
+    buffer))
+
+(defun marj-test--goto-comment (id)
+  "Move the panel's point to the header of the comment ID."
+  (goto-char (point-min))
+  (while (not (equal id (let ((comment (plist-get (marj-panel--row) :comment)))
+                          (and comment (marj-comment-id comment)))))
+    (should (= (forward-line 1) 0))))
+
+(defun marj-test--reply-sent (keys)
+  "Press KEYS in the panel and send a reply; the argument it was sent with.
+The server never gets it, so the threads stay as they are."
+  (let ((panel (selected-window)) sent)
+    (cl-letf (((symbol-function 'marj-run)
+               (lambda (buffer command argument done)
+                 (when (equal command "marj.reply")
+                   (setq sent (with-current-buffer buffer (funcall argument)))
+                   (funcall done nil nil)))))
+      (marj-test--comment keys "noted"))
+    (select-window panel)
+    sent))
+
+(defconst marj-test--latest-in-branch
+  '(("Flat" . "FlatE") ("FlatC" . "FlatE") ("RootB" . "RootF") ("RootC" . "RootE") ("Root" . "RootF")
+    ("MidC" . "MidE") ("MidB" . "MidG") ("NestD" . "NestE") ("NestB" . "NestE"))
+  "Comments of the branching file, each with the latest in its branch.")
+
+(defun marj-test--reply-targets (keys)
+  "Each comment of `marj-test--latest-in-branch' with the one KEYS on it answers.
+Asked which of several, it takes the first."
+  (let ((marj-compose-choose-function (lambda (_ choices) (cdar choices))))
+    (mapcar (lambda (pair)
+              (marj-test--goto-comment (car pair))
+              (cons (car pair) (plist-get (marj-test--reply-sent keys) :re)))
+            marj-test--latest-in-branch)))
+
+(defconst marj-test--itself
+  (mapcar (lambda (pair) (cons (car pair) (car pair))) marj-test--latest-in-branch))
+
+(ert-deftest marj-test-a-thread-is-flat-until-it-branches ()
+  (marj-test--with-work
+    (marj-test--visit-branching)
+    (should (equal (string-trim (replace-regexp-in-string " · [0-9]+-[0-9]+ [0-9:]+" ""
+                                                          (marj-test--panel-text)))
+                   (string-trim (marj-test--fixture "panel.txt"))))))
+
+(ert-deftest marj-test-a-wrapped-line-keeps-its-branch-lines ()
+  (marj-test--with-work
+    (marj-test--visit-branching)
+    (dolist (case '(("agreed, renamed it" . "  │ │     ") ("or kitchen_fraction" . "  │       ")
+                    ("rename this function" . "  │   ")))
+      (goto-char (point-min))
+      (search-forward (car case))
+      (should (equal (substring-no-properties (get-text-property (line-beginning-position) 'wrap-prefix))
+                     (cdr case))))
+    ;; a header too: its branch goes on below it
+    (marj-test--goto-comment "NestC")
+    (should (equal (substring-no-properties (get-text-property (point) 'wrap-prefix)) "  │ │     "))))
+
+(ert-deftest marj-test-a-wrapped-line-keeps-room-for-its-text-in-a-narrow-panel ()
+  (marj-test--with-work
+    (marj-test--visit-branching)
+    (cl-flet ((prefix ()
+                (goto-char (point-min))
+                (search-forward "or kitchen_fraction")
+                (substring-no-properties (get-text-property (line-beginning-position) 'wrap-prefix))))
+      (cl-letf (((symbol-function 'marj-panel--width) (lambda () 14)))
+        (marj-panel--resized (selected-window))
+        (should (equal (prefix) "  │ ")))
+      ;; and gets it back in a wider one
+      (marj-panel--resized (selected-window))
+      (should (equal (prefix) "  │       ")))))
+
+(ert-deftest marj-test-a-resize-keeps-the-selection-you-are-replying-about ()
+  (marj-test--with-work
+    (marj-test--visit-branching)
+    (goto-char (point-min))
+    (search-forward "or kitchen_fraction")
+    (push-mark (match-beginning 0) t t)
+    (let ((selected (list (point) (mark))) (width (window-width)))
+      (window-resize nil -6 t)
+      (should-not (= (window-width) width))
+      ;; redisplay runs the hook, and batch emacs has none
+      (let ((deactivate-mark nil))
+        (marj-panel--resized (selected-window))
+        (should-not deactivate-mark))
+      (should (equal (list (point) (mark)) selected))
+      (should (region-active-p))
+      (should (equal (plist-get (marj-test--reply-sent "C-c ; c") :quote) "or kitchen_fraction")))))
+
+(ert-deftest marj-test-a-reply-answers-the-latest-in-the-branch-or-the-comment-at-point ()
+  (marj-test--with-work
+    (marj-test--visit-branching)
+    (should (equal (marj-test--reply-targets "C-c ; c") marj-test--latest-in-branch))
+    (should (equal (marj-test--reply-targets "C-c ; C") marj-test--itself))
+    (let ((marj-reply-to 'cursor))
+      (should (equal (marj-test--reply-targets "C-c ; c") marj-test--itself))
+      (should (equal (marj-test--reply-targets "C-c ; C") marj-test--latest-in-branch)))))
+
+(ert-deftest marj-test-a-reply-above-several-open-branches-asks-which ()
+  (marj-test--with-work
+    (marj-test--visit-branching)
+    (let* ((asked nil) (index 1)
+           (marj-compose-choose-function (lambda (_ choices) (push choices asked) (cdr (nth index choices))))
+           (reply-from (lambda (id keys)
+                         (marj-test--goto-comment id)
+                         (plist-get (marj-test--reply-sent keys) :re))))
+      (should (equal (funcall reply-from "MidB" "C-c ; c") "MidE"))
+      (should (equal (mapcar (lambda (choice)
+                               (replace-regexp-in-string " · [0-9]+-[0-9]+ [0-9:]+:" ":" (car choice)))
+                             (car asked))
+                     '("lemon: the 4-piece one: 1, ½, ⅓, ¼" "Caleb: thanks"
+                       "This comment: eighths match a standard cup set")))
+      (setq index 2)
+      (should (equal (funcall reply-from "MidB" "C-c ; c") "MidB"))
+      ;; one open branch asks nothing, nor does the other key
+      (setq asked nil)
+      (should (equal (funcall reply-from "MidC" "C-c ; c") "MidE"))
+      (should (equal (funcall reply-from "MidB" "C-c ; C") "MidB"))
+      (should-not asked)
+      ;; choosing nothing opens nothing
+      (setq index 9)
+      (marj-test--goto-comment "MidB")
+      (marj-test--keys "C-c ; c")
+      (should asked)
+      (should (marj--in-panel-p)))))
+
+(ert-deftest marj-test-choices-keep-their-order-and-each-can-be-chosen ()
+  (let (offered)
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_ table &rest _)
+                 (setq offered (all-completions "" table))
+                 (should (eq (alist-get 'display-sort-function (cdr (funcall table "" nil 'metadata)))
+                             'identity))
+                 (nth 1 offered))))
+      (should (eq (funcall marj-compose-choose-function "Which? " '(("same" . one) ("same" . two) ("a" . three)))
+                  'two)))
+    (should (equal offered '("same" "same (2)" "a")))))
+
+(ert-deftest marj-test-marjs-config-says-what-a-reply-answers-unless-emacs-does ()
+  (marj-test--with-work
+    (let ((marj--shared-reply-to 'branch)
+          (config (getenv "MARJ_CONFIG"))
+          (buffer (marj-test--visit-branching)))
+      (unwind-protect
+          (progn
+            (with-temp-file config (insert "author = \"Caleb Gregory\"\nreply_to = \"cursor\"\n"))
+            (marj-run buffer "marj.refresh" (lambda () (list :uri marj--uri)) #'ignore)
+            (should (marj-test--wait 10 (lambda () (eq marj--shared-reply-to 'cursor))))
+            (should (equal (marj-test--reply-targets "C-c ; c") marj-test--itself))
+            (let ((marj-reply-to 'branch))
+              (should (equal (marj-test--reply-targets "C-c ; c") marj-test--latest-in-branch))))
+        (with-temp-file config (insert "author = \"Caleb Gregory\"\n"))))))
+
+(ert-deftest marj-test-a-selection-beside-branch-lines-is-the-text-selected ()
+  (marj-test--with-work
+    (marj-test--visit-branching)
+    (dolist (case '(("MidC" "⅓ cup" "⅓ cup" [10 15])
+                    ("MidF" "which" "which" [0 5])
+                    ("RootF" "agreed\n  │\n  │   on" "agreed\n\non" [0 10])))
+      (pcase-let ((`(,id ,drawn ,quote ,span) case))
+        (marj-test--goto-comment id)
+        (search-forward drawn)
+        (push-mark (match-beginning 0) t t)
+        (let ((sent (marj-test--reply-sent "C-c ; c")))
+          (should (equal (list id quote span)
+                         (list (plist-get sent :re) (plist-get sent :quote) (plist-get sent :span)))))))))
+
+(defun marj-test--comment-at (id re depth level &optional resolved)
+  (marj--make-comment :id id :re re :depth depth :level level :resolved resolved
+                      :author id :at (format "2026-11-19T19:0%d:00Z" (aref id 0)) :body "b"))
+
+(ert-deftest marj-test-the-branch-left-by-a-resolved-one-is-drawn-as-the-last ()
+  (let* ((root (marj-test--comment-at "A" nil 0 0))
+         (thread (marj--make-thread
+                  :root root
+                  :comments (list root (marj-test--comment-at "B" "A" 1 1)
+                                  (marj-test--comment-at "C" "A" 1 1 t)
+                                  (marj-test--comment-at "D" "C" 2 1 t)))))
+    (with-temp-buffer
+      (marj--insert-thread thread 0 nil #'ignore)
+      ;; the branch left is drawn as the last one
+      (should (equal (replace-regexp-in-string " · .*" "" (buffer-substring-no-properties (point-min) (point-max)))
+                     "A\n│ b\n└ B\n    b\n")))))
 
 (ert-deftest marj-test-the-panel-draws-a-narrowed-buffers-threads ()
   (marj-test--with-work

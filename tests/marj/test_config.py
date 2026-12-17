@@ -35,3 +35,26 @@ def test_a_config_that_isnt_utf8_is_reported_and_ignored(tmp_path, monkeypatch, 
 
     assert loaded == config.Config()
     assert f"marj couldn't read {path}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("toml", "reply_to", "warned"),
+    [
+        ('reply_to = "cursor"\n', "cursor", False),
+        ('reply_to = "branch"\n', "branch", False),
+        ("", "branch", False),
+        ('reply_to = "sideways"\n', "branch", True),
+        ("reply_to = []\n", "branch", True),
+    ],
+)
+def test_which_comment_a_reply_answers_comes_from_marjs_config(
+    tmp_path, monkeypatch, capsys, toml, reply_to, warned
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(toml)
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    loaded = config.load()
+
+    assert loaded == config.Config(reply_to=reply_to)
+    assert ("reply_to in" in capsys.readouterr().err) == warned

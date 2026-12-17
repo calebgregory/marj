@@ -1,6 +1,8 @@
 """marj's settings, from `MARJ_CONFIG`, else `~/.config/marj/config.toml`:
 
 author = "Caleb Gregory"   # what your own comments are signed with; else your login name
+reply_to = "branch"        # which comment a reply in an editor's thread panel answers: "branch",
+                           # the latest in the cursor's branch, or "cursor", the one under it
 """
 
 import dataclasses
@@ -9,11 +11,15 @@ import os
 import pathlib
 import sys
 import tomllib
+import typing as ty
+
+ReplyTo = ty.Literal["branch", "cursor"]
 
 
 @dataclasses.dataclass(frozen=True)
 class Config:
     author: str | None = None
+    reply_to: ReplyTo = "branch"  # the default for every client; an editor's own setting wins
 
     def signature(self) -> str:
         """The author a comment you write in your editor gets. Set it to the name your Relay
@@ -40,4 +46,8 @@ def load() -> Config:
     if author is not None and (not isinstance(author, str) or not author.strip()):
         print(f"Warning: author in {_path()} must be a non-empty string", file=sys.stderr)
         author = None
-    return Config(author=author)
+    reply_to = data.get("reply_to", "branch")
+    if reply_to not in ("branch", "cursor"):
+        print(f'Warning: reply_to in {_path()} must be "branch" or "cursor"', file=sys.stderr)
+        reply_to = "branch"
+    return Config(author=author, reply_to=reply_to)

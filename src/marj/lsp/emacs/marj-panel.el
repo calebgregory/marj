@@ -6,19 +6,24 @@
 ;; anchors appear, orphans (threads whose anchor is gone) last.  A resolved
 ;; thread is one line.  It follows the buffer you are in, and stays on the
 ;; last one with threads when you move elsewhere.  Each comment is a header
-;; (author and time) and its body, indented by its depth:
+;; (author and time) and its body.  A thread reads as one flat conversation
+;; until a comment has several replies; each of those starts a branch, one
+;; `level' deeper:
 ;;
 ;;   L6  y = 3
 ;;     Caleb Gregory · 11-19 14:40
-;;       why 3?
-;;       ↳ ● BraveFig (Author) · 11-19 14:41
-;;         on "why"
-;;         because
+;;     │ why 3?
+;;     ├ ● BraveFig (Author) · 11-19 14:41
+;;     │   on "why": because
+;;     │ Caleb Gregory · 11-19 14:43
+;;     │   fair
+;;     └ TinOwl (Reviewer) · 11-19 14:42
+;;         it was 2
 ;;
 ;; Each line carries a `marj-row' text property: (:thread :comment
 ;; :body-start :prefix), `body-start' the character offset into the body at
-;; which a body line starts and `prefix' its indent, so a selection there
-;; turns into a reply's `span'.
+;; which a body line starts and `prefix' the columns before that, so a
+;; selection there turns into a reply's `span'.
 ;;
 ;; The panel is where you read: a comment is read when point moves onto it
 ;; here.  The unread filter, one switch for the whole emacs, shows only
@@ -67,6 +72,7 @@ was unread when drawn; kept after you read it, until the panel closes.")
               cursor-in-non-selected-windows nil)
   (font-lock-mode -1)
   (add-hook 'post-command-hook #'marj-panel--after-command nil t)
+  (add-hook 'window-size-change-functions #'marj-panel--resized nil t)
   (add-hook 'kill-buffer-hook #'marj-panel--closed nil t))
 
 ;;; Rendering
@@ -80,53 +86,123 @@ was unread when drawn; kept after you read it, until the panel closes.")
 (defun marj--one-line (text)
   (string-trim (replace-regexp-in-string "[ \t\n\r]+" " " text)))
 
-(defun marj--insert-line (text row)
-  (insert (propertize text 'marj-row row) (propertize "\n" 'marj-row row)))
+(defun marj--insert-line (text row &optional wrapped)
+  "Insert TEXT as a line showing ROW; WRAPPED is what goes before each line it
+wraps to, where there is room (`marj-panel--fit-wrap-prefixes')."
+  (let ((start (point)))
+    (insert (propertize text 'marj-row row) (propertize "\n" 'marj-row row))
+    (when wrapped (put-text-property start (point) 'marj-wrapped wrapped))))
+
+(defconst marj-panel--min-wrapped 10
+  "Columns a wrapped line keeps for its text, however deep its branch.")
+
+(defvar-local marj-panel--drawn-width nil
+  "The panel window's columns when it was last drawn.")
+
+(defun marj-panel--width ()
+  (let ((window (marj-panel-window)))
+    (if window (window-body-width window) marj-panel-width)))
+
+(defun marj-panel--fit-wrap-prefixes ()
+  "Set the prefix of each wrapped line, cut to leave room for text in the window.
+Only text properties change, so point, the mark and an active region stay."
+  (let ((columns (max 0 (- (marj-panel--width) marj-panel--min-wrapped)))
+        (deactivate-mark nil))
+    (setq marj-panel--drawn-width (marj-panel--width))
+    (with-silent-modifications
+      (save-excursion
+        (goto-char (point-min))
+        (while (not (eobp))
+          (let ((wrapped (get-text-property (point) 'marj-wrapped)))
+            (when wrapped
+              (put-text-property (point) (line-beginning-position 2) 'wrap-prefix
+                                 (truncate-string-to-width wrapped columns))))
+          (forward-line 1))))))
+
+(defun marj--branch-lines (shown)
+  "The branch lines before each of the SHOWN comments.
+A hash of comment id to (HEADER . BODY): HEADER goes before the comment's
+header and BODY before its body lines, each two columns per level and two more
+for a body, where the line to a comment's own branches starts.  A branch whose
+later siblings are all hidden is drawn as the last one."
+  (let ((level-of (make-hash-table :test #'equal))
+        (last-reply-to (make-hash-table :test #'equal))
+        (branches-below (make-hash-table :test #'equal))
+        (lines (make-hash-table :test #'equal))
+        ;; what runs down beside the branches being drawn, outermost first
+        (beside nil))
+    (dolist (comment shown)
+      (puthash (marj-comment-id comment) (marj-comment-level comment) level-of)
+      (when (marj-comment-re comment)
+        (puthash (marj-comment-re comment) (marj-comment-id comment) last-reply-to)
+        (puthash (marj-comment-re comment)
+                 (> (marj-comment-level comment) (gethash (marj-comment-re comment) level-of))
+                 branches-below)))
+    (dolist (comment shown lines)
+      (let* ((id (marj-comment-id comment))
+             (re (marj-comment-re comment))
+             (level (marj-comment-level comment))
+             (starts-branch (and re (> level (gethash re level-of))))
+             (is-last (and starts-branch (equal (gethash re last-reply-to) id)))
+             (around (take (if starts-branch (1- level) level) beside)))
+        (setq beside (if starts-branch (append around (list (if is-last "  " "│ "))) around))
+        (let ((header (if starts-branch
+                          (concat (apply #'concat around) (if is-last "└ " "├ "))
+                        (apply #'concat around)))
+              (body (concat (apply #'concat beside) (if (gethash id branches-below) "│ " "  "))))
+          (puthash id (cons (propertize header 'face 'shadow) (propertize body 'face 'shadow))
+                   lines))))))
 
 (defun marj--insert-thread (thread indent with-resolved unread-p)
   "Insert THREAD's comments, indented by INDENT.
 WITH-RESOLVED nil leaves resolved comments out; UNREAD-P marks comments
 with a dot."
-  (let ((by-id (make-hash-table :test #'equal))
-        (body-lines (make-hash-table :test #'equal)))
+  (let* ((by-id (make-hash-table :test #'equal))
+         (body-lines (make-hash-table :test #'equal))
+         (margin (make-string indent ?\s))
+         (shown (cl-remove-if (lambda (comment)
+                                (and (marj-comment-resolved comment) (not with-resolved)))
+                              (marj-thread-comments thread)))
+         (branches-of (marj--branch-lines shown)))
     (dolist (comment (marj-thread-comments thread))
       (puthash (marj-comment-id comment) comment by-id))
-    (dolist (comment (marj-thread-comments thread))
-      (when (or with-resolved (not (marj-comment-resolved comment)))
-        (let* ((resolved (marj-comment-resolved comment))
-               (pad (make-string (+ indent (* 2 (marj-comment-depth comment))) ?\s))
-               (arrow (if (> (marj-comment-depth comment) 0) "↳ " ""))
-               (dot (if (funcall unread-p comment) (propertize "● " 'face 'marj-unread) ""))
-               (author (propertize (marj-comment-author comment)
-                                   'face (if resolved 'marj-resolved 'marj-author)))
-               (stamp (propertize (concat " · " (marj--when (marj-comment-at comment))
-                                          (if resolved " · resolved" ""))
-                                  'face 'shadow))
-               (row (list :thread thread :comment comment))
-               (body-pad (concat pad "  "))
-               (parent (and (marj-comment-re comment)
-                            (gethash (marj-comment-re comment) by-id)))
-               (span (marj-comment-span comment)))
-          (marj--insert-line (concat pad arrow dot author stamp) row)
-          (when (and span parent)
-            (let ((quoted (substring (marj-comment-body parent)
-                                     (min (nth 0 span) (length (marj-comment-body parent)))
-                                     (min (nth 1 span) (length (marj-comment-body parent))))))
+    (dolist (comment shown)
+      (let* ((resolved (marj-comment-resolved comment))
+             (branches (gethash (marj-comment-id comment) branches-of))
+             (dot (if (funcall unread-p comment) (propertize "● " 'face 'marj-unread) ""))
+             (author (propertize (marj-comment-author comment)
+                                 'face (if resolved 'marj-resolved 'marj-author)))
+             (stamp (propertize (concat " · " (marj--when (marj-comment-at comment))
+                                        (if resolved " · resolved" ""))
+                                'face 'shadow))
+             (row (list :thread thread :comment comment))
+             (body-pad (concat margin (cdr branches)))
+             (wrapped (concat body-pad "  "))
+             (parent (and (marj-comment-re comment)
+                          (gethash (marj-comment-re comment) by-id)))
+             (span (marj-comment-span comment))
+             (about (if (and span parent)
+                        (let ((body (marj-comment-body parent)))
+                          (propertize (format "on \"%s\": "
+                                              (marj--one-line
+                                               (substring body (min (nth 0 span) (length body))
+                                                          (min (nth 1 span) (length body)))))
+                                      'face 'marj-hint))
+                      "")))
+        (marj--insert-line (concat margin (car branches) dot author stamp) row wrapped)
+        (let ((start 0) (lines nil))
+          (dolist (line (split-string (marj-comment-body comment) "\n"))
+            (let ((line-start (point))
+                  (before (if (= start 0) (concat body-pad about) body-pad)))
               (marj--insert-line
-               (concat body-pad (propertize (format "on \"%s\"" (marj--one-line quoted))
-                                            'face 'marj-hint))
-               (list :thread thread :comment comment :quote t))))
-          (let ((start 0) (lines nil))
-            (dolist (line (split-string (marj-comment-body comment) "\n"))
-              (let ((line-start (point)))
-                (marj--insert-line
-                 (if (string-empty-p line) ""
-                   (concat body-pad (if resolved (propertize line 'face 'marj-resolved) line)))
-                 (list :thread thread :comment comment :body-start start
-                       :prefix (length body-pad)))
-                (push (list line-start start line) lines))
-              (setq start (+ start (length line) 1)))
-            (puthash (marj-comment-id comment) (nreverse lines) body-lines)))))
+               (if (string-empty-p line) (string-trim-right before)
+                 (concat before (if resolved (propertize line 'face 'marj-resolved) line)))
+               (list :thread thread :comment comment :body-start start
+                     :prefix (length before))
+               wrapped)
+              (push (list line-start start line) lines))
+            (setq start (+ start (length line) 1)))
+          (puthash (marj-comment-id comment) (nreverse lines) body-lines))))
     ;; a reply about part of its parent lights that part up
     (dolist (comment (marj-thread-comments thread))
       (let ((span (marj-comment-span comment))
@@ -174,8 +250,7 @@ with a dot."
   (when row
     (list (marj-comment-id (marj-thread-root (plist-get row :thread)))
           (and (plist-get row :comment) (marj-comment-id (plist-get row :comment)))
-          (plist-get row :body-start)
-          (plist-get row :quote))))
+          (plist-get row :body-start))))
 
 (defun marj-panel--row (&optional point)
   (get-text-property (or point (point)) 'marj-row))
@@ -263,9 +338,14 @@ on LINE."
                 (marj--insert-thread thread 2 (gethash root-id expanded) unread-p)
                 (insert "\n"))))
           (when (= (buffer-size) 0) (insert "No comments in this buffer.\n"))
+          (marj-panel--fit-wrap-prefixes)
           (marj-panel--keep-point-on before line column)
           (when window (set-window-point window (point)))
           (setq marj-panel--at (point)))))))
+
+(defun marj-panel--resized (_window)
+  "The panel's window changed size: how far its wrapped lines go in may change."
+  (unless (eql marj-panel--drawn-width (marj-panel--width)) (marj-panel--fit-wrap-prefixes)))
 
 (defun marj-panel-redraw ()
   (interactive)

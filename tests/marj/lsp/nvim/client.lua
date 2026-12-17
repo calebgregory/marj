@@ -119,9 +119,9 @@ vim.api.nvim_set_current_win(panel_win)
 -- select "why" (first three chars of the body line)
 local col = panel_lines[row]:find("why 3?", 1, true) - 1
 vim.api.nvim_win_set_cursor(panel_win, { row, col })
-vim.api.nvim_feedkeys(vim.keycode("ll ccabout why<Esc>:w<CR>"), "x", false)
+vim.api.nvim_feedkeys(vim.keycode("vll ccabout why<Esc>:w<CR>"), "x", false)
 check("reply with span written", wait(8000, function()
-  return text(buf):find('"span": [0, 3]', 1, true) ~= nil and text(buf):find("about why", 1, true) ~= nil
+  return text(buf):find('"re": "SleepRib", "span": %[0, 3%][^\n]*"body": "about why"') ~= nil
 end), text(buf):match("# %[marj:threads%].*"))
 vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
 
@@ -438,7 +438,7 @@ require("marj").on_threads(nil, {
   threads = { {
     anchor = { start = { line = 1, character = 0 }, ["end"] = { line = 1, character = 5 } },
     markers = { { range = { start = { line = 0, character = 0 }, ["end"] = { line = 1, character = 0 } }, text = "# [marj:Root]\n" } },
-    comments = { { id = "Root", author = "Caleb Gregory", at = "2026-11-19T19:40:00Z", body = "why?", resolved = false, depth = 0, re = vim.NIL, span = vim.NIL } },
+    comments = { { id = "Root", author = "Caleb Gregory", at = "2026-11-19T19:40:00Z", body = "why?", resolved = false, depth = 0, level = 0, re = vim.NIL, span = vim.NIL } },
   } },
 }, { client_id = vim.lsp.get_clients({ bufnr = stbuf, name = "marj" })[1].id })
 check("code where a marker was isn't hidden", #vim.api.nvim_buf_get_extmarks(stbuf, conceal_ns, 0, -1, {}) == 0)
@@ -810,8 +810,7 @@ end
 -- the header row of `id` in the panel
 local function header_of(id)
   for row, info in pairs(select(2, panel.context())) do
-    if info.comment and info.comment.id == id and not info.body_start
-      and not panel_lines()[row]:find('on "', 1, true) then return row end
+    if info.comment and info.comment.id == id and not info.body_start then return row end
   end
 end
 local function at_cursor()
@@ -1085,6 +1084,232 @@ check("every server says nvim holds a plain text file it has open", type(held) =
 local not_held = holds(vim.fn.resolve(work) .. "/never-opened.txt")
 check("and not one it hasn't", type(not_held) == "table" and #not_held > 0
   and vim.iter(not_held):all(function(h) return h == false end), not_held)
+
+-- 54 to 59 are a function of their own, since a Lua function holds at most 200 locals
+local function flat_threads()
+-- 54. the panel shows a thread flat until it branches (the pictures in the design doc)
+panel.close()
+local flat = work .. "/flat.md"
+local function at(minute) return ("2026-11-19T19:%02d:00Z"):format(minute) end
+vim.fn.writefile(vim.fn.readfile(vim.env.BRANCHING .. "/threads.md"), flat)
+vim.cmd("edit " .. flat)
+local flbuf = vim.api.nvim_get_current_buf()
+wait(8000, function() return state.get(flbuf) ~= nil end)
+vim.api.nvim_feedkeys(vim.keycode(" cp"), "x", false)
+-- the panel's text with the times left out, as they are local
+local function drawn() return (panel_text():gsub(" · %d%d%-%d%d %d%d:%d%d", "")) end
+local pictures = table.concat(vim.fn.readfile(vim.env.BRANCHING .. "/panel.txt"), "\n")
+check("the panel draws the design's pictures", vim.trim(drawn()) == vim.trim(pictures), vim.split(drawn(), "\n"))
+
+-- 55. which comment a reply in the panel answers, by key and by `reply_to`
+local sent_reply
+local real_run = require("marj.send").run
+require("marj.send").run = function(b, command, argument, done)
+  if command ~= "marj.reply" then return real_run(b, command, argument, done) end
+  sent_reply = argument()
+  done(nil)
+end
+-- the argument of the reply that `keys` in the panel sends from the comment `id`, at the
+-- first `needle` on its body's first line when given, else on its header
+local function replied(id, keys, needle)
+  sent_reply = nil
+  local w = panel_win_now()
+  vim.api.nvim_set_current_win(w)
+  local target = header_of(id)
+  if needle then
+    while not (panel_lines()[target] or ""):find(needle, 1, true) do target = target + 1 end
+  end
+  vim.api.nvim_win_set_cursor(w, { target, needle and panel_lines()[target]:find(needle, 1, true) - 1 or 0 })
+  vim.api.nvim_feedkeys(vim.keycode(keys .. "noted<Esc>:w<CR>"), "x", false)
+  wait(3000, function() return sent_reply ~= nil end)
+  return sent_reply or {}
+end
+local function reply_targets(keys)
+  local targets = {}
+  for _, id in ipairs({ "Flat", "FlatC", "RootB", "RootC", "Root", "MidC", "MidB", "NestD", "NestB" }) do
+    targets[id] = replied(id, keys).re
+  end
+  return targets
+end
+local in_branch = { Flat = "FlatE", FlatC = "FlatE", RootB = "RootF", RootC = "RootE", Root = "RootF",
+  MidC = "MidE", MidB = "MidG", NestD = "NestE", NestB = "NestE" }
+local here = {}
+for id in pairs(in_branch) do here[id] = id end
+local targets = reply_targets(" cc")
+check("<leader>cc answers the latest comment in the cursor's branch", vim.deep_equal(targets, in_branch), targets)
+targets = reply_targets(" cC")
+check("<leader>cC answers the comment under the cursor", vim.deep_equal(targets, here), targets)
+
+-- 55b. with several open branches below the cursor's comment, the comment key asks which
+local select_before, asked = vim.ui.select, {}
+local function choosing(index)
+  asked = {}
+  vim.ui.select = function(items, opts, on_choice)
+    asked[#asked + 1] = { prompt = opts.prompt, items = vim.tbl_map(function(item)
+      return (opts.format_item(item):gsub(" · %d%d%-%d%d %d%d:%d%d", "", 1)) -- the time is local
+    end, items) }
+    on_choice(items[index])
+  end
+end
+choosing(2)
+check("you choose the branch to answer", replied("MidB", " cc").re == "MidE")
+check("from the newest end of each, then the comment itself", vim.deep_equal(asked, { {
+  prompt = "Reply to which comment?",
+  items = { "lemon: the 4-piece one: 1, ½, ⅓, ¼", "Caleb: thanks", "This comment: eighths match a standard cup set" },
+} }), asked)
+choosing(3)
+check("or the comment itself", replied("MidB", " cc").re == "MidB")
+choosing(1)
+check("one open branch asks nothing", replied("MidC", " cc").re == "MidE" and #asked == 0, asked)
+check("nor does the other key", replied("MidB", " cC").re == "MidB" and #asked == 0, asked)
+check("nor a selection", replied("MidB", "ve cc", "eighths").re == "MidB" and #asked == 0, asked)
+choosing(99) -- no choice, as when you dismiss the list
+vim.api.nvim_win_set_cursor(panel_win_now(), { header_of("MidB"), 0 })
+local wins_before_asking = #vim.api.nvim_tabpage_list_wins(0)
+vim.api.nvim_feedkeys(vim.keycode(" cc"), "x", false)
+check("choosing nothing opens nothing", #asked == 1 and #vim.api.nvim_tabpage_list_wins(0) == wins_before_asking, asked)
+vim.ui.select = select_before
+
+-- 56. a selection answers the comment it is in, past its branch lines and its quote
+local about = replied("MidC", "ve cc", "⅓ cup")
+check("a selection beside a branch line is the text selected", about.re == "MidC" and about.quote == "⅓ cup"
+  and vim.deep_equal(about.span, { 10, 15 }), about)
+about = replied("MidF", "ve cc", "which")
+check("so is one after a quote", about.re == "MidF" and about.quote == "which" and vim.deep_equal(about.span, { 0, 5 }), about)
+about = replied("RootF", "Vjj cc", "agreed")
+check("and one over several lines", about.re == "RootF" and (about.quote or ""):find("^agreed\n\non both") ~= nil, about)
+
+-- 57. `reply_to` swaps the two keys: in marj's config.toml, and over it in `setup`
+local function sends_threads_with(reply_to)
+  vim.fn.writefile({ 'author = "Caleb Gregory"', ('reply_to = "%s"'):format(reply_to) }, vim.env.MARJ_CONFIG)
+  local received
+  local real_on_threads = vim.lsp.handlers["marj/threads"] or vim.lsp.config["marj"].handlers["marj/threads"]
+  local clients = vim.lsp.get_clients({ bufnr = flbuf, name = "marj" })
+  clients[1].handlers["marj/threads"] = function(err, params, ctx)
+    received = params.config.reply_to
+    return real_on_threads(err, params, ctx)
+  end
+  require("marj.send").run(flbuf, "marj.refresh", function() return { uri = vim.uri_from_bufnr(flbuf) } end, function() end)
+  wait(5000, function() return received ~= nil end)
+  clients[1].handlers["marj/threads"] = real_on_threads
+  return received
+end
+check("the server sends config.toml's reply_to", sends_threads_with("cursor") == "cursor")
+targets = reply_targets(" cc")
+check("with reply_to cursor, <leader>cc answers the comment under the cursor", vim.deep_equal(targets, here), targets)
+targets = reply_targets(" cC")
+check("and <leader>cC the latest in its branch", vim.deep_equal(targets, in_branch), targets)
+require("marj").setup({ reply_to = "branch" })
+targets = reply_targets(" cc")
+check("setup's reply_to wins over config.toml's", vim.deep_equal(targets, in_branch), targets)
+local notes_before_setup = #notes
+require("marj").setup({ reply_to = "sideways" })
+check("setup refuses another reply_to", notes[notes_before_setup + 1] and notes[notes_before_setup + 1]:find("reply_to is", 1, true) ~= nil,
+  vim.list_slice(notes, notes_before_setup + 1))
+-- a key you gave the comment key before <leader>cC had a job keeps answering as the comment key
+panel.close()
+require("marj").setup({ keys = { comment = "<leader>cC" } })
+check("setup says the second reply key has no key", notes[#notes]:find("keys.reply_other", 1, true) ~= nil, notes[#notes])
+vim.api.nvim_set_current_win(vim.fn.bufwinid(flbuf))
+vim.api.nvim_feedkeys(vim.keycode(" cp"), "x", false)
+targets = reply_targets(" cC")
+check("and the comment key keeps its own", vim.deep_equal(targets, in_branch), targets)
+panel.close()
+require("marj").setup({ keys = { comment = "<leader>cc" } }) -- <leader>cC is free again
+vim.api.nvim_set_current_win(vim.fn.bufwinid(flbuf))
+vim.api.nvim_feedkeys(vim.keycode(" cp"), "x", false)
+targets = reply_targets(" cC")
+check("once the keys differ, the second reply key works again", vim.deep_equal(targets, here), targets)
+require("marj.send").run = real_run
+for _, d in ipairs(drafts.all()) do drafts.remove(d) end
+
+-- 58. a resolved branch hides, and the one left is drawn as the last
+local function thread_of(comments)
+  for _, c in ipairs(comments) do
+    c.author, c.at, c.body, c.resolved = c.id, at(c.minute), "b", c.resolved or false
+  end
+  return { root = comments[1], comments = comments }
+end
+local render = require("marj.render")
+local half = thread_of({
+  { id = "A", depth = 0, level = 0, minute = 0 },
+  { id = "B", re = "A", depth = 1, level = 1, minute = 1 },
+  { id = "C", re = "A", depth = 1, level = 1, minute = 2, resolved = true },
+  { id = "D", re = "C", depth = 2, level = 1, minute = 3, resolved = true },
+})
+local half_out = render.new()
+render.thread(half_out, half, 0, false)
+local half_drawn = table.concat(half_out.lines, "\n"):gsub(" · [%d:%- ]+", "")
+check("the branch left is drawn as the last one", half_drawn == "A\n│ b\n└ B\n    b", half_drawn)
+
+-- 59. a line that wraps goes on beside its branch lines, indented past them
+vim.o.columns = 140
+panel.close()
+vim.api.nvim_set_current_win(vim.fn.bufwinid(flbuf))
+vim.api.nvim_buf_set_lines(flbuf, 0, 0, false, {})
+local long_body = "words that go on well past the edge of the panel and wrap"
+local long_lines = vim.api.nvim_buf_get_lines(flbuf, 0, -1, false)
+for i, l in ipairs(long_lines) do long_lines[i] = l:gsub("agreed, renamed it", long_body) end
+vim.api.nvim_buf_set_lines(flbuf, 0, -1, false, long_lines)
+vim.api.nvim_feedkeys(vim.keycode(" cp"), "x", false)
+check("the long reply is drawn", wait(8000, function() return row_with(long_body) ~= nil end), panel_text())
+vim.api.nvim_win_set_cursor(panel_win_now(), { row_with(long_body), 0 })
+vim.cmd("redraw!")
+local at_screen = vim.fn.screenpos(panel_win_now(), row_with(long_body), 1)
+local wrapped = ""
+for col = 0, 20 do wrapped = wrapped .. vim.fn.screenstring(at_screen.row + 1, at_screen.col + col) end
+check("a wrapped line keeps its branch lines", wrapped:find("^  │ │     %a") ~= nil, wrapped)
+-- a branch's own first line too: the bar goes on below its ├
+vim.api.nvim_win_set_width(panel_win_now(), 20)
+local tee_row = header_of("NestB")
+vim.api.nvim_win_set_cursor(panel_win_now(), { tee_row, 0 })
+vim.cmd("redraw!")
+local tee_at = vim.fn.screenpos(panel_win_now(), tee_row, 1)
+local function column(row) return vim.fn.screenstring(tee_at.row + row, tee_at.col + 2) end
+check("a wrapped header keeps the line of the branch it starts", column(0) == "├" and column(1) == "│",
+  { column(0), column(1) })
+-- deep in a narrow panel, where a wrapped line can't go in as far as its bars, they leave
+-- its text alone; a resize changes which do
+local deep = { { id = "L0", depth = 0, level = 0, minute = 0 } }
+for level = 1, 12 do
+  local re = "L" .. level - 1
+  deep[#deep + 1] = { id = "L" .. level, re = re, depth = level, level = level, minute = level }
+end
+for level = 12, 1, -1 do
+  deep[#deep + 1] = { id = "R" .. level, re = "L" .. level - 1, depth = level, level = level, minute = 20 }
+end
+local deep_thread = thread_of(deep)
+local letters = "abcdefghijklmnopqrstuvwxyz"
+deep_thread.comments[13].body = letters
+deep_thread.markers = {}
+state.get(flbuf).threads = { deep_thread }
+local function letters_shown(width)
+  vim.api.nvim_win_set_width(panel_win_now(), width)
+  vim.api.nvim_exec_autocmds("WinResized", {}) -- which nvim fires from its main loop
+  local row = row_with("abc")
+  vim.api.nvim_win_set_cursor(panel_win_now(), { row, 0 })
+  vim.cmd("redraw!")
+  local from = vim.fn.screenpos(panel_win_now(), row, 1)
+  local height = vim.api.nvim_win_text_height(panel_win_now(), { start_row = row - 1, end_row = row - 1 }).all
+  local shown, bars_below = "", 0
+  for r = 0, height - 1 do
+    for c = 0, width - 1 do
+      local cell = vim.fn.screenstring(from.row + r, from.col + c)
+      if cell:find("%a") then shown = shown .. cell end
+      if r == 1 and cell == "│" then bars_below = bars_below + 1 end
+    end
+  end
+  return shown, bars_below
+end
+vim.o.columns = 160
+for _, case in ipairs({ { 30, 9 }, { 45, 12 }, { 30, 9 } }) do
+  local shown, bars_below = letters_shown(case[1])
+  check(("%d columns wide, wrapped text keeps its letters and the bars beside it"):format(case[1]),
+    shown == letters and bars_below == case[2], { shown, bars_below })
+end
+vim.cmd("edit!")
+end
+flat_threads()
 end
 
 -- a script error must still write the results and quit, or nvim waits for input

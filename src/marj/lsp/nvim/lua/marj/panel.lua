@@ -20,7 +20,8 @@ local focus_ns = vim.api.nvim_create_namespace("marj_focus")
 
 -- at: where the cursor was when the panel last counted a visit, or last redrew; nvim
 -- reports a cursor event after a redraw that leaves the cursor put, which visits nothing
-local panel = { buf = nil, win = nil, source = nil, rows = {}, at = nil }
+-- width: the columns of text the window had when the panel was last drawn
+local panel = { buf = nil, win = nil, source = nil, rows = {}, at = nil, width = nil }
 
 -- unread_only: the filter is on; shown[buf]: the root ids of the threads it shows there,
 -- every thread unread since the filter went on, read since or not
@@ -90,6 +91,10 @@ local function keep_cursor_on(before, cursor)
   if thread_row then vim.api.nvim_win_set_cursor(panel.win, { thread_row, 0 }) end
 end
 
+local function text_width()
+  return vim.api.nvim_win_get_width(panel.win) - vim.fn.getwininfo(panel.win)[1].textoff
+end
+
 function M.draw()
   local st = state.get(panel.source)
   if not M.is_open() then return end
@@ -132,7 +137,8 @@ function M.draw()
   if #out.lines == 0 then out.lines = { "No comments in this buffer." } end
   local cursor = vim.api.nvim_win_get_cursor(panel.win)
   local before = panel.rows[cursor[1]]
-  render.write(panel.buf, ns, out)
+  panel.width = text_width()
+  render.write(panel.buf, ns, out, panel.width)
   panel.rows = out.rows
   keep_cursor_on(before, cursor)
   panel.at = vim.api.nvim_win_get_cursor(panel.win)
@@ -200,8 +206,9 @@ local function open(source)
   vim.bo[panel.buf].swapfile = false
   vim.bo[panel.buf].filetype = "marjpanel"
   vim.api.nvim_buf_set_name(panel.buf, "marj://threads")
+  vim.bo[panel.buf].formatlistpat = render.FORMATLISTPAT
   for option, value in pairs({
-    wrap = true, linebreak = true, breakindent = true, breakindentopt = "shift:2",
+    wrap = true, linebreak = true, breakindent = true, breakindentopt = render.BREAKINDENTOPT,
     number = false, relativenumber = false, signcolumn = "no", winfixwidth = true,
     cursorline = true, list = false,
   }) do
@@ -213,6 +220,10 @@ local function open(source)
 
   local group = vim.api.nvim_create_augroup("marj_panel", { clear = true })
   vim.api.nvim_create_autocmd("CursorMoved", { group = group, buffer = panel.buf, callback = focus_thread })
+  vim.api.nvim_create_autocmd("WinResized", {
+    group = group,
+    callback = function() if M.is_open() and text_width() ~= panel.width then M.draw() end end,
+  })
   vim.api.nvim_create_autocmd("BufLeave", { group = group, buffer = panel.buf, callback = clear_focus })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = group, buffer = panel.buf,

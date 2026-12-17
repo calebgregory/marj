@@ -20,8 +20,11 @@
 ;;
 ;; The keys are under C-c ; (`marj-command-map').  C-c ; c comments: on code
 ;; it anchors a new thread on the region or the line; in the panel it replies
-;; to the comment under point, about the selected part of it when the region
-;; is active.  A lemon's reply that arrives while you work is announced and
+;; to the latest comment in the branch at point, asking which when several
+;; are open below it, or when the region is active, to the comment it is in,
+;; about that part of it.  C-c ; C there replies to
+;; the comment at point, which can start a branch; `marj-reply-to' swaps the
+;; two.  A lemon's reply that arrives while you work is announced and
 ;; marked unread until you read it in the panel.  README.md has the keys and
 ;; a recipe for evil.
 
@@ -49,12 +52,27 @@ panel keys to whatever else binds them there (another comment system)."
   :type 'function
   :group 'marj)
 
+(defcustom marj-reply-to nil
+  "Which comment `marj-comment' answers in the panel, with no region active.
+`branch' is the latest comment in the branch at point, so a back-and-forth
+stays in line, and when several branches are open below it, marj asks
+which; `cursor' is the comment at point.  `marj-reply-other' answers the
+other one.  Nil takes `reply_to' from marj's config.toml, which every
+editor shares."
+  :type '(choice (const :tag "As marj's config.toml says" nil)
+                 (const :tag "The latest comment in the branch at point" branch)
+                 (const :tag "The comment at point" cursor))
+  :group 'marj)
+
 (defcustom marj-auto-revert t
   "Non-nil turns on `auto-revert-mode' in marj's buffers when
 `global-auto-revert-mode' is off, so a lemon's write reaches an unmodified
 buffer."
   :type 'boolean
   :group 'marj)
+
+(defvar marj--shared-reply-to 'branch
+  "`reply_to' in marj's config.toml, as the server last sent it.")
 
 (defvar marj-mode)
 (declare-function evil-visual-state-p "evil-states")
@@ -69,6 +87,7 @@ buffer."
 (defvar-keymap marj-command-map
   :doc "marj's commands, under C-c ; in `marj-mode' and the panel."
   "c" #'marj-comment
+  "C" #'marj-reply-other
   "r" #'marj-resolve
   "x" #'marj-delete
   "m" #'marj-move
@@ -102,6 +121,9 @@ buffer."
   (with-current-buffer (window-buffer (selected-window))
     (let ((keys (where-is-internal command nil t)))
       (if keys (key-description keys) (format "M-x %s" command)))))
+
+(defun marj--reply-to ()
+  (or marj-reply-to marj--shared-reply-to))
 
 (defun marj--in-panel-p ()
   (derived-mode-p 'marj-panel-mode))
@@ -174,6 +196,8 @@ an arrival goes into *Messages*."
                             ": " news left hint)))))
 
 (defun marj--on-threads (params)
+  (when-let* ((reply-to (plist-get (plist-get params :config) :reply_to)))
+    (setq marj--shared-reply-to (intern reply-to)))
   (let ((buffer (marj--buffer-for-uri (plist-get params :uri))))
     (when buffer
       (with-current-buffer buffer
@@ -276,7 +300,13 @@ lemon asked for focus."
 
 (defun marj--keep (draft text)
   (marj-draft-returned draft)
-  (marj--say "%s Your draft is kept; %s offers it again." text (marj--key 'marj-comment)))
+  (marj--say "%s Your draft is kept; %s offers it again." text
+             ;; a reply's draft is offered on the comment it answers, which may
+             ;; not be the latest now
+             (if (equal (plist-get draft :kind) "reply")
+                 (format "%s on that comment"
+                         (marj--key (if (eq (marj--reply-to) 'cursor) 'marj-comment 'marj-reply-other)))
+               (marj--key 'marj-comment))))
 
 (defun marj--comment-on-code (buffer range)
   (let* ((start (car range)) (end (cdr range))
@@ -304,8 +334,30 @@ lemon asked for focus."
                  (marj--keep draft "The buffer changed while the comment was written; select the text again."))
                 (t (marj--keep draft (marj--error-text error))))))))))
 
-(defun marj--reply (source)
-  "Reply in the panel to the comment under point, about the region if active."
+(defun marj--branch-end (thread comment)
+  "The comment of THREAD a reply to the conversation at COMMENT goes to.
+It is the end of COMMENT's branch, or when several branches are open below
+it, the one you choose."
+  (let ((ends (delq nil (mapcar (lambda (id)
+                                  (cl-find id (marj-thread-comments thread)
+                                           :key #'marj-comment-id :test #'equal))
+                                (marj-comment-branch-ends comment))))
+        (first-line (lambda (c) (car (split-string (marj-comment-body c) "\n")))))
+    (if (null (cdr ends))
+        (or (car ends) comment)
+      (funcall marj-compose-choose-function "Reply to which comment? "
+               (append
+                (mapcar (lambda (end)
+                          ;; the time, since two may start with the same words
+                          (cons (format "%s · %s: %s" (marj-comment-author end)
+                                        (marj--when (marj-comment-at end)) (funcall first-line end))
+                                end))
+                        ends)
+                (list (cons (format "This comment: %s" (funcall first-line comment)) comment)))))))
+
+(defun marj--reply (source to)
+  "Reply in the panel to the comment TO says, `branch' or `cursor'.
+With the region active, reply to the comment it is in, about that part."
   (let (comment span)
     (if (region-active-p)
         (pcase-let ((`(,found ,found-span) (marj-panel-span (region-beginning) (region-end))))
@@ -313,9 +365,8 @@ lemon asked for focus."
           (marj--end-selection)
           (unless comment
             (marj--say "select text inside one comment to reply about it")))
-      (let ((row (marj-panel--row)))
-        (setq comment (or (plist-get row :comment)
-                          (and row (marj-thread-root (plist-get row :thread)))))))
+      (pcase-let ((`(,_ ,thread ,here) (marj--panel-target)))
+        (setq comment (if (and here (eq to 'branch)) (marj--branch-end thread here) here))))
     (when comment
       (marj-compose-open
        :path (file-truename (buffer-file-name source)) :kind "reply"
@@ -363,10 +414,7 @@ lemon asked for focus."
 (defun marj--delete (source thread comment)
   "Delete COMMENT of THREAD and every reply below it; the first comment takes
 the thread."
-  (let* ((comments (marj-thread-comments thread))
-         (below (cl-loop for rest on (cdr (memq comment comments))
-                         while (> (marj-comment-depth (car rest)) (marj-comment-depth comment))
-                         count t))
+  (let* ((below (length (marj-comments-below thread comment)))
          (what (if (eq comment (marj-thread-root thread)) "this thread"
                  (format "%s's comment" (marj-comment-author comment))))
          (question (if (> below 0)
@@ -399,17 +447,27 @@ the thread."
 ;;; Commands
 
 (defun marj-comment ()
-  "Comment on the region or the line; in the panel, reply to the comment here."
+  "Comment on the region or the line; in the panel, reply.
+The reply answers the comment `marj-reply-to' says, or the one the region is in."
   (interactive)
   (cond
    ((marj--in-panel-p)
-    (when (marj-panel-source) (marj--reply (marj-panel-source))))
+    (when (marj-panel-source) (marj--reply (marj-panel-source) (marj--reply-to))))
    ((marj--yield-p) (marj--yield))
    ((not marj-mode) (marj--say "this buffer isn't one marj reads"))
    (t (let ((range (marj--chosen-range)))
         (when range
           (marj--end-selection)
           (marj--comment-on-code (current-buffer) range))))))
+
+(defun marj-reply-other ()
+  "In the panel, reply to the comment `marj-comment' doesn't: the one at point.
+With `marj-reply-to' set to `cursor', it is the latest in the branch at point."
+  (interactive)
+  (cond
+   ((not (marj--in-panel-p)) (marj--say "this replies to a comment in the thread panel"))
+   ((marj-panel-source)
+    (marj--reply (marj-panel-source) (if (eq (marj--reply-to) 'cursor) 'branch 'cursor)))))
 
 (defun marj-resolve ()
   "Resolve the thread here; in the panel, the comment here and its replies."

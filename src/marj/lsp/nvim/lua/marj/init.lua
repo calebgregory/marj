@@ -14,9 +14,11 @@
 --   send      the server's commands, reloading once when a lemon wrote the file
 --
 -- One key, <leader>cc by default, comments: on code it anchors a new thread on the line
--- or the selection; in the panel it replies to the comment under the cursor, about the
--- selected part of it when there is a selection.  <leader>ct on a thread's anchor moves
--- you to it in the panel.  <leader>cx deletes a comment
+-- or the selection; in the panel it replies to the latest comment in the cursor's branch,
+-- asking which when several branches are open below it, or with a selection, to the
+-- comment selected in, about that part of it.  <leader>cC there replies to the comment
+-- under the cursor, which can start a branch; `reply_to` swaps the two keys.  <leader>ct
+-- on a thread's anchor moves you to it in the panel.  <leader>cx deletes a comment
 -- and its replies, or a whole thread on its anchor; <leader>cm moves a thread to the
 -- selected text; <leader>cw turns on saving the file after each comment, so the lemon
 -- hears of it at once (off by default, so a batch of comments goes out on one :w).
@@ -40,14 +42,25 @@ local config = {
   keys = {
     comment = "<leader>cc", resolve = "<leader>cr", thread = "<leader>ct", panel = "<leader>cp",
     delete = "<leader>cx", move = "<leader>cm", autosave = "<leader>cw", unread = "<leader>cu",
-    next_unread = "]u", prev_unread = "[u",
+    next_unread = "]u", prev_unread = "[u", reply_other = "<leader>cC",
   },
+  -- what the comment key answers in the panel: "branch", the latest comment in the
+  -- cursor's branch, or "cursor", the comment under it; keys.reply_other answers the other.
+  -- nil takes `reply_to` from marj's config.toml, which every editor shares.
+  reply_to = nil,
   -- save the file once the server confirms a comment, reply, resolve or delete
   autosave = false,
   -- yield_to(buf): true to leave the comment and panel keys to the buffer's own mappings
   -- in a buffer with no threads (a vault doc whose comments are CriticMarkup)
   yield_to = function(_) return false end,
 }
+
+-- `reply_to` in marj's config.toml, as the server last sent it with a file's threads
+local shared_reply_to = "branch"
+
+local function reply_to()
+  return config.reply_to or shared_reply_to
+end
 
 local function notify(message, level)
   vim.notify("marj: " .. message, level or vim.log.levels.INFO)
@@ -109,6 +122,7 @@ local function announce(buf, arrived)
 end
 
 function M.on_threads(_, params, ctx)
+  shared_reply_to = params.config and params.config.reply_to or shared_reply_to
   local buf = vim.fn.bufnr(vim.uri_to_fname(params.uri))
   if buf == -1 or not vim.api.nvim_buf_is_loaded(buf) then return end
   -- threads for an older version of the buffer would place anchors from text that has
@@ -206,9 +220,29 @@ local function seen(buf, comment)
   end
 end
 
+-- keys.reply_other, or nil and the name of the key that has it already: a key you chose for
+-- something else before `reply_other` had a default keeps its job.
+local function reply_other_key()
+  local lhs = config.keys.reply_other
+  if not lhs then return nil end
+  for name, other in pairs(config.keys) do
+    if name ~= "reply_other" and other and vim.keycode(other) == vim.keycode(lhs) then return nil, name end
+  end
+  return lhs
+end
+
+-- The panel's key that answers the comment under the cursor.
+local function reply_here_key()
+  return reply_to() == "cursor" and config.keys.comment or reply_other_key()
+end
+
 local function kept(draft, message)
   drafts.returned(draft)
-  notify(message .. " Your draft is kept; " .. config.keys.comment .. " offers it again.", vim.log.levels.WARN)
+  -- a reply's draft is offered on the comment it answers, which may not be the latest now
+  local key = reply_here_key()
+  local offers = draft.kind ~= "reply" and config.keys.comment
+    or key and key .. " on that comment" or "replying to that comment"
+  notify(message .. " Your draft is kept; " .. offers .. " offers it again.", vim.log.levels.WARN)
 end
 
 local function comment_on_code(buf)
@@ -248,22 +282,27 @@ local function comment_on_code(buf)
   })
 end
 
-local function reply(source, rows, rendered_buf)
-  local comment, span
-  if selection.is_visual() then
-    local sr, sc, er, ec = selection.take(rendered_buf)
-    if not sr then return end
-    local lines = vim.api.nvim_buf_get_lines(rendered_buf, 0, -1, false)
-    comment, span = render.span(rows, lines, sr, sc, er, ec)
-    if not comment then
-      notify("select text inside one comment to reply about it", vim.log.levels.WARN)
-      return
-    end
-  else
-    local info = rows[vim.api.nvim_win_get_cursor(0)[1]]
-    comment = info and (info.comment or info.thread.root)
-    if not comment then return end
+-- Calls `answer` with the comment a reply to the conversation at `comment` goes to: the end
+-- of its branch, or when several branches are open below it, the one you choose.
+local function with_branch_end(source, comment, answer)
+  local choices = {}
+  for _, id in ipairs(comment.branch_ends) do
+    local _, branch_end = state.find_comment(source, id)
+    choices[#choices + 1] = branch_end
   end
+  if #choices < 2 then return answer(choices[1] or comment) end
+  choices[#choices + 1] = comment
+  vim.ui.select(choices, {
+    prompt = "Reply to which comment?",
+    format_item = function(c)
+      -- the time, since two may start with the same words
+      local who = c == comment and "This comment" or ("%s · %s"):format(c.author, render.when(c.at))
+      return who .. ": " .. c.body:match("^[^\n]*")
+    end,
+  }, function(chosen) if chosen then answer(chosen) end end)
+end
+
+local function open_reply(source, comment, span)
   compose.open({
     path = path_of(source), kind = "reply", re = comment.id, title = "Reply to " .. comment.author,
     -- the text the span covers, so we can tell at sending that it still says that
@@ -296,6 +335,27 @@ local function reply(source, rows, rendered_buf)
   })
 end
 
+-- `to` is which comment to answer without a selection, as `reply_to`.
+local function reply(source, rows, rendered_buf, to)
+  if selection.is_visual() then
+    local sr, sc, er, ec = selection.take(rendered_buf)
+    if not sr then return end
+    local lines = vim.api.nvim_buf_get_lines(rendered_buf, 0, -1, false)
+    local comment, span = render.span(rows, lines, sr, sc, er, ec)
+    if not comment then
+      notify("select text inside one comment to reply about it", vim.log.levels.WARN)
+      return
+    end
+    open_reply(source, comment, span)
+    return
+  end
+  local info = rows[vim.api.nvim_win_get_cursor(0)[1]]
+  if not info then return end
+  local here = info.comment or info.thread.root
+  if to == "cursor" then return open_reply(source, here) end
+  with_branch_end(source, here, function(comment) open_reply(source, comment) end)
+end
+
 local function resolve(source, comment)
   if comment.resolved then
     notify("that comment is resolved already")
@@ -310,17 +370,7 @@ end
 
 -- Deletes `comment` and every reply below it; a thread's first comment takes the thread.
 local function delete(source, thread, comment)
-  local below = 0
-  local inside = false
-  for _, c in ipairs(thread.comments) do
-    if c == comment then
-      inside = true
-    elseif inside and c.depth > comment.depth then
-      below = below + 1
-    elseif inside then
-      break
-    end
-  end
+  local below = #state.below(thread, comment)
   local what = comment == thread.root and "this thread" or ("%s's comment"):format(comment.author)
   local question = below > 0 and ("Delete %s and %d %s below it?"):format(what, below, below == 1 and "reply" or "replies")
     or ("Delete %s?"):format(what)
@@ -387,8 +437,15 @@ local function rendered_keys(context)
     end
     vim.keymap.set({ "n", "x" }, config.keys.comment, function()
       local source, rows = context()
-      reply(source, rows, rendered_buf)
-    end, { buffer = rendered_buf, desc = "marj: reply to this comment" })
+      reply(source, rows, rendered_buf, reply_to())
+    end, { buffer = rendered_buf, desc = "marj: reply here, to the comment `reply_to` says" })
+    local other_key = reply_other_key()
+    if other_key then
+      vim.keymap.set({ "n", "x" }, other_key, function()
+        local source, rows = context()
+        reply(source, rows, rendered_buf, reply_to() == "branch" and "cursor" or "branch")
+      end, { buffer = rendered_buf, desc = "marj: reply here, to the comment `reply_to` doesn't say" })
+    end
     vim.keymap.set("n", config.keys.resolve, function()
       local source, rows = context()
       local info = rows[vim.api.nvim_win_get_cursor(0)[1]]
@@ -577,8 +634,18 @@ end
 function M.setup(opts)
   opts = opts or {}
   config.keys = vim.tbl_extend("force", config.keys, opts.keys or {})
+  local _, taken_by = reply_other_key()
+  if taken_by then
+    notify(("%s is keys.%s, so keys.reply_other has no key; set it to another one")
+      :format(config.keys.reply_other, taken_by), vim.log.levels.WARN)
+  end
   config.yield_to = opts.yield_to or config.yield_to
   if opts.autosave ~= nil then config.autosave = opts.autosave end
+  if opts.reply_to == "branch" or opts.reply_to == "cursor" then
+    config.reply_to = opts.reply_to
+  elseif opts.reply_to ~= nil then
+    notify(('reply_to is "branch" or "cursor", not %s'):format(vim.inspect(opts.reply_to)), vim.log.levels.WARN)
+  end
   vim.keymap.set("n", config.keys.autosave, function()
     config.autosave = not config.autosave
     notify("saving after each comment is " .. (config.autosave and "on" or "off"))

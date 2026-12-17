@@ -254,7 +254,13 @@ def _refresh(ls: CommentsServer, uri: str) -> None:
         ls.protocol.notify(
             THREADS,
             publish.threads_params(
-                document.uri, document.version, document.source, doc, codec, unread
+                document.uri,
+                document.version,
+                document.source,
+                doc,
+                codec,
+                unread,
+                config.load(),
             ),
         )
     ls.changed.setdefault(key, asyncio.Event()).set()

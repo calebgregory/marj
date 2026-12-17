@@ -50,6 +50,28 @@ def threads(doc: model.Document) -> list[model.Thread]:
     return [model.Thread(anchors_by_id.get(c.id), tree(c)) for c in [*anchored, *orphans]]
 
 
+def branch_ends(root: model.Node) -> dict[str, list[str]]:
+    """For each comment of a thread, by id, where a reply to the conversation there could go
+    without starting a branch: the comments at or below it that have no reply, newest first.
+    A resolved exchange below an open comment is over and doesn't count, so an open comment
+    whose replies are all resolved is its own end."""
+    in_tree_order: list[model.Node] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        in_tree_order.append(node)
+        stack += node.replies
+
+    ends: dict[str, list[model.Comment]] = {}
+    for node in reversed(in_tree_order):  # replies before the comment they answer
+        continuing = [r for r in node.replies if node.resolved or not r.resolved]
+        below = [end for reply in continuing for end in ends[reply.comment.id]]
+        ends[node.comment.id] = sorted(below, key=_written_order, reverse=True) or [node.comment]
+    return {
+        comment_id: [end.id for end in newest_first] for comment_id, newest_first in ends.items()
+    }
+
+
 def unanswered(doc: model.Document, mine: abc.Set[str]) -> list[model.Comment]:
     """Comments that wait on the reader signed `mine`: unanswered, outside resolved
     branches, by someone else, and meant for this reader. A person's comment is meant for
