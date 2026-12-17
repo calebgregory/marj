@@ -293,9 +293,19 @@ buffer on every change, so it sees what you type before you save. It sends:
   asks with `marj.refresh`. An edit that only moves text sends nothing, so a client
   tracks each anchor from where the last notification put it. Each thread has an `anchor`
   range, or `null` for an orphan, and its `comments` in tree order, each with `id`, `re`,
-  `span`, `author`, `by` (`lemon` or `person`), `at`, `body`, `resolved` and its `depth`
-  below the first comment, and `markers`, the ranges of its own markers, each the `range`
+  `span`, `author`, `by` (`lemon` or `person`), `at`, `body`, `resolved`, its `depth`
+  below the first comment and the `level` to indent it by, and `markers`, the ranges of
+  its own markers, each the `range`
   of what removing it removes and that `text`, for a client that hides them.
+  `level` grows only where a thread branches: it is 0 for the first comment, the parent's
+  level for an only reply, and the parent's level plus one for each reply of a comment with
+  several, resolved replies included. So a thread reads as one flat conversation until it
+  branches, the same in every client. `branch_ends` are the ids of the comments a
+  reply to the conversation there could answer without starting a branch: those at or below
+  it that have no reply, newest first, passing over a resolved exchange below an open
+  comment. `config` holds the settings from marj's config that
+  clients follow, unless their own settings say otherwise: `{reply_to}`, `branch` or
+  `cursor` ([README](../README.md#configuring)).
 
 Clients write comments through `workspace/executeCommand`, each with one object argument,
 and the server answers with `workspace/applyEdit`:
@@ -361,8 +371,11 @@ require("marj").setup({
   keys = {
     comment = "<leader>cc", resolve = "<leader>cr", thread = "<leader>ct", panel = "<leader>cp",
     delete = "<leader>cx", move = "<leader>cm", autosave = "<leader>cw", unread = "<leader>cu",
-    next_unread = "]u", prev_unread = "[u",
+    next_unread = "]u", prev_unread = "[u", reply_other = "<leader>cC",
   },
+  -- "branch" or "cursor": what the comment key answers in the panel, over `reply_to` in
+  -- marj's config.toml, which nil follows
+  reply_to = nil,
   autosave = false, -- save the file after each comment
   -- true in a buffer without threads leaves the comment and panel keys to the
   -- buffer's own mappings, such as another comment plugin's in a vault doc
@@ -385,10 +398,19 @@ server to the buffers already open.
   above 0, so a renderer that raises it while it draws decides when.
 - **Comment.** `<leader>cc` on code opens a small window to write a comment on the
   line or the selection; `:w` sends it and `q` keeps it as a draft. In the panel, the
-  same key replies to the comment under the cursor, about the
-  selected part of it if there is a selection.
+  same key replies to the latest comment in the cursor's branch, so a back-and-forth stays
+  one conversation. When several branches are open below the cursor's comment, it asks which
+  one to answer, newest first, or that comment itself. `<leader>cC` in the panel replies to the comment under the cursor,
+  which starts a branch when it has a reply already. With a selection, either key replies to
+  the comment selected in, about that part. `reply_to = "cursor"`, in marj's config or in
+  `setup`, swaps what the two keys do without one. A resolved exchange is over, so a reply
+  from above it passes it over; when every reply to a comment is resolved, the reply answers
+  that comment, and starts a branch beside the resolved one, so that it shows.
 - **Read.** `<leader>cp` opens the panel, every thread of the buffer beside it;
-  moving through it lights up each thread's text, and `Enter` jumps there.
+  moving through it lights up each thread's text, and `Enter` jumps there. A thread reads
+  as a flat list of comments until one has several replies; each of those starts a branch,
+  with lines beside it that start at the comment they answer (`├`, `│`, `└`, in `MarjBranch`). A reply about part of a comment
+  starts with that part, `on "…":`.
   `<leader>ct` on a thread's anchor moves you to that thread in the panel, onto its
   first unread comment if it has one, opening the panel if it is closed.
 - **Resolve.** `<leader>cr` resolves the thread under the cursor, or in the panel, the
@@ -416,7 +438,8 @@ server to the buffers already open.
   the comment stays in the buffer.
 - **Drafts.** The client saves what you write as you type, in nvim's state
   directory, and deletes it once the server confirms the comment. A refusal, a closed
-  window or nvim exiting keeps it, the comment key offers it again on the same file,
+  window or nvim exiting keeps it, the comment key offers it again on the same file (a
+  reply's, when you reply to the same comment, as `<leader>cC` on it does),
   and `:MarjDrafts` lists what is left.
 - **A lemon's writes.** The client watches each file the server has open, and reloads
   a buffer without unsaved changes when a lemon writes its file. When the server

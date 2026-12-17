@@ -1,6 +1,9 @@
+import json
+
 import pytest
 from lsprotocol import types
 
+from marj import config
 from marj.comments import parse
 from marj.lsp import positions, publish
 
@@ -32,6 +35,73 @@ def test_a_thread_comes_in_tree_order_with_each_comment_s_depth() -> None:
         ("TinOwl", 1, False),
         ("MossCap", 2, True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("parent_by_id", "level_by_id"),
+    [
+        pytest.param(
+            {"Root": None, "One": "Root", "Two": "One", "Three": "Two"},
+            {"Root": 0, "One": 0, "Two": 0, "Three": 0},
+            id="a chain",
+        ),
+        pytest.param(
+            {"Root": None, "One": "Root", "Two": "Root", "OneB": "One", "TwoB": "Two"},
+            {"Root": 0, "One": 1, "OneB": 1, "Two": 1, "TwoB": 1},
+            id="a branch at the root",
+        ),
+        pytest.param(
+            {"Root": None, "Cups": "Root", "Third": "Cups", "Added": "Third", "Which": "Cups"},
+            {"Root": 0, "Cups": 0, "Third": 1, "Added": 1, "Which": 1},
+            id="a branch mid-thread",
+        ),
+        pytest.param(
+            {
+                "Root": None,
+                "One": "Root",
+                "Two": "Root",
+                "OneA": "One",
+                "OneB": "One",
+                "End": "OneB",
+            },
+            {"Root": 0, "One": 1, "OneA": 2, "OneB": 2, "End": 2, "Two": 1},
+            id="a branch inside a branch",
+        ),
+    ],
+)
+def test_a_comment_s_level_grows_only_where_its_thread_branches(
+    parent_by_id: dict[str, str | None], level_by_id: dict[str, int]
+) -> None:
+    records = [
+        {"id": id_, "re": re, "author": "A", "at": f"2026-11-19T19:4{i}:00Z", "body": "b"}
+        for i, (id_, re) in enumerate(parent_by_id.items())
+    ]
+    lines = ["# [marj:Root]", "x = 1", "", "# [marj:threads]"]
+    lines += [f"# {json.dumps({k: v for k, v in r.items() if v is not None})}" for r in records]
+    text = "\n".join(lines) + "\n"
+
+    params = publish.threads_params(
+        "file:///x.py", 1, text, parse.parse(text, "python"), positions.Codec(text)
+    )
+
+    [thread] = params["threads"]
+    # in tree order
+    assert [(c["id"], c["level"]) for c in thread["comments"]] == list(level_by_id.items())
+
+
+def test_the_threads_carry_the_config_that_clients_follow() -> None:
+    doc = parse.parse(_FILE, "python")
+
+    params = publish.threads_params(
+        "file:///x.py",
+        3,
+        _FILE,
+        doc,
+        positions.Codec(_FILE),
+        settings=config.Config(author="Caleb Gregory", reply_to="cursor"),
+    )
+
+    assert params["config"] == {"reply_to": "cursor"}
 
 
 def test_a_hint_at_the_anchor_gives_the_first_line_and_the_reply_count() -> None:

@@ -17,8 +17,8 @@ marj; this file covers setting the client up.
 the directory emacs starts in, so a lemon's `marj editor open` reaches emacs before you open a
 file. The client runs `marj lsp` over a connection of its own, beside eglot, which keeps its own
 server for your Python buffers. Your choices are `defcustom`s in the `marj` group
-(`M-x customize-group RET marj`): `marj-autosave`, `marj-yield-function`, `marj-panel-width`,
-`marj-drafts-directory` and the rest.
+(`M-x customize-group RET marj`): `marj-autosave`, `marj-reply-to`,
+`marj-yield-function`, `marj-panel-width`, `marj-drafts-directory` and the rest.
 
 The marks go in the left margin, since a terminal frame has no fringe. The client widens the
 margin of a buffer with threads; a hook that sets a window's margins to 0 afterwards hides
@@ -30,7 +30,8 @@ Under `C-c ;` (`marj-command-map`), in a buffer and in the thread panel:
 
 | Key | Command | |
 |---|---|---|
-| `c` | `marj-comment` | comment on the region or the line; in the panel, reply to the comment at point, about the region if it is active |
+| `c` | `marj-comment` | comment on the region or the line; in the panel, reply to the latest comment in the branch at point, asking which when several branches are open below it, or with the region active, to the comment it is in, about that part |
+| `C` | `marj-reply-other` | in the panel, reply to the comment at point, which starts a branch when it has a reply already |
 | `r` | `marj-resolve` | resolve the thread here; in the panel, the comment here and its replies |
 | `x` | `marj-delete` | delete the thread here, or in the panel the comment and its replies, after asking |
 | `m` | `marj-move` | move a thread to the region |
@@ -41,6 +42,13 @@ Under `C-c ;` (`marj-command-map`), in a buffer and in the thread panel:
 | `w` | `marj-toggle-autosave` | save the file after each comment, so the lemon hears of it at once |
 | `h` | `marj-toggle-markers` | show the hidden markers |
 | `d` | `marj-list-drafts` | the comments the server never confirmed |
+
+Setting `marj-reply-to` to `cursor` swaps what `c` and `C` answer in the panel. Left nil, it follows
+`reply_to` in marj's `config.toml`, which every editor shares.
+
+The panel shows a thread as a flat list of comments until one has several replies. Each of those
+starts a branch, with lines beside it that start at the comment they answer (`├`, `│`, `└`). A reply about part of a comment starts with
+that part, `on "…":`.
 
 In the panel, `RET` goes to the thread's text, `g` redraws and `q` closes. In the buffer you
 write a comment in, `C-c C-c` sends it and `C-c C-k` closes it, keeping a draft.

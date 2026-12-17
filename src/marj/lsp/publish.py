@@ -8,11 +8,13 @@ from collections import abc
 
 from lsprotocol import types
 
+from .. import config
 from ..comments import model, threads
 from . import positions
 
 SOURCE: ty.Final = "marj"
 _GIST_LENGTH: ty.Final = 80
+_DEFAULT_SETTINGS: ty.Final = config.Config()
 
 
 class AnchorKey(ty.NamedTuple):
@@ -58,17 +60,22 @@ def threads_params(
     doc: model.Document,
     codec: positions.Codec,
     unread: abc.Sequence[str] = (),
+    settings: config.Config = _DEFAULT_SETTINGS,
 ) -> dict[str, ty.Any]:
     """The `marj/threads` parameters. Each thread's comments come in tree order, each
     with its `depth` below the root, so the tree needs no nesting (a long chain of replies
-    would nest past what a JSON encoder will recurse through). `markers` are the thread's
-    own markers, each the range of what removing it removes (its carrier) and that text,
-    so a client can hide them without telling them from marker-shaped text itself, and
-    can tell when its buffer no longer holds a marker where this notification put it."""
+    would nest past what a JSON encoder will recurse through), the `level` a client
+    indents it by, which grows only where the thread branches, and its `branch_ends`
+    (`threads.branch_ends`). `markers` are the thread's own markers, each the range of what
+    removing it removes (its carrier) and that text, so a client can hide them without
+    telling them from marker-shaped text itself, and can tell when its buffer no longer
+    holds a marker where this notification put it."""
     return {
         "uri": uri,
         "version": version,
         "unread": list(unread),  # comments the person hasn't seen, from the file's inbox row
+        # what marj's config says of how clients behave; a client's own settings win
+        "config": {"reply_to": settings.reply_to},
         "threads": [
             {
                 "anchor": _range(codec, thread.anchor.start, thread.anchor.end)
@@ -133,9 +140,10 @@ def _count(root: model.Node) -> int:
 
 def _comments_in_tree_order(root: model.Node) -> list[dict[str, ty.Any]]:
     shown = []
-    stack = [(root, 0)]
+    branch_ends = threads.branch_ends(root)
+    stack = [(root, 0, 0)]
     while stack:
-        node, depth = stack.pop()
+        node, depth, level = stack.pop()
         comment = node.comment
         shown.append(
             {
@@ -148,9 +156,12 @@ def _comments_in_tree_order(root: model.Node) -> list[dict[str, ty.Any]]:
                 "body": comment.body,
                 "resolved": node.resolved,
                 "depth": depth,
+                "level": level,
+                "branch_ends": branch_ends[comment.id],
             }
         )
-        stack += [(reply, depth + 1) for reply in reversed(node.replies)]
+        reply_level = level + 1 if len(node.replies) > 1 else level
+        stack += [(reply, depth + 1, reply_level) for reply in reversed(node.replies)]
     return shown
 
 

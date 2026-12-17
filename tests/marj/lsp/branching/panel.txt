@@ -1,0 +1,57 @@
+L3  flat
+  Caleb
+    why eighths and not thirds?
+  lemon
+    eighths match a standard cup set
+  Caleb
+    we have a ⅓ cup too
+  lemon
+    added thirds; see scale.py:41
+  Caleb
+    thanks
+
+L3  root
+  Caleb
+  │ why eighths and not thirds?
+  ├ reviewer
+  │   thirds are common in US recipes
+  │ Caleb
+  │   agreed
+  │
+  │   on both
+  └ author
+      eighths match a standard cup set
+    Caleb
+      we have a ⅓ cup too
+    author
+      added thirds
+
+L3  mid
+  Caleb
+    why eighths and not thirds?
+  lemon
+  │ eighths match a standard cup set
+  ├ Caleb
+  │   we have a ⅓ cup too
+  │ lemon
+  │   added thirds; see scale.py:41
+  │ Caleb
+  │   thanks
+  └ Caleb
+      on "a standard cup set": which set?
+    lemon
+      the 4-piece one: 1, ½, ⅓, ¼
+
+L3  nest
+  Caleb
+  │ rename this function?
+  ├ reviewer
+  │ │ to_fraction reads better
+  │ ├ author
+  │ │   agreed, renamed it
+  │ └ Caleb
+  │     or kitchen_fraction?
+  │   reviewer
+  │     fine by me
+  └ author
+      it's used in three places

@@ -49,7 +49,7 @@ is about."
 (defconst marj--recheck-delay 0.1)
 
 (cl-defstruct (marj-comment (:constructor marj--make-comment) (:copier nil))
-  id re span author by at body resolved depth)
+  id re span author by at body resolved depth level branch-ends)
 
 (cl-defstruct (marj-thread (:constructor marj--make-thread) (:copier nil))
   anchor markers comments root overlay highlight hint)
@@ -84,7 +84,8 @@ about it once, and HIDER is the overlay hiding it, while it is hidden.")
      :span (and span (list (aref span 0) (aref span 1)))
      :author (plist-get raw :author) :by (plist-get raw :by) :at (plist-get raw :at)
      :body (plist-get raw :body) :resolved (eq (plist-get raw :resolved) t)
-     :depth (plist-get raw :depth))))
+     :depth (plist-get raw :depth) :level (plist-get raw :level)
+     :branch-ends (append (plist-get raw :branch_ends) nil))))
 
 (defun marj--thread-from (raw)
   (let ((comments (mapcar #'marj--comment-from (plist-get raw :comments))))
@@ -93,6 +94,14 @@ about it once, and HIDER is the overlay hiding it, while it is hidden.")
      :markers (append (plist-get raw :markers) nil)
      :comments comments
      :root (car comments))))
+
+;;; Where a comment is in its thread
+
+(defun marj-comments-below (thread comment)
+  "Every comment below COMMENT in THREAD, in tree order."
+  (cl-loop for below in (cdr (memq comment (marj-thread-comments thread)))
+           while (> (marj-comment-depth below) (marj-comment-depth comment))
+           collect below))
 
 ;;; Unread
 

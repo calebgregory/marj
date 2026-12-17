@@ -77,7 +77,8 @@ local function open_window(draft, title, on_submit)
       pcall(vim.api.nvim_del_autocmd, on_exit)
       if not submitted then drafts.release(draft) end
       if not submitted and draft.body ~= "" then
-        vim.notify("marj: kept your draft; the comment key offers it again, :MarjDrafts lists them")
+        local offers = draft.kind == "reply" and "replying to that comment" or "the comment key"
+        vim.notify("marj: kept your draft; " .. offers .. " offers it again, :MarjDrafts lists them")
       end
     end,
   })

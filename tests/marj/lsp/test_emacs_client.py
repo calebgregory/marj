@@ -59,6 +59,7 @@ def test_the_emacs_client(tmp_path) -> None:
             **os.environ,
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
             "WORK": str(tmp_path),
+            "BRANCHING": str(Path(__file__).parent / "branching"),
             "MARJ_STATE_DIR": state,
             "MARJ_CONFIG": str(config),
             "FAKE_SIGNATURE": "BraveFig (Author)",  # a lemon's --self, through the fake lemonaid

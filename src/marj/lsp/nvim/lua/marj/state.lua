@@ -4,7 +4,9 @@
 -- carry it as you edit.
 --
 -- A thread is { anchor = LSP range or nil, comments = { ... }, root, mark }: `comments`
--- in tree order, each with its `depth` and `by` ("lemon" or "person"); `root` the first;
+-- in tree order, each with its `depth`, the `level` it is drawn at, `branch_ends` (the ids of
+-- the comments a reply to the conversation there could answer, newest first) and `by`
+-- ("lemon" or "person"); `root` the first;
 -- `mark` the anchor's extmark id.
 --
 -- A lemon's comment that arrives after the buffer's first notification is unread until
@@ -39,6 +41,7 @@ local function define_default_highlights()
   set("MarjHint", "Comment") -- the thread's first line, after the anchor's line
   set("MarjAuthor", "Title")
   set("MarjTime", "NonText")
+  set("MarjBranch", "NonText") -- the lines beside a thread's branches
   set("MarjQuote", "Comment") -- the part of its parent a reply is about
   set("MarjSpan", "LspReferenceText") -- that part, lit up in the parent
   set("MarjResolved", "NonText")
@@ -53,6 +56,21 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 
 function M.get(buf)
   return by_buf[buf]
+end
+
+-- Every comment below `comment` in its thread, in tree order.
+function M.below(thread, comment)
+  local below, inside = {}, false
+  for _, c in ipairs(thread.comments) do
+    if c == comment then
+      inside = true
+    elseif inside and c.depth > comment.depth then
+      below[#below + 1] = c
+    elseif inside then
+      break
+    end
+  end
+  return below
 end
 
 function M.forget(buf)

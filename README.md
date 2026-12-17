@@ -27,7 +27,10 @@ marj reads `~/.config/marj/config.toml` (`MARJ_CONFIG` names another file):
 
 ```toml
 author = "Caleb Gregory"   # what your own comments are signed with; else your login name
+reply_to = "branch"        # what a reply in an editor's thread panel answers (the default)
 ```
+
+`reply_to = "branch"` answers the latest comment in the cursor's branch, so a back-and-forth stays one conversation, asking which when several branches are open below the cursor, and `"cursor"` answers the comment under the cursor. Each editor has a second key for the other one, and a setting of its own that wins over this one.
 
 ## Using marj with lemonaid
 

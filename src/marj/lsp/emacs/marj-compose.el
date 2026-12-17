@@ -71,7 +71,9 @@ Nil when the text couldn't be saved."
     (when marj-compose--draft
       (marj-draft-release marj-compose--draft)
       (unless (string-empty-p (plist-get marj-compose--draft :body))
-        (message "marj: kept your draft; the comment key offers it again, M-x marj-list-drafts lists them")))))
+        (message "marj: kept your draft; %s offers it again, M-x marj-list-drafts lists them"
+                 (if (equal (plist-get marj-compose--draft :kind) "reply") "replying to that comment"
+                   "the comment key"))))))
 
 (defun marj-compose--save-all ()
   "Emacs is exiting: save every compose buffer's draft.
@@ -139,8 +141,22 @@ Nil when one couldn't be saved."
 
 (defvar marj-compose-choose-function
   (lambda (prompt choices)
-    (let ((names (mapcar #'car choices)))
-      (cdr (assoc (completing-read prompt names nil t nil nil (car names)) choices))))
+    ;; two may read the same, and each must be choosable
+    (let* ((seen (make-hash-table :test #'equal))
+           (choices (mapcar (lambda (choice)
+                              (let ((times (cl-incf (gethash (car choice) seen 0))))
+                                (if (= times 1) choice
+                                  (cons (format "%s (%d)" (car choice) times) (cdr choice)))))
+                            choices))
+           (names (mapcar #'car choices)))
+      ;; in their own order, which a completion UI would otherwise sort
+      (cdr (assoc (completing-read prompt
+                                   (lambda (string predicate action)
+                                     (if (eq action 'metadata)
+                                         '(metadata (display-sort-function . identity))
+                                       (complete-with-action action names string predicate)))
+                                   nil t nil nil (car names))
+                  choices))))
   "Asks which of CHOICES, an alist of (NAME . VALUE), to take; returns its VALUE.")
 
 (cl-defun marj-compose-open (&key path kind re span quote title on-submit)
