@@ -500,6 +500,15 @@ changes. A threads section marj can't read whole is reported incomplete, so its
 comments aren't reported again when it is fixed. Listed before `relay-comments`, marj
 hands Relay the body without its comments.
 
+The plugin also answers lemonaid's `comment` request, which adds a person's comment from
+somewhere other than an editor, such as a page lemonaid serves in a browser. The request
+names the `author`, then either `start` and `end`, character offsets into the text it sent,
+for a new thread or `re <key>` for a reply, an optional `at`, and one `body` line per line of
+the comment. The key is a thread's from the `threads` answer, and a reply is refused when no
+thread in the text has that key, as when someone else replied after it was read. The key covers the thread's comments and whether it is resolved, not the passage, so a caller that shows the passage checks the text itself, as lemonaid does. A reply to a resolved thread is refused, saying to start a new thread on the passage, and a new thread can't start below the threads section. marj answers with the whole text with the comment in it, and never writes the
+file: lemonaid writes it only if the file still holds the text it sent. The comment isn't
+marked as a lemon's, so it waits on the lemon watching the file.
+
 ## Review guides
 
 marj's `review-guide` skill, from the `[[skills.sources]]` entry in lemonaid's config and optional, so it
