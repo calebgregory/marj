@@ -12,7 +12,7 @@ from lsprotocol import types
 from pygls import uris
 from pygls.lsp.client import LanguageClient
 
-from marj import host
+from marj import doc_plugin_write, host
 from marj.comments import cli, notice, operations, parse
 from marj.lsp import positions, registry
 
@@ -1221,5 +1221,53 @@ def test_a_new_reply_that_reuses_a_read_reply_s_id_in_an_open_note_is_sent_unrea
         editor.change(uri, later)  # one sync swaps the read reply for a new one with its id
 
         await _until(lambda: notice.unread_ids(note) == ["p1a"])
+
+    _drive(env, tmp_path, scenario)
+
+
+def _person_comment(path: Path, text: str) -> str:
+    return doc_plugin_write.written(
+        str(path),
+        text,
+        [("author", "Ada"), ("start", "8"), ("end", "15"), ("body", "Which Friday?")],
+    )
+
+
+def test_a_person_s_comment_goes_into_a_saved_buffer_that_holds_the_file(
+    env, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    notes = tmp_path / "plan.md"
+    text = "# Plan\n\nShip it on Friday.\n"
+    notes.write_text(text)
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(notes)
+        await _until(lambda: bool(editor.diagnostics))
+
+        assert await asyncio.to_thread(_person_comment, notes, text) == "written"
+        [comment] = parse.parse(editor.texts[uri], "markdown").comments
+        assert (comment.author, comment.body) == ("Ada", "Which Friday?")
+        assert notes.read_text() == text  # the editor saves it, with the rest of the buffer
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_person_s_comment_is_refused_by_a_buffer_holding_other_text(
+    env, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    notes = tmp_path / "plan.md"
+    text = "# Plan\n\nShip it on Friday.\n"
+    notes.write_text(text)
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(notes, "# Plan\n\nShip it on Monday.\n")
+        await _until(lambda: bool(editor.diagnostics))
+
+        with pytest.raises(ValueError, match="text other than what you read"):
+            await asyncio.to_thread(_person_comment, notes, text)
+        assert "marj:" not in editor.texts[uri]
+        assert notes.read_text() == text
 
     _drive(env, tmp_path, scenario)

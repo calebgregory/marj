@@ -13,7 +13,7 @@ import sys
 import typing as ty
 from collections import abc
 
-from . import doc_plugin_comment, doc_plugin_keys, signature
+from . import doc_plugin_comment, doc_plugin_keys, doc_plugin_write, signature
 from .comments import edits, model, parse, threads
 
 _HELLO: ty.Final = b"lemonaid-doc-plugin 1\n"
@@ -168,6 +168,8 @@ def _request(stdin: ty.BinaryIO) -> _Request | None:
 def _result(request: _Request) -> str:
     if request.operation == "comment":
         return doc_plugin_comment.commented(request.path, request.text, request.fields)
+    if request.operation == "write-comment":
+        return doc_plugin_write.written(request.path, request.text, request.fields)
     return answer(request.operation, request.path, request.text, request.names)
 
 
@@ -175,7 +177,7 @@ def serve(stdin: ty.BinaryIO, stdout: ty.BinaryIO) -> None:
     stdout.write(_HELLO)
     stdout.flush()
     while (request := _request(stdin)) is not None:
-        if request.operation not in ("body", "threads", "comment"):
+        if request.operation not in ("body", "threads", "comment", "write-comment"):
             stdout.write(f"error unknown operation {request.operation}\n".encode())
         else:
             try:
