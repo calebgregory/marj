@@ -1,6 +1,6 @@
 """The `comment` operation of `marj doc-plugin`: a document's text with a person's new comment
-or reply in it. The plugin never writes the file: lemonaid writes the answer, and only while
-the file still holds the text it sent."""
+or reply in it, which lemonaid writes, only while the file still holds the text it sent.
+`write-comment` (doc_plugin_write) writes the same comment through marj's own write path."""
 
 import pathlib
 from collections import abc
@@ -21,11 +21,11 @@ def _below_threads(text: str, kind: model.FileKind, end: int) -> bool:
     return section is not None and end > section.start
 
 
-def commented(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> str:
-    """*fields* are the request's: `author`, then `start` and `end` (character offsets into
-    *text*) for a new thread or `re <key>` for a reply to the thread with that key in the
-    `threads` answer, an optional `at`, and the comment as
-    one `body` line per line."""
+def added(
+    path: str, text: str, fields: abc.Sequence[tuple[str, str]], comment_id: str | None = None
+) -> edits.Added:
+    """The edits to *text* that add the comment *fields* ask for, as `commented` describes, with
+    the id *comment_id* when given, so the same comment planned again keeps its id."""
     kind = model.file_kind(str(pathlib.Path(path).resolve()))
     if kind is None:
         raise ValueError("marj doesn't comment in this kind of file")
@@ -43,7 +43,7 @@ def commented(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> st
             " a comment: move that section to the end of the file to comment here"
         )
 
-    added = (
+    return (
         edits.reply(
             text,
             kind,
@@ -51,6 +51,7 @@ def commented(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> st
             author=author,
             body=body,
             at=at,
+            comment_id=comment_id,
         )
         if "re" in asked
         else edits.add_comment(
@@ -61,6 +62,14 @@ def commented(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> st
             author=author,
             body=body,
             at=at,
+            comment_id=comment_id,
         )
     )
-    return edits.apply(text, added.edits)
+
+
+def commented(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> str:
+    """*fields* are the request's: `author`, then `start` and `end` (character offsets into
+    *text*) for a new thread or `re <key>` for a reply to the thread with that key in the
+    `threads` answer, an optional `at`, and the comment as
+    one `body` line per line."""
+    return edits.apply(text, added(path, text, fields).edits)
