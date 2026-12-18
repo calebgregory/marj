@@ -1,20 +1,18 @@
 """`marj doc-plugin`: marj's comments, as a lemonaid document plugin (docs/doc-plugins.md
 in lemonaid). lemonaid starts it once and sends it one request at a time on stdin:
 `threads` lists the comments in a Python or Markdown file's threads section that wait on the
-reader, and `body` gives the text without marj's markers and section, so adding or stripping
-comments never reads as an edit. Listed before `relay-comments`, so Relay reads what it leaves.
+reader, `body` gives the text without marj's markers and section, so adding or stripping
+comments never reads as an edit, and `comment` gives the text with a person's comment added. Listed before `relay-comments`, so Relay reads what it leaves.
 """
 
 import datetime as dt
-import hashlib
-import json
 import pathlib
 import shlex
 import sys
 import typing as ty
 from collections import abc
 
-from . import signature
+from . import doc_plugin_comment, doc_plugin_keys, signature
 from .comments import edits, model, parse, threads
 
 _HELLO: ty.Final = b"lemonaid-doc-plugin 1\n"
@@ -60,36 +58,16 @@ def _yield_thread_lines(
         in_order = [c.id for c in parsed.comments if c.id in waiting_ids]
         yield f"note {_how_to_answer(path, in_order)}"
     for thread in threads.threads(parsed):
-        nodes = _nodes(thread.root)
+        nodes = doc_plugin_keys.nodes(thread.root)
         latest = max((n.comment for n in nodes), key=_written_order)
         waiting = [n.comment for n in nodes if n.comment.id in waiting_ids]
-        yield f"thread {thread.root.comment.id}:{_digest(nodes)}"
+        yield f"thread {doc_plugin_keys.key(thread)}"
         yield f"last {_one_line(latest.author)}"
         if waiting:
             yield "waiting"
         yield f"gist {_gist(waiting[-1] if waiting else latest)}"
         shown = "\n\n".join(_text(c) for c in (waiting or [latest]))
         yield from (f"text {line}" for line in shown.split("\n"))
-
-
-def _nodes(root: model.Node) -> list[model.Node]:
-    """The thread's nodes in tree order, walked with a stack: a chain of replies can be
-    deeper than Python's recursion limit."""
-    found, stack = [], [root]
-    while stack:
-        node = stack.pop()
-        found.append(node)
-        stack.extend(reversed(node.replies))
-    return found
-
-
-def _digest(nodes: list[model.Node]) -> str:
-    said = [
-        [n.comment.id, n.comment.re, n.comment.author, n.comment.at, n.comment.body,
-         list(n.comment.span or ()), n.comment.by_lemon, n.resolved]
-        for n in nodes
-    ]  # fmt: skip
-    return hashlib.sha1(json.dumps(said).encode()).hexdigest()[:12]
 
 
 def _written_order(comment: model.Comment) -> tuple[dt.datetime, int]:
@@ -125,33 +103,49 @@ def _how_to_answer(path: str, ids: list[str]) -> str:
     )
 
 
-def _request(stdin: ty.BinaryIO) -> tuple[str, str, str, set[str]] | None:
-    """(operation, path, text, names) of the next request, or None once stdin closes, even
-    partway through a request."""
+class _Request(ty.NamedTuple):
+    operation: str
+    path: str
+    text: str
+    fields: list[tuple[str, str]]  # `<name> <value>` lines, in order
+
+    @property
+    def names(self) -> set[str]:
+        return {value for name, value in self.fields if name == "name"}
+
+
+def _request(stdin: ty.BinaryIO) -> _Request | None:
+    """The next request, or None once stdin closes, even partway through a request."""
     first = stdin.readline()
     if not first.endswith(b"\n"):
         return None
     operation, _, path = first.decode().rstrip("\n").partition(" ")
-    names: set[str] = set()
-    while (line := stdin.readline().decode()).startswith("name "):
-        names.add(line[len("name ") :].rstrip("\n"))
+    fields: list[tuple[str, str]] = []
+    while (line := stdin.readline().decode()).endswith("\n") and not line.startswith("text "):
+        name, _, value = line.rstrip("\n").partition(" ")
+        fields.append((name, value))
     size = line.removeprefix("text ").strip()
     if not line.startswith("text ") or not size.isdigit():
         return None
     text = stdin.read(int(size))
-    return (operation, path, text.decode(), names) if len(text) == int(size) else None
+    return _Request(operation, path, text.decode(), fields) if len(text) == int(size) else None
+
+
+def _result(request: _Request) -> str:
+    if request.operation == "comment":
+        return doc_plugin_comment.commented(request.path, request.text, request.fields)
+    return answer(request.operation, request.path, request.text, request.names)
 
 
 def serve(stdin: ty.BinaryIO, stdout: ty.BinaryIO) -> None:
     stdout.write(_HELLO)
     stdout.flush()
     while (request := _request(stdin)) is not None:
-        operation, path, text, names = request
-        if operation not in ("body", "threads"):
-            stdout.write(f"error unknown operation {operation}\n".encode())
+        if request.operation not in ("body", "threads", "comment"):
+            stdout.write(f"error unknown operation {request.operation}\n".encode())
         else:
             try:
-                result = answer(operation, path, text, names).encode()
+                result = _result(request).encode()
             except Exception as error:  # one bad document must not end the plugin
                 stdout.write(f"error {_one_line(str(error)) or type(error).__name__}\n".encode())
             else:
