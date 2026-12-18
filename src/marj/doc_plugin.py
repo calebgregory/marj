@@ -7,6 +7,7 @@ comments never reads as an edit, and `comment` gives the text with a person's co
 
 import datetime as dt
 import pathlib
+import re
 import shlex
 import sys
 import typing as ty
@@ -68,6 +69,36 @@ def _yield_thread_lines(
         yield f"gist {_gist(waiting[-1] if waiting else latest)}"
         shown = "\n\n".join(_text(c) for c in (waiting or [latest]))
         yield from (f"text {line}" for line in shown.split("\n"))
+        yield from _yield_whole_thread(thread, nodes)
+
+
+def _yield_whole_thread(thread: model.Thread, nodes: list[model.Node]) -> abc.Iterator[str]:
+    """What a reader that shows the whole thread needs: the passage it is on, whether it is
+    resolved, and every comment, in the order the thread reads."""
+    if thread.anchor is not None:
+        yield f"span {thread.anchor.start} {thread.anchor.end}"
+    if thread.root.resolved:
+        yield "resolved"
+    for node in nodes:
+        yield f"comment {_one_line(node.comment.author)}"
+        if node.comment.at:
+            yield f"at {_extended(node.comment.at)}"
+        if node.comment.by_lemon:
+            yield "lemon"
+        yield from (f"body {line}" for line in re.split(r"\r\n?|\n", node.comment.body))
+
+
+def _extended(at: str) -> str:
+    """*at* in the extended ISO 8601 form a browser reads, when marj reads it as a time."""
+    instant = model.instant(at)
+    if instant is None:
+        return "T".join(at.split())
+
+    return (
+        instant.strftime("%Y-%m-%dT%H:%M:%S")
+        + (f".{instant.microsecond:06d}" if instant.microsecond else "")
+        + "Z"
+    )
 
 
 def _written_order(comment: model.Comment) -> tuple[dt.datetime, int]:
@@ -78,15 +109,18 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _shortened(said: str) -> str:
+    if len(said) <= _COMMENT_LIMIT:
+        return said
+    omitted = len(said) - _COMMENT_LIMIT
+    return f"{said[:_COMMENT_LIMIT]}... ({omitted} characters omitted; read the file for the rest)"
+
+
 def _text(comment: model.Comment) -> str:
     about = f"re {comment.re}" if comment.re else "new thread"
-    said = comment.body.strip()
-    if len(said) > _COMMENT_LIMIT:
-        omitted = len(said) - _COMMENT_LIMIT
-        said = (
-            f"{said[:_COMMENT_LIMIT]}... ({omitted} characters omitted; read the file for the rest)"
-        )
-    return f"{_one_line(comment.author)} [{comment.id}, {about}]:\n{said}"
+    return (
+        f"{_one_line(comment.author)} [{comment.id}, {about}]:\n{_shortened(comment.body.strip())}"
+    )
 
 
 def _gist(comment: model.Comment) -> str:

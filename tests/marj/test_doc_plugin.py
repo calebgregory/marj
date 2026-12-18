@@ -1,6 +1,7 @@
 """`marj doc-plugin`: marj's comments as lemonaid's document plugin protocol sees them."""
 
 import io
+import json
 
 from marj import doc_plugin
 from marj.comments import edits
@@ -29,7 +30,12 @@ def test_a_comment_waiting_on_the_reader_is_a_waiting_thread_with_how_to_answer(
         "gist Caleb Gregory [Root]: why?",
         "text Caleb Gregory [Root, new thread]:",
         "text why?",
+        "span 27 33",
+        "comment Caleb Gregory",
+        f"at {_AT}",
+        "body why?",
     ]
+    assert text[27:33] == "Review"
 
 
 def test_the_reader_s_own_comment_is_a_thread_that_doesn_t_wait() -> None:
@@ -160,7 +166,7 @@ def test_an_author_on_several_lines_stays_on_one_line_and_a_path_is_quoted() -> 
 
     said = doc_plugin.answer("threads", "/notes/My Guide.md", text, {"Me (Author)"})
 
-    fields = {"thread", "last", "waiting", "gist", "text", "note"}
+    fields = {"thread", "last", "waiting", "gist", "text", "note", "span", "comment", "at", "body"}
     assert all(line.split(" ", 1)[0] in fields for line in said.splitlines()), said
     assert "marj comments reply '/notes/My Guide.md'" in said
 
@@ -182,3 +188,51 @@ def test_a_reply_that_starts_waiting_on_the_reader_changes_the_key() -> None:
     ]
 
     assert keys[0] != keys[1]
+
+
+def test_a_thread_gives_its_passage_every_comment_in_order_and_whether_it_is_resolved() -> None:
+    text = _section(
+        _record("Root", "Caleb Gregory", "why?\nreally?"),
+        '{"id": "One", "re": "Root", "author": "Ana (Author)", "by": "lemon",'
+        ' "at": "2026-11-30T10:01:00Z", "body": "because"}',
+        '{"resolves": "Root", "author": "Caleb Gregory", "at": "2026-11-30T10:02:00Z"}',
+    ).replace("Review", "Review<!--[/marj:Root]-->", 1)
+
+    [record] = _records(doc_plugin.answer("threads", "/n.md", text, set()))
+
+    whole = record[record.index(next(r for r in record if r.startswith("span "))) :]
+    assert whole == [
+        "span 18 24",
+        "resolved",
+        "comment Caleb Gregory",
+        "at 2026-11-30T10:00:00Z",
+        "body why?",
+        "body really?",
+        "comment Ana (Author)",
+        "at 2026-11-30T10:01:00Z",
+        "lemon",
+        "body because",
+    ]
+    assert text[18:24] == "Review"
+
+
+def test_a_comment_body_is_given_whole_and_a_time_stays_on_one_line() -> None:
+    said = "    indented code\n" + "x" * 4000 + "\nfinal\n\n"
+    record = (
+        '{"id": "Root", "author": "Bo", "at": "2026-12-17\\n20:00:00Z", "body": '
+        + json.dumps(said)
+        + "}"
+    )
+
+    [found] = _records(doc_plugin.answer("threads", "/n.md", _section(record), set()))
+
+    assert "\n".join(r[len("body ") :] for r in found if r.startswith("body ")) == said
+    assert "at 2026-12-17T20:00:00Z" in found
+
+
+def test_a_time_is_given_in_the_extended_form_a_browser_reads() -> None:
+    record = '{"id": "Root", "author": "Bo", "at": "20261217T200000+00:00:00", "body": "why?"}'
+
+    [found] = _records(doc_plugin.answer("threads", "/n.md", _section(record), set()))
+
+    assert "at 2026-12-17T20:00:00Z" in found
