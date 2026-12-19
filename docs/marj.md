@@ -500,6 +500,30 @@ changes. A threads section marj can't read whole is reported incomplete, so its
 comments aren't reported again when it is fixed. Listed before `relay-comments`, marj
 hands Relay the body without its comments.
 
+The plugin also answers lemonaid's `comment` request, which adds a person's comment from
+somewhere other than an editor, such as a page lemonaid serves in a browser. The request
+names the `author`, then either `start` and `end`, character offsets into the text it sent,
+for a new thread or `re <key>` for a reply, an optional `at`, and one `body` line per line of
+the comment. The key is a thread's from the `threads` answer, and a reply is refused when no
+thread in the text has that key, as when someone else replied after it was read. The key covers the thread's comments and whether it is resolved, not the passage, so a caller that shows the passage checks the text itself, as lemonaid does. A reply to a resolved thread is refused, saying to start a new thread on the passage, and a new thread can't start below the threads section. marj answers with the whole text with the comment in it, and never writes the
+file: lemonaid writes it only if the file still holds the text it sent. The comment isn't
+marked as a lemon's, so it waits on the lemon watching the file.
+
+lemonaid asks first with `write-comment`, the same request under another name, and marj
+writes that comment itself, as `marj comments add` and `reply` do: under marj's lock, and only
+while the file still holds the text lemonaid sent. The request may also name the file's
+`device` and `inode` and a folder it must be `within`, as lemonaid checked them; marj refuses a
+file that isn't that one, a path that leads out of that folder, and a link in place of the file.
+
+When an editor's marj server has the file open, saved or not, marj puts the comment into that
+buffer as a versioned edit instead of writing the file, and the editor saves it with the rest
+of the buffer. A write to disk could be lost when the buffer is saved over it. marj refuses
+when the buffer holds text other than what lemonaid sent, or has diverged from the file, when
+more than one editor has it open, and
+when the editor refuses the edit or doesn't say whether it took it; once it has asked an
+editor, it never writes the file itself. It also refuses while an editor's marj server doesn't
+answer, since it can't tell what that editor holds. It answers `written`.
+
 ## Review guides
 
 marj's `review-guide` skill, from the `[[skills.sources]]` entry in lemonaid's config and optional, so it

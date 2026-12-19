@@ -14,7 +14,7 @@ from lsprotocol import types
 from pygls import uris
 from pygls.exceptions import JsonRpcException
 
-from .. import location
+from .. import doc_plugin_comment, location
 from ..comments import edits, listing, model, operations
 from . import documents, editing, registry, sync
 from .documents import CommentsServer, Refused
@@ -120,6 +120,28 @@ async def _editor_holds(ls: CommentsServer, path: Path) -> bool | None:
     return holds is True
 
 
+async def _comment(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, ty.Any]:
+    """A person's comment from `marj doc-plugin`'s `write-comment`, added to the open buffer of
+    the file only while it holds the text the comment was placed in (`observed`), as one
+    versioned edit, never tried again on other text."""
+    path, observed = Path(message["path"]), message["observed"]
+    fields = [(str(name), str(value)) for name, value in message["fields"]]
+    document = documents.open_by_path(ls, path)
+    if document is None:
+        return {"open": False}
+    if sync.state(ls, document) == "diverged":
+        raise Refused(sync.DIVERGED, "diverged")
+
+    def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
+        added = doc_plugin_comment.added(str(path), text, fields, comment_id)
+        return editing.Change(
+            added.edits, added.comment_id, editing.has_comment(kind, added.comment_id or "")
+        )
+
+    result = await editing.apply(ls, document, change, retry=False, observed=str(observed))
+    return {"open": True, "result": result}
+
+
 async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, ty.Any]:
     match message["op"]:
         case "buffer":
@@ -151,6 +173,8 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                 observed=observed if isinstance(observed, str) else None,
             )
             return {"open": True, "state": state, "result": result}
+        case "comment":
+            return await _comment(ls, message)
         case "show":
             line = message.get("line")
             reply = message.get("reply")
