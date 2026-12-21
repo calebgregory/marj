@@ -7,7 +7,7 @@ the raw file is not meant to be read as a conversation. It has a CLI (`marj comm
 language server (`marj lsp`) with nvim and emacs clients, and a lemonaid document plugin
 (`marj doc-plugin`), so a lemon's doc waiter wakes for your comments.
 
-Python and Markdown files are supported.
+Python, Markdown and HTML (`.html`, `.htm`) files are supported.
 
 marj works on its own, and plugs into [lemonaid](https://github.com/petergaultney/lemonaid)
 for lemons: it imports nothing from lemonaid, and asks it for what it needs with lemonaid's
@@ -31,6 +31,7 @@ An anchor's id is the id of the thread's first comment. Markers and the threads 
 | `<!--[marj:k7q]-->`, `<!--[/marj:k7q]-->` | Markdown, inline | only itself |
 | `<wbr><!--[marj:k7q] wbr-->` | Markdown, inline, where a comment starts a line's text (see below) | only itself, its own `<wbr>` included |
 | `<!--[marj:k7q]:-->`, `<!--[/marj:k7q]:-->` | Markdown, alone on a line | its line and the line ending after it |
+| `<!--[marj:k7q]-->`, `<!--[/marj:k7q]-->` | HTML, anywhere | only itself |
 
 marj reads a marker with spaces or tabs inside its HTML comment (`<!-- [marj:k7q] -->`), so a hand-written one works. It also reads the key `lma:`, which pith and marj wrote before (`<!-- [lma:SleepRib] -->`, `[lma:threads]`), until `marj migrate` has rewritten those files (see "Ids").
 
@@ -67,12 +68,38 @@ def f():
   the document with and without the markers (CommonMark with tables, through markdown-
   it-py) and refuses the comment if the HTML differs, as on a link reference
   definition.
+- In HTML, a browser hides a comment wherever it sits, so a marker never changes how a
+  page renders, and marj writes it inline at the selection's ends, trimmed of whitespace.
+  HTML needs no `<wbr>` and no marker spelled for its own line: it isn't read line by
+  line, and a comment at a line's start is still a comment. A selection that starts or
+  ends inside a tag (its attributes included), inside another HTML comment, inside an
+  element whose content a browser reads as text (`<script>`, `<style>`, `<textarea>`,
+  `<title>`, `<noscript>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>`, `<plaintext>`),
+  or inside inline SVG or MathML (`<svg>`, `<math>`), which a browser parses by other rules
+  (marj reads the HTML inside their `<foreignObject>`, `<desc>`, `<title>` and MathML text
+  elements as HTML, to find where they end),
+  grows to cover the tag, the comment or the whole element, and a point there goes before
+  it; markers there are text, not markers. A script ends where a browser ends it, through
+  `<!--<script>` stretches that a `</script>` doesn't close, and a `/>` closes only an
+  SVG or MathML tag, as in a browser. A `<noscript>` ends at the later of where a browser
+  that runs scripts ends it and where one that doesn't does; when the two read the page
+  differently after that, as when a textarea one of them opens runs past the other's
+  end, the noscript counts as never closed, as does a `<plaintext>`.
+  `<pre>` and `<code>` are not among them: a comment inside them is still a comment and
+  shows nothing, so a comment can be on part of a line of code. A marker never goes right
+  after a `<pre>` tag, before the line feed a browser drops there, however it is written
+  (`&#10;` and `&NewLine;` too), nor before a byte order mark. A page with a tag, a
+  comment or such an element that is never closed is refused until it is closed. As for Markdown, marj compares what a reader sees of the
+  page with and without the markers, and refuses the comment if it differs. A browser
+  may draw a few letters after a marker a fraction of a pixel apart, as it does after an
+  empty `<span>`. — [code](../src/marj/comments/kinds/html.py)
 - marj writes inline Markdown markers around the selected text, trimmed of
   whitespace at its ends. It writes the own-line spelling around a fenced block,
   indented like the fence so a fence inside a list item stays inside it, and on a line
   that holds only markers, where an inline marker would change what the others remove.
   It never writes inside an existing marker or between a CR and its LF.
-- A Python point anchor covers the line below it. A Markdown point anchor is a position.
+- A Python point anchor covers the line below it. A Markdown or HTML point anchor is a
+  position.
 - Ranges may nest or overlap.
 - Markers inside Python strings and Markdown code (code spans, and fenced and indented
   code blocks wherever a CommonMark parser finds them, in lists and quotes too) are
@@ -156,8 +183,10 @@ def f():
 
 The header is a whole line at column 0, exactly as shown, so an indented or quoted example
 is text. In Python the section starts at the header and runs to the end of the file; in
-Markdown it is one HTML comment at the end of the file. The one line ending before the
-header belongs to the section, since marj always writes one there. In Markdown we
+Markdown and HTML it is one HTML comment at the end of the file, in HTML after `</html>`
+when the file has one, where a browser still hides it. In HTML a header inside a tag, a
+comment or a text element is text. The one line ending before the
+header belongs to the section, since marj always writes one there. In Markdown and HTML we
 write `>` as
 `\u003e` inside it so a body can't close the comment.
 
@@ -228,7 +257,7 @@ marj comments strip <path>
   fine once the second writer has seen the first. The check runs on the text the reply is
   written into, under the writers' lock and through the editor server alike.
 - `add --quote` anchors on that text within `--lines`, where it must appear once. Only
-  Markdown can anchor part of a line; in Python an anchor covers whole lines.
+  Markdown and HTML can anchor part of a line; in Python an anchor covers whole lines.
 - A lemon's `add` or `reply --self` also shows a row in lemonaid's inbox, one per file
   and lemon, so the person hears of it with the file closed: `lemonaid inbox add
   "marj:<lemon's channel>|<path>" … --under <lemon's channel> --hide-when-read`, named
@@ -283,7 +312,7 @@ marj comments strip <path>
 
 ## The editor server: `marj lsp`
 
-An editor starts `marj lsp` over stdio for its Python and Markdown buffers. The server uses full document sync and reparses each
+An editor starts `marj lsp` over stdio for its Python, Markdown and HTML buffers. The server uses full document sync and reparses each
 buffer on every change, so it sees what you type before you save. It sends:
 
 - A diagnostic at each anchor, a hint with the author and first line of the thread's
@@ -350,7 +379,7 @@ marj editor open <path> [--line <n>] [--lemon <channel>] [--focus]
 marj editor notify <message>
 ```
 
-`open` shows a file in an editor with `window/showDocument`: in an editor that already has the file open, in any buffer, wherever it is, else in a new editor beside the lemon. A second nvim on the file would stop at the swap-file prompt, and two buffers on one file can overwrite each other's changes. The server knows only the Python and Markdown files the editor gave it, so for any other file it asks the editor (`marj/holds`, a request with `{uri}` answered `{holds}`). Every editor is asked at once, so a stalled one holds up the rest for at most a second; one that doesn't say in time, or whose server can't get an answer from it, is asked last. When several have the file open, the one in the caller's terminal workspace comes first, then the newest.
+`open` shows a file in an editor with `window/showDocument`: in an editor that already has the file open, in any buffer, wherever it is, else in a new editor beside the lemon. A second nvim on the file would stop at the swap-file prompt, and two buffers on one file can overwrite each other's changes. The server knows only the Python, Markdown and HTML files the editor gave it, so for any other file it asks the editor (`marj/holds`, a request with `{uri}` answered `{holds}`). Every editor is asked at once, so a stalled one holds up the rest for at most a second; one that doesn't say in time, or whose server can't get an answer from it, is asked last. When several have the file open, the one in the caller's terminal workspace comes first, then the newest.
 
 The lemon is the one `--lemon` names, as the inbox opener does with the row's lemon (`{under}`); without it, or with an empty `--lemon` (a row drawn under no lemon), the lemon whose latest reply in the file you haven't read, passing over any that has ended, else the caller when a lemon runs the command. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI. With no lemon at all, as when you run the command in a shell, `open` asks the servers whose workspace holds the path, then the one in your own terminal workspace; with none answering, it prints why and exits 1.
 
@@ -490,7 +519,7 @@ users the nvim client's keys.
 ## Watching a file for comments
 
 With `marj doc-plugin` in `[[watch.doc.plugins]]`, `lemonaid watch doc` asks marj for a
-Python or Markdown file's comments that wait on the lemon, and for its body without marj's
+Python, Markdown or HTML file's comments that wait on the lemon, and for its body without marj's
 markers and section, so adding a comment or replying is never a body edit. A comment
 waits on a reader as `marj comments list --unanswered` decides: someone else's comment
 with no reply, outside resolved branches; a lemon's reply waits only on the author it

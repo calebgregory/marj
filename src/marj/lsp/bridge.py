@@ -25,7 +25,7 @@ _LOG: ty.Final = logging.getLogger(__name__)
 # the server hold.
 _REQUEST_LIMIT: ty.Final = 64 * 1024 * 1024
 # A request to the editor, `{uri}`, answered `{holds}`: whether it has a buffer of the file,
-# which the server knows of only for the files it was given (Python and Markdown).
+# which the server knows of only for the files it was given (Python, Markdown and HTML).
 HOLDS: ty.Final = "marj/holds"
 # How long `holds` waits for the editor: well within the probe `marj editor open` makes.
 _HOLDS_SECONDS: ty.Final = 0.3

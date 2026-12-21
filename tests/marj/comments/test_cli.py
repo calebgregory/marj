@@ -83,7 +83,7 @@ def test_a_file_that_can_t_hold_comments_is_refused(tmp_path, capsys) -> None:
     path.write_text("hello\n")
 
     assert _run("list", str(path)) == 2
-    assert "only in Python (.py) and Markdown (.md) files" in capsys.readouterr().err
+    assert "only in Python (.py), Markdown (.md) and HTML (.html) files" in capsys.readouterr().err
 
 
 def test_add_through_a_symlink_changes_the_file_and_keeps_the_link(code, tmp_path, capsys) -> None:
@@ -284,10 +284,34 @@ def test_quote_anchors_a_phrase_in_markdown(tmp_path, capsys) -> None:
     assert text[anchor.start : anchor.end] == "pre-commit hook"
 
 
+def test_an_html_page_takes_a_comment_a_reply_and_a_strip(tmp_path, capsys) -> None:
+    page = tmp_path / "notes.html"
+    original = "<html>\n<body>\n<p>The pre-commit hook is <em>missing</em>.</p>\n</body>\n</html>\n"
+    page.write_text(original)
+
+    assert (
+        _run(
+            "add", str(page), "--lines", "3", "--quote", "hook is <em>missing", "--as", "Sam", "v3"
+        )
+        == 0
+    )
+    root = capsys.readouterr().out.strip()
+    assert _run("reply", str(page), "--re", root, "--as", "HillyHad (Author)", "fixed") == 0
+    commented = page.read_text()
+    assert _run("strip", str(page)) == 0
+
+    doc = parse.parse(commented, "html")
+    anchor = doc.anchors[0]
+    assert commented[anchor.start : anchor.end] == "hook is <em>missing"
+    assert [c.body for c in doc.comments] == ["v3", "fixed"]
+    assert commented.index("</html>") < commented.index("[marj:threads]")
+    assert page.read_text() == original
+
+
 def test_quote_is_refused_in_python(code, capsys) -> None:
     refused = _run("add", str(code), "--lines", "4", "--quote", "def", "--as", "Sam", "x")
 
-    assert refused == 2 and "only Markdown" in capsys.readouterr().err
+    assert refused == 2 and "Python can't" in capsys.readouterr().err
 
 
 def test_a_lemon_s_reply_shows_in_the_inbox_under_it_until_it_is_seen(

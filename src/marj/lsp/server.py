@@ -1,6 +1,6 @@
 """`marj lsp`: the language server an editor starts over stdio for review comments.
 
-It parses each open Python and Markdown document on every change, publishes a diagnostic
+It parses each open Python, Markdown and HTML document on every change, publishes a diagnostic
 at each anchor and format error, and sends `marj/threads` when a document's comments
 change. Editor commands (`marj.comment`, `marj.reply`, `marj.resolve`,
 `marj.delete`, `marj.reanchor`) come back as `workspace/applyEdit`, so only the server edits the

@@ -63,6 +63,21 @@ def test_the_body_is_the_text_without_marj_s_markers_and_section() -> None:
     assert doc_plugin.answer("body", "/notes/guide.md", text, set()) == "Review this.\n"
 
 
+def test_an_html_page_s_waiting_comment_and_body() -> None:
+    page = "<p>Review this.</p>\n"
+    added = edits.add_comment(
+        page, "html", 3, 9, author="Caleb Gregory", body="why?", at=_AT, comment_id="Root"
+    )
+    text = edits.apply(page, added.edits)
+
+    threads = doc_plugin.answer("threads", "/notes/page.html", text, {"HillyHad (Author)"})
+    body = doc_plugin.answer("body", "/notes/page.html", text, set())
+
+    assert "waiting" in threads.splitlines()
+    assert "gist Caleb Gregory [Root]: why?" in threads.splitlines()
+    assert body == page
+
+
 def test_a_file_marj_doesn_t_read_has_no_threads_and_its_body_as_it_is() -> None:
     text = "<!--[marj:X]-->not ours\n"
 

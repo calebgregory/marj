@@ -268,6 +268,33 @@ buffer's text in the argument's range when it went.")
             (should (equal (nth 2 (car marj-test--sent)) copied))
             (should (marj-test--wait 10 (lambda () (= (length marj--threads) (1+ count)))))))))))
 
+;; HTML has inline markers, as Markdown does; nothing about it is special to the client
+(ert-deftest marj-test-an-html-page-shows-its-threads-and-takes-a-comment ()
+  (marj-test--with-work
+    (marj-test--visit
+     (marj-test--file
+      "page.html"
+      '("<html>"
+        "<body>"
+        "<p>some <!--[marj:k7q]--><b>bold</b><!--[/marj:k7q]--> words</p>"
+        "<p>more words here</p>"
+        "</body>"
+        "</html>"
+        ""
+        "<!-- [marj:threads]"
+        "{\"id\": \"k7q\", \"author\": \"Caleb Gregory\", \"at\": \"2026-11-19T19:40:00Z\", \"body\": \"why bold?\"}"
+        "-->")))
+    (should marj-mode)
+    (should (= (length marj--threads) 1))
+    (should (equal (marj-test--anchored-text (car marj--threads)) "<b>bold</b>"))
+    (marj-test--goto-line 4 8)
+    (push-mark (point) t t)
+    (marj-test--goto-line 4 13)
+    (marj-test--comment "C-c ; c" "which words?")
+    (should (marj-test--wait 10 (lambda () (= (length marj--threads) 2))))
+    (should (marj-test--has "<p>more <!--["))
+    (should (member "words" (mapcar #'marj-test--anchored-text marj--threads)))))
+
 (ert-deftest marj-test-reply-in-the-panel-about-part-of-a-comment ()
   (marj-test--with-work
     (let ((buffer (marj-test--visit (marj-test--python-file))))

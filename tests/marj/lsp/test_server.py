@@ -242,6 +242,40 @@ def test_opening_a_document_sends_its_threads_and_a_hint_at_each_anchor(env, tmp
     _drive(env, tmp_path, scenario)
 
 
+def test_an_editor_comments_on_an_html_page(env, tmp_path) -> None:
+    page = tmp_path / "page.html"
+    page.write_text("<html>\n<body>\n<p>Some <b>bold</b> words.</p>\n</body>\n</html>\n")
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(page)
+        await _until(lambda: len(editor.threads) == 1)
+        reply = await editor.command(
+            "marj.comment",
+            {
+                "uri": uri,
+                "range": {
+                    "start": {"line": 2, "character": 8},
+                    "end": {"line": 2, "character": 17},
+                },
+                "body": "why bold?",
+            },
+        )
+        await _until(lambda: len(editor.threads) == 2)
+
+        doc = parse.parse(editor.texts[uri], "html")
+        anchor = doc.anchor(reply["id"])
+        assert anchor is not None
+        assert editor.texts[uri][anchor.start : anchor.end] == "<b>bold</b>"
+        [thread] = editor.threads[-1]["threads"]
+        assert thread["comments"][0]["body"] == "why bold?"
+        assert [m["text"] for m in thread["markers"]] == [
+            f"<!--[marj:{reply['id']}]-->",
+            f"<!--[/marj:{reply['id']}]-->",
+        ]
+
+    _drive(env, tmp_path, scenario)
+
+
 def test_threads_are_sent_again_only_when_comments_change(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(_CODE)

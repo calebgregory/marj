@@ -216,6 +216,21 @@ local after_reload = vim.fn.maparg(" cc", "n", false, true)
 check("a reload keeps our comment key over the ftplugin's", (after_reload.desc or ""):sub(1, 5) == "marj:", after_reload)
 vim.b[mdbuf].other_comments = nil
 
+-- html: the server attaches to an .html buffer, and its inline markers hide in place
+local page = work .. "/page.html"
+vim.fn.writefile({
+  "<html>", "<body>", "<p>some <!--[marj:k7q]--><b>bold</b><!--[/marj:k7q]--> words</p>", "</body>", "</html>", "",
+  "<!-- [marj:threads]", '{"id": "k7q", "author": "Caleb Gregory", "at": "2026-11-19T19:40:00Z", "body": "why bold?"}', "-->",
+}, page)
+vim.cmd("edit " .. page)
+local htmlbuf = vim.api.nvim_get_current_buf()
+check("html threads arrive", wait(8000, function() return state.get(htmlbuf) ~= nil end), vim.bo[htmlbuf].filetype)
+local html_conceal = vim.api.nvim_buf_get_extmarks(htmlbuf, vim.api.nvim_get_namespaces().marj_conceal, 0, -1, { details = true })
+check("two html markers concealed in place", #html_conceal == 2 and html_conceal[1][4].conceal == "" and html_conceal[2][4].conceal == "", html_conceal)
+check("an html window conceals", vim.wo[vim.fn.bufwinid(htmlbuf)].conceallevel > 0)
+local sr3, sc3, er3, ec3 = state.anchor_range(htmlbuf, state.get(htmlbuf).threads[1])
+check("html anchor is '<b>bold</b>'", table.concat(vim.api.nvim_buf_get_text(htmlbuf, sr3, sc3, er3, ec3, {}), "") == "<b>bold</b>")
+
 local vault = work .. "/vault.md"
 vim.fn.writefile({ "# Vault", "", "a {==claim==}{>>really?<<} here" }, vault)
 vim.cmd("badd " .. vault)

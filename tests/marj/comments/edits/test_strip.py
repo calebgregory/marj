@@ -19,6 +19,10 @@ _BACKTICK = chr(0x60)
         ("markdown", "Use\r\nthis.\r\n", "this"),
         ("markdown", "Before.\n\n```py\nx = 1\n```\nAfter.\n", "x = 1"),
         ("markdown", f"Call {_BACKTICK}code{_BACKTICK} now.\n", "code"),
+        ("html", "<p>We drop the <b>row</b> here.</p>\n", "drop the <b>row"),
+        ("html", "<p>x</p>", "x"),
+        ("html", "<p>Use\r\nthis.</p>\r\n", "this"),
+        ("html", "<!DOCTYPE html>\n<html><body><p>x</p></body></html>\n", "<p>x</p>"),
     ],
 )
 def test_stripping_every_comment_gives_back_the_original(
@@ -39,7 +43,7 @@ def test_stripping_every_comment_gives_back_the_original(
     assert result == original
 
 
-@pytest.mark.parametrize("kind", ["python", "markdown"])
+@pytest.mark.parametrize("kind", ["python", "markdown", "html"])
 def test_a_point_in_an_empty_file_strips_to_nothing(kind: model.FileKind) -> None:
     added = edits.add_comment("", kind, 0, 0, author="a", body="b", at=_AT)
 
@@ -102,7 +106,7 @@ def test_a_markdown_section_without_its_closing_is_refused() -> None:
         edits.strip(text, "markdown")
 
 
-@pytest.mark.parametrize("kind", ["python", "markdown"])
+@pytest.mark.parametrize("kind", ["python", "markdown", "html"])
 def test_a_second_point_beside_the_first_still_strips_exactly(kind: model.FileKind) -> None:
     original = "" if kind == "markdown" else "x = 1\n"
     first = edits.add_comment(original, kind, 0, 0, author="a", body="one", at=_AT)

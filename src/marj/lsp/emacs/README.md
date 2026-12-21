@@ -13,7 +13,7 @@ marj; this file covers setting the client up.
 (marj-setup)
 ```
 
-`marj-setup` turns `marj-mode` on in every Python and Markdown buffer, and starts the server for
+`marj-setup` turns `marj-mode` on in every Python, Markdown and HTML buffer, and starts the server for
 the directory emacs starts in, so a lemon's `marj editor open` reaches emacs before you open a
 file. The client runs `marj lsp` over a connection of its own, beside eglot, which keeps its own
 server for your Python buffers. Your choices are `defcustom`s in the `marj` group

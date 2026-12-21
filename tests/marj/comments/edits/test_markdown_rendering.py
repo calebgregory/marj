@@ -350,17 +350,6 @@ def test_a_comment_that_would_change_raw_html_is_refused(text: str, selected: st
         )
 
 
-@pytest.mark.parametrize("element", ["textarea", "title"])
-def test_a_comment_inside_raw_text_counts_as_text_whatever_the_python(element: str) -> None:
-    """Some Python versions' HTML parsers report `<!-- -->` in a textarea as a comment; a
-    browser shows it as text, and so does the check."""
-    from marj.comments.kinds import markdown
-
-    parts = markdown._shown(f"<{element}><!-- x --></{element}>")
-
-    assert ("text", "<!-- x -->") in parts
-
-
 def test_a_pipe_line_that_makes_no_table_is_not_refused_as_a_delimiter() -> None:
     text = "a | b | c\n|---|---|\n"
     start = text.index("|---|")

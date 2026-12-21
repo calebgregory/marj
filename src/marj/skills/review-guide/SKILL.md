@@ -45,7 +45,7 @@ Then these sections, in this order, leaving out any that would be empty:
 
 Write for this reader. A user who worked the change out with you in this session doesn't need its background again; name the decision and move on. A reader new to the change needs the background before the first core item. Write each paragraph and bullet on one line, so the editor wraps it at its own width.
 
-Comments live in the file only for Python and Markdown files. When the round changes a file of another kind, say in the guide that comments on it go in the guide, beside its entry.
+Comments live in the file only for Python, Markdown and HTML files. When the round changes a file of another kind, say in the guide that comments on it go in the guide, beside its entry.
 
 ### Point at the code
 

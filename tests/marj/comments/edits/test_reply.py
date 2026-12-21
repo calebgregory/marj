@@ -34,7 +34,7 @@ def test_a_reply_about_part_of_a_comment_records_its_span() -> None:
     )
 
 
-@pytest.mark.parametrize("kind", ["python", "markdown"])
+@pytest.mark.parametrize("kind", ["python", "markdown", "html"])
 def test_any_body_reads_back_as_written(kind: model.FileKind) -> None:
     text = _with_root(kind)
     body = f"a --> b\nc{_LINE_SEPARATOR}d"

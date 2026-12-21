@@ -659,7 +659,7 @@ Asks which thread when the file has several."
 
 ;;;###autoload
 (defun marj-setup ()
-  "Turn marj on in every Python and Markdown buffer, and start the server for
+  "Turn marj on in every Python, Markdown and HTML buffer, and start the server for
 the current directory, so a lemon's `marj editor open' reaches this emacs
 before you open a file."
   (global-marj-mode 1)

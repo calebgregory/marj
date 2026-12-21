@@ -9,7 +9,7 @@ import re
 import typing as ty
 
 from .. import model, records
-from . import markdown, python
+from . import html, markdown, python
 
 
 class Kind(ty.Protocol):
@@ -58,7 +58,11 @@ class Kind(ty.Protocol):
         ...
 
 
-_KINDS: ty.Final[dict[model.FileKind, Kind]] = {"python": python, "markdown": markdown}
+_KINDS: ty.Final[dict[model.FileKind, Kind]] = {
+    "python": python,
+    "markdown": markdown,
+    "html": html,
+}
 
 
 def get(kind: model.FileKind) -> Kind:

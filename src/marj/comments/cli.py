@@ -1,4 +1,4 @@
-"""`marj comments`: read and write the comment threads kept in a Python or Markdown file.
+"""`marj comments`: read and write the comment threads kept in a Python, Markdown or HTML file.
 
 The CLI makes each comment's id and timestamp and encodes its body, so a lemon never writes
 the JSON itself. Commands that write refuse what the model refuses (see `edits`) and
@@ -42,7 +42,7 @@ def _kind(target: pathlib.Path) -> model.FileKind:
     """The kind of `target`, a resolved path, so a link `notes.md` to `code.py` is Python."""
     kind = model.file_kind(str(target))
     if kind is None:
-        raise _Refused("comments live only in Python (.py) and Markdown (.md) files")
+        raise _Refused("comments live only in Python (.py), Markdown (.md) and HTML (.html) files")
     return kind
 
 
@@ -301,7 +301,7 @@ _NOT_WALKED: ty.Final = frozenset({"node_modules", "__pycache__"})
 
 
 def _yield_migratable(paths: list[pathlib.Path]) -> abc.Iterator[pathlib.Path]:
-    """Each Python and Markdown file a path names or holds, resolved, once. Below a
+    """Each Python, Markdown and HTML file a path names or holds, resolved, once. Below a
     directory we skip hidden directories (`.git`, `.venv`) and `_NOT_WALKED`."""
     seen: set[pathlib.Path] = set()
     for path in paths:
@@ -368,7 +368,7 @@ def setup_migrate_parser(subparsers: argparse._SubParsersAction) -> None:
     ap = subparsers.add_parser(
         "migrate",
         help="rewrite files an earlier marj or pith wrote in today's markers and ids",
-        description="Rewrite each Python and Markdown file the paths name or hold: `[lma:…]`"
+        description="Rewrite each Python, Markdown and HTML file the paths name or hold: `[lma:…]`"
         " markers become `[marj:…]` ones, ids become three lowercase letters and digits, and"
         " the threads section's header becomes `[marj:threads]`. Files already migrated, and"
         " files without comments, stay as they are.",
@@ -399,7 +399,7 @@ def _run(a: argparse.Namespace) -> ty.NoReturn:
 def setup_parser(subparsers: argparse._SubParsersAction) -> None:
     ap = subparsers.add_parser(
         "comments",
-        help="read and write the comment threads kept in a Python or Markdown file",
+        help="read and write the comment threads kept in a Python, Markdown or HTML file",
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -438,7 +438,8 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
     strip.set_defaults(comments_func=_strip)
 
     add.add_argument(
-        "--quote", help="anchor on this text within the lines (Markdown only), not the whole lines"
+        "--quote",
+        help="anchor on this text within the lines (Markdown and HTML only), not the whole lines",
     )
     reply.add_argument(
         "--after",

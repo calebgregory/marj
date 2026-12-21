@@ -5,7 +5,7 @@ import datetime as dt
 import re
 import typing as ty
 
-FileKind = ty.Literal["python", "markdown"]
+FileKind = ty.Literal["python", "markdown", "html"]
 
 
 # A comment's id. marj writes 3 lowercase letters and digits (`edits.new_id`); we read any
@@ -26,6 +26,8 @@ _KIND_BY_SUFFIX: ty.Final[dict[str, FileKind]] = {
     ".py": "python",
     ".md": "markdown",
     ".markdown": "markdown",
+    ".html": "html",
+    ".htm": "html",
 }
 
 

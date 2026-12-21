@@ -619,7 +619,7 @@ local function list_drafts()
   vim.cmd.copen()
 end
 
--- Starts `marj lsp` without waiting for a Python or Markdown buffer, so a lemon's
+-- Starts `marj lsp` without waiting for a Python, Markdown or HTML buffer, so a lemon's
 -- `marj editor open` reaches this nvim from the start.  Call it after enabling the
 -- server; a buffer that opens later attaches to it, or to a server for its own workspace.
 function M.start_server()
