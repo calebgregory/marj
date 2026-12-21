@@ -132,10 +132,10 @@ def check_seen(doc: model.Document, re_: str, after: str) -> None:
 def quoted_range(
     text: str, kind: model.FileKind, start: int, end: int, quote: str
 ) -> tuple[int, int]:
-    """Where `quote` appears in `text[start:end]`, which must be exactly once. Only Markdown
-    can anchor part of a line; in Python an anchor covers whole lines."""
-    if kind != "markdown":
-        raise ValueError("--quote anchors part of a line, which only Markdown can do")
+    """Where `quote` appears in `text[start:end]`, which must be exactly once. Markdown and
+    HTML can anchor part of a line; in Python an anchor covers whole lines."""
+    if kind == "python":
+        raise ValueError("--quote anchors part of a line, which Python can't do")
     found = text.find(quote, start, end)
     if found < 0:
         raise ValueError(f"--quote {quote!r} is not in those lines")

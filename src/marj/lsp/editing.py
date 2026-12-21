@@ -57,7 +57,7 @@ async def apply(
     """
     kind = documents.kind(document)
     if kind is None:
-        raise Refused(f"{document.uri} is not a Python or Markdown document")
+        raise Refused(f"{document.uri} is not a Python, Markdown or HTML document")
     if observed is not None and registry.text_digest(document.source) != observed:
         raise Refused(_MOVED, "moved")
     comment_id = None

@@ -4,11 +4,11 @@ threads section is one HTML comment at the end. A CommonMark parser with tables
 and where each line's own text starts and ends after its block syntax (`_Structure`)."""
 
 import functools
-import html.parser
 import re
 import typing as ty
 
 from .. import lines, model, records
+from . import html_comments
 
 if ty.TYPE_CHECKING:
     from markdown_it import MarkdownIt
@@ -31,8 +31,6 @@ _MARKER: ty.Final = re.compile(
 # A heading's text and a table cell are inline already and need none.
 # docs/marj.md, under Anchors, has the rules.
 _WBR: ty.Final = "<wbr>"
-_SECTION: ty.Final = re.compile(rf"^<!-- \[{model.KEYS}:{model.SECTION_NAME}\]\r?$", re.M)
-_SECTION_END: ty.Final = "-->"
 _CODE_SPAN: ty.Final = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
 # a leading byte order mark, then `---` to the next `---` or `...` line, which may be the
 # next: YAML, which CommonMark doesn't know, so the parser can't find it for us
@@ -73,7 +71,7 @@ def find_section(
 ) -> tuple[model.Section | None, list[records.RecordLine], list[model.ParseError]]:
     """The section is the last header outside code. We mask code only in the text before
     a header, so a backtick inside a record can't pair with one in the body."""
-    candidates = list(_SECTION.finditer(text))
+    candidates = list(html_comments.SECTION.finditer(text))
     if not candidates:
         return None, [], []
     # A header line starts with `<!--` at the margin, which ends any list or quote before
@@ -84,49 +82,22 @@ def find_section(
         (
             h
             for h in reversed(candidates)
-            if _SECTION.match(_without_code_before(text, h.end(), blocks), h.start())
+            if html_comments.SECTION.match(_without_code_before(text, h.end(), blocks), h.start())
         ),
         None,
     )
     if header is None:
         return None, [], []
 
-    errors: list[model.ParseError] = []
-    closing = text.find(_SECTION_END, header.end())
-    if closing == -1:
-        errors.append(_section_error(header.start(), "the threads section has no closing -->"))
-        records_end = end = len(text)
-    else:
-        records_end = closing
-        end = closing + len(_SECTION_END)
-        for line_ending in ("\r\n", "\n"):
-            if text.startswith(line_ending, end):
-                end += len(line_ending)
-                break
-        if text[end:].strip():
-            errors.append(_section_error(end, "text follows the threads section"))
-
-    record_lines = [
-        records.RecordLine(offset, line.strip())
-        for offset, line in lines.yield_physical_lines(text, header.end() + 1, records_end)
-        if line.strip()
-    ]
-    section = model.Section(
-        start=lines.section_start(text, header.start()),
-        insert_at=records_end,
-        end=end,
-        closed=closing != -1,
-    )
-    return section, record_lines, errors
+    return html_comments.section_from(text, header)
 
 
 def encode_record(json_line: str, newline: str) -> str:
-    """We escape `>`, so a body can't close the section's HTML comment."""
-    return json_line.replace(">", "\\u003e") + newline
+    return html_comments.encode_record(json_line, newline)
 
 
 def new_section(record_line: str, newline: str) -> str:
-    return f"{newline}<!-- {model.SECTION_HEADER}{newline}{record_line}-->{newline}"
+    return html_comments.new_section(record_line, newline)
 
 
 def spell_marker(match: re.Match[str], comment_id: str) -> str:
@@ -136,7 +107,7 @@ def spell_marker(match: re.Match[str], comment_id: str) -> str:
     if match.group("wbr"):
         return _opening_with_wbr(comment_id)
     closing, own_line = bool(match.group("close")), bool(match.group("own_line"))
-    return _marker(comment_id, closing=closing, own_line=own_line)
+    return html_comments.marker(comment_id, closing=closing, own_line=own_line)
 
 
 def place_anchor(
@@ -173,7 +144,7 @@ def _placed(
     if not end_region:
         end = _closing_spot(text, end, structure)
 
-    opening_line = f"{_marker(comment_id, own_line=True)}{newline}"
+    opening_line = f"{html_comments.marker(comment_id, own_line=True)}{newline}"
     if start_region and start_region.block:
         opening = model.Edit(start, start, _indent_of(text, start, structure) + opening_line)
     elif _is_marker_only_line(text, start):
@@ -182,7 +153,7 @@ def _placed(
     else:
         opening = _opening_inline(text, start, comment_id, structure)
 
-    closing_line = _marker(comment_id, closing=True, own_line=True)
+    closing_line = html_comments.marker(comment_id, closing=True, own_line=True)
     if text.count("\n", 0, end) in structure.textless:
         # trailing text would make the rule a paragraph or the underline part of one
         after = text.find("\n", end)
@@ -201,11 +172,7 @@ def _placed(
     if _is_marker_only_line(text, end):
         line_start = text.rfind("\n", 0, end) + 1
         return [opening, model.Edit(line_start, line_start, f"{closing_line}{newline}")]
-    return [opening, model.Edit(end, end, _marker(comment_id, closing=True))]
-
-
-def _marker(comment_id: str, *, closing: bool = False, own_line: bool = False) -> str:
-    return f"<!--[{'/' if closing else ''}{model.KEY}:{comment_id}]{':' if own_line else ''}-->"
+    return [opening, model.Edit(end, end, html_comments.marker(comment_id, closing=True))]
 
 
 def _opening_with_wbr(comment_id: str) -> str:
@@ -223,10 +190,6 @@ def _without_code_before(text: str, end: int, blocks: list[model.CodeRegion]) ->
         without_blocks,
         [model.CodeRegion(m.start(), m.end(), False) for m in _CODE_SPAN.finditer(without_blocks)],
     )
-
-
-def _section_error(offset: int, message: str) -> model.ParseError:
-    return model.ParseError(offset, message, "section")
 
 
 class _Text(ty.NamedTuple):
@@ -456,74 +419,17 @@ def _refuse_where_no_marker_fits(
             raise ValueError("a heading with no text can't hold a comment")
 
 
-# elements whose content a browser reads as text, where `<!--` is not a comment
-_RAW_TEXT_ELEMENTS: ty.Final = frozenset(
-    {"textarea", "title", "script", "style", "xmp", "iframe", "noembed", "noframes", "plaintext"}
-)
-
-
-class _Shown(html.parser.HTMLParser):
-    """What a reader sees of some HTML: its tags with their attributes, and its text, with
-    comment nodes and empty `<wbr>`s left out. Parsing, not pattern matching, so a marker
-    that landed inside a tag's attribute shows up as a changed attribute."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[tuple[str, ...]] = []
-        # the open element whose content a browser reads as text, to its own end tag
-        self.raw_text: str | None = None
-
-    # Some Python versions' parsers report tags and comments inside a textarea or title as
-    # tags and comments; a browser reads everything up to that element's own end tag as
-    # text (all of the rest, for plaintext), so we decide it ourselves.
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if self.raw_text:
-            self.handle_data(self.get_starttag_text() or f"<{tag}>")
-            return
-        if tag in _RAW_TEXT_ELEMENTS:
-            self.raw_text = tag
-        if tag != "wbr" or attrs:  # only the bare `<wbr>` the workaround writes
-            self.parts.append(("start", tag, repr(attrs)))
-
-    def handle_endtag(self, tag: str) -> None:
-        if self.raw_text and (tag != self.raw_text or tag == "plaintext"):
-            self.handle_data(f"</{tag}>")
-            return
-        self.raw_text = None
-        self.parts.append(("end", tag))
-
-    def handle_comment(self, data: str) -> None:
-        if self.raw_text:
-            self.handle_data(f"<!--{data}-->")
-
-    def handle_data(self, data: str) -> None:
-        if self.parts and self.parts[-1][0] == "text":
-            self.parts[-1] = ("text", self.parts[-1][1] + data)
-        else:
-            self.parts.append(("text", data))
-
-
-def _shown(rendered: str) -> list[tuple[str, ...]]:
-    parser = _Shown()
-    parser.feed(rendered)
-    parser.close()
-    # a comment on a line of its own leaves its line break behind as text; whitespace
-    # between blocks never shows, so it doesn't count
-    return [p for p in parser.parts if p[0] != "text" or p[1].strip()]
-
-
 def _check_rendering(body: str, placed: list[model.Edit]) -> None:
     """Refuse markers that change how the document renders: render it with a CommonMark
     parser (with tables, as GitHub has) before and after, and compare what a reader sees
-    of each (`_Shown`). The placement rules above should
+    of each (`html_comments.shown`). The placement rules above should
     never trip this; it catches what they don't foresee."""
     renderer = _parser()
     after = body
     for edit in sorted(placed, key=lambda e: e.start, reverse=True):
         after = after[: edit.start] + edit.text + after[edit.end :]
 
-    if _shown(renderer.render(after)) != _shown(renderer.render(body)):
+    if html_comments.shown(renderer.render(after)) != html_comments.shown(renderer.render(body)):
         raise ValueError("a comment here would change how the document renders")
 
 
@@ -539,7 +445,7 @@ def _point(
     """A point at or inside a fenced block goes on its own line before the fence, and one
     inside a code span goes before the span. A point on a line with no text but markers
     takes a line of its own; anywhere else it sits inline, outside any marker."""
-    own_line = f"{_marker(comment_id, own_line=True)}{newline}"
+    own_line = f"{html_comments.marker(comment_id, own_line=True)}{newline}"
     block = next((r for r in regions if r.block and r.start <= position <= r.end), None)
     if block is not None:
         indent = _indent_of(text, block.start, structure)
@@ -587,7 +493,7 @@ def _opening_inline(text: str, position: int, comment_id: str, structure: _Struc
     comment starts at or before it: there as it is in an ATX heading or a table row's
     first cell, and with the `<wbr>` workaround in front (see `_WBR`) in a list item's,
     a block quote's or a paragraph's line, so the line's text doesn't start with `<!--`."""
-    marker = _marker(comment_id)
+    marker = html_comments.marker(comment_id)
     own = structure.text.get(text.count("\n", 0, position))
     if own is None or position > own.start:
         return model.Edit(position, position, marker)

@@ -2,8 +2,8 @@
 
 Offsets are indexes into the file's text (`str`, not bytes), and every span is
 half-open. A parse never fails: what it can't read becomes a `model.ParseError`, and
-everything else is still returned. Markers inside Python strings and Markdown code are
-text, not markers.
+everything else is still returned. Markers inside Python strings, Markdown code and HTML
+markup are text, not markers.
 """
 
 import re

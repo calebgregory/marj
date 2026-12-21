@@ -1,6 +1,6 @@
 # marj
 
-marj keeps review comments in the file they are about. Small anchor markers in the text mark what a thread is about, and every comment is one JSON line in a section at the end of the file. Editors draw the threads beside the text: marj has a language server (`marj lsp`) with clients for nvim and emacs, and a command line (`marj comments`) for scripts and agents. Python and Markdown files are supported.
+marj keeps review comments in the file they are about. Small anchor markers in the text mark what a thread is about, and every comment is one JSON line in a section at the end of the file. Editors draw the threads beside the text: marj has a language server (`marj lsp`) with clients for nvim and emacs, and a command line (`marj comments`) for scripts and agents. Python, Markdown and HTML files are supported.
 
 marj also plugs into [lemonaid](https://github.com/petergaultney/lemonaid), so a lemon that wrote a file wakes when you comment in it, and you see its replies in your inbox. [docs/marj.md](docs/marj.md) describes the comment format, the server, the clients and how they work with lemonaid.
 

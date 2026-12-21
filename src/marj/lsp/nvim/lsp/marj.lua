@@ -6,7 +6,7 @@ local marj = require("marj")
 
 return {
   cmd = { "marj", "lsp" },
-  filetypes = { "python", "markdown" },
+  filetypes = { "python", "markdown", "html" },
   root_markers = { ".git" },
   handlers = {
     ["marj/threads"] = marj.on_threads,

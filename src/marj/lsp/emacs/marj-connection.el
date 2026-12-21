@@ -86,7 +86,8 @@ command was computed from."
   "The kind of file marj reads comments in, by PATH's suffix, or nil."
   (let ((suffix (downcase (or (file-name-extension path) ""))))
     (cond ((equal suffix "py") "python")
-          ((member suffix '("md" "markdown")) "markdown"))))
+          ((member suffix '("md" "markdown")) "markdown")
+          ((member suffix '("html" "htm")) "html"))))
 
 (defun marj--point-at (position)
   "POSITION, an LSP position, as a point in the current buffer.
