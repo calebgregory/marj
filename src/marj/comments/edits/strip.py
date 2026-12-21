@@ -38,7 +38,10 @@ def strip_edits(text: str, kind: model.FileKind) -> list[model.Edit]:
 
     edits = [model.Edit(*marker.carrier, "") for marker in our_markers]
     if doc.section is not None:
-        edits.append(model.Edit(blank_lines_before(text, doc.section.start), doc.section.end, ""))
+        start = doc.section.start
+        if doc.section.blank_lines_above_are_ours:
+            start = blank_lines_before(text, start)
+        edits.append(model.Edit(start, doc.section.end, ""))
     return edits
 
 

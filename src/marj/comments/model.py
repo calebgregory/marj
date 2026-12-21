@@ -104,13 +104,17 @@ class Resolution:
 
 class Section(ty.NamedTuple):
     """The threads section. `start` is where the body ends, including the newline we put
-    before the header; `insert_at` is where the next record goes; `end` is where the
+    before the header in Python and Markdown; `insert_at` is where the next record goes; `end` is where the
     section ends, which is the end of the file unless text follows a Markdown section."""
 
     start: int
     insert_at: int
     end: int
     closed: bool  # False for a Markdown section with no closing -->
+    blank_lines_above_are_ours: bool = True
+    # ^ whether empty lines just above the section are ours, for `strip` to remove with it:
+    # not above an HTML section spelled with nothing outside its comment, where they are
+    # the page's
 
 
 @dataclasses.dataclass(frozen=True)

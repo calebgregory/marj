@@ -27,6 +27,11 @@ _MARKER: ty.Final = re.compile(
 )
 _WHITESPACE: ty.Final = "\t\n\f\r "
 _BOM: ty.Final = "\ufeff"
+# The threads section's header as we write it in HTML: right after the page's last
+# character, with no line ending outside the comment, since a browser reads text after
+# `</html>` into the body. We still read Markdown's spelling, `<!-- [marj:threads]` at the
+# start of a line (`html_comments.SECTION`), which earlier HTML files have.
+_SECTION: ty.Final = re.compile(rf"<!--\[{model.KEYS}:{model.SECTION_NAME}\]\r?$", re.M)
 _ASCII_LOWER: ty.Final = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 # Elements whose content is text up to their own end tag. `<noscript>`'s is, in a browser
 # that runs scripts, as every browser does unless told not to; we also read it as one that
@@ -74,20 +79,22 @@ def point_end(text: str, start: int, body_end: int) -> int:
 def find_section(
     text: str,
 ) -> tuple[model.Section | None, list[records.RecordLine], list[model.ParseError]]:
-    """The section is the last header that starts outside any markup: the text before it
-    leaves none open. We read only that text, so a record can't be taken for markup in
-    the body."""
+    """The section is the last header, in either spelling, that starts outside any markup:
+    the text before it leaves none open. We read only that text, so a record can't be
+    taken for markup in the body. A section in our spelling starts at its `<!--`, with no
+    line ending before it that is ours."""
+    candidates = sorted(
+        [*_SECTION.finditer(text), *html_comments.SECTION.finditer(text)], key=lambda h: h.start()
+    )
     header = next(
-        (
-            h
-            for h in reversed(list(html_comments.SECTION.finditer(text)))
-            if _layout(text[: h.start()]).unclosed is None
-        ),
-        None,
+        (h for h in reversed(candidates) if _layout(text[: h.start()]).unclosed is None), None
     )
     if header is None:
         return None, [], []
-    return html_comments.section_from(text, header)
+    section, record_lines, errors = html_comments.section_from(text, header)
+    if header.re is _SECTION:
+        section = section._replace(start=header.start(), blank_lines_above_are_ours=False)
+    return section, record_lines, errors
 
 
 def encode_record(json_line: str, newline: str) -> str:
@@ -95,7 +102,8 @@ def encode_record(json_line: str, newline: str) -> str:
 
 
 def new_section(record_line: str, newline: str) -> str:
-    return html_comments.new_section(record_line, newline)
+    """Appended to the page as it is, with every line ending inside the comment."""
+    return f"<!--{model.SECTION_HEADER}{newline}{record_line}-->"
 
 
 def spell_marker(match: re.Match[str], comment_id: str) -> str:

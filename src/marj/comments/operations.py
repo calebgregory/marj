@@ -6,7 +6,7 @@ come from the editor's own commands.
 
 import typing as ty
 
-from . import edits, listing, model, parse
+from . import edits, kinds, listing, model, parse
 
 
 class Add(ty.NamedTuple):
@@ -52,7 +52,7 @@ def edits_for(
     tried again writes the same record. Raises ValueError for what the model refuses."""
     match operation:
         case Add(lines, author, body, quote):
-            start, end = line_range(text, lines)
+            start, end = _body_line_range(text, kind, lines)
             if quote:
                 start, end = quoted_range(text, kind, start, end, quote)
             added = edits.add_comment(
@@ -142,6 +142,21 @@ def quoted_range(
     if text.find(quote, found + 1, end) >= 0:
         raise ValueError(f"--quote {quote!r} appears more than once in those lines")
     return found, found + len(quote)
+
+
+def _body_line_range(text: str, kind: model.FileKind, lines: str) -> tuple[int, int]:
+    """`line_range`, counted in an HTML file's body alone, since its threads section can
+    start partway through the body's last line and no line may take in any of it; a line
+    that reaches into the section is refused. Other kinds count the whole file, and
+    `edits.add_comment` refuses a range past the body unless `--quote` narrows it."""
+    section = kinds.get(kind).find_section(text)[0] if kind == "html" else None
+    if section is None:
+        return line_range(text, lines)
+    try:
+        return line_range(text[: section.start], lines)
+    except ValueError:
+        line_range(text, lines)  # refuses lines past the file's end with the file's count
+        raise ValueError(f"--lines {lines}: that reaches into the threads section") from None
 
 
 def line_range(text: str, lines: str) -> tuple[int, int]:

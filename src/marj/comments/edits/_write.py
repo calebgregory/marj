@@ -67,7 +67,7 @@ def encode(record: abc.Mapping[str, ty.Any], kind: model.FileKind, newline: str 
 def append_record(text: str, doc: model.Document, record: abc.Mapping[str, ty.Any]) -> model.Edit:
     """Append `record` to the threads section, starting the section if there is none.
 
-    A new section starts with a line ending, which `strip` removes with it.
+    A new section starts as its kind spells it (`new_section`), and `strip` removes all of it.
     """
     newline = doc.newline
     line = encode(record, doc.kind, newline)

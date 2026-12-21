@@ -181,14 +181,29 @@ def f():
 -->
 ```
 
-The header is a whole line at column 0, exactly as shown, so an indented or quoted example
-is text. In Python the section starts at the header and runs to the end of the file; in
-Markdown and HTML it is one HTML comment at the end of the file, in HTML after `</html>`
-when the file has one, where a browser still hides it. In HTML a header inside a tag, a
-comment or a text element is text. The one line ending before the
-header belongs to the section, since marj always writes one there. In Markdown and HTML we
+In Python and Markdown the header is a whole line at column 0, exactly as shown, so an
+indented or quoted example is text; HTML's may also start partway through a line (below).
+In Python the section starts at the header and runs to the end of the file; in
+Markdown and HTML it is one HTML comment at the end of the file. In Python and Markdown,
+the one line ending before the header belongs to the section, since marj always writes one
+there. In Markdown and HTML we
 write `>` as
 `\u003e` inside it so a body can't close the comment.
+
+In HTML, marj writes the section right after the page's last character, `</html>` when the
+file has one, with every line ending inside the comment, since a browser reads text after
+`</html>` into the body (where it would make `body:empty` false, say):
+
+```html
+</html><!--[marj:threads]
+{"id": "k7q", "author": "Sam Lee", "at": "2026-11-19T19:40:00Z", "body": "..."}
+-->
+```
+
+Its header may start partway through a line, and no line ending before it is the
+section's; a line ending after its `-->`, which an editor may add on save, is. marj still
+reads a section in Markdown's spelling in an HTML file. A header inside a tag, a comment
+or a text element is text.
 
 | Record | Fields |
 |---|---|
