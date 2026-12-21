@@ -284,6 +284,62 @@ def test_quote_anchors_a_phrase_in_markdown(tmp_path, capsys) -> None:
     assert text[anchor.start : anchor.end] == "pre-commit hook"
 
 
+@pytest.mark.parametrize("quote", [[], ["--quote", "threads"]], ids=["lines", "quote"])
+def test_a_second_comment_on_an_html_page_s_last_line_leaves_out_the_section(
+    tmp_path, capsys, quote
+) -> None:
+    """Our HTML section starts right after the page's last character, on its last line when
+    the page doesn't end with a line ending."""
+    page = tmp_path / "one.html"
+    page.write_text("<p>threads</p>")
+    assert _run("add", str(page), "--lines", "1", "--as", "Sam", "first") == 0
+    capsys.readouterr()
+
+    added = _run("add", str(page), "--lines", "1", *quote, "--as", "Sam", "second")
+
+    text = page.read_text()
+    doc = parse.parse(text, "html")
+    assert (added, capsys.readouterr().err) == (0, "")
+    assert [c.body for c in doc.comments] == ["first", "second"]
+    second = doc.anchor(doc.comments[1].id)
+    assert second is not None and second.end <= doc.section.start
+    if quote:
+        assert text[second.start : second.end] == "threads"
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "lines", "message"),
+    [
+        ("compare.md", "hello\n", "1-3", "not in the file's body"),
+        ("page.html", "<p>x</p>\n", "2", "reaches into the threads section"),
+    ],
+    ids=["markdown range past the body", "html header line"],
+)
+def test_lines_that_reach_into_the_section_are_refused_not_cut_short(
+    tmp_path, capsys, name, content, lines, message
+) -> None:
+    path = tmp_path / name
+    path.write_text(content)
+    assert _run("add", str(path), "--lines", "1", "--as", "Sam", "first") == 0
+    capsys.readouterr()
+    before = path.read_text()
+
+    refused = _run("add", str(path), "--lines", lines, "--as", "Sam", "second")
+
+    assert refused == 2 and message in capsys.readouterr().err
+    assert path.read_text() == before
+
+
+def test_a_markdown_quote_narrows_a_range_that_runs_past_the_body(tmp_path, capsys) -> None:
+    path = tmp_path / "quoted.md"
+    path.write_text("hello\n")
+    assert _run("add", str(path), "--lines", "1", "--as", "Sam", "first") == 0
+
+    added = _run("add", str(path), "--lines", "1-3", "--quote", "hello", "--as", "Sam", "second")
+
+    assert added == 0
+
+
 def test_an_html_page_takes_a_comment_a_reply_and_a_strip(tmp_path, capsys) -> None:
     page = tmp_path / "notes.html"
     original = "<html>\n<body>\n<p>The pre-commit hook is <em>missing</em>.</p>\n</body>\n</html>\n"

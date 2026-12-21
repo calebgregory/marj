@@ -199,8 +199,8 @@ def test_the_threads_section_goes_after_the_closing_html_tag() -> None:
         "We drop the", "We <!--[marj:k7q]-->drop the<!--[/marj:k7q]-->"
     )
     assert commented[doc.section.start :] == (
-        '\n<!-- [marj:threads]\n{"id": "k7q", "author": "a", "at": "2026-12-18T10:00:00Z",'
-        ' "body": "b"}\n-->\n'
+        '<!--[marj:threads]\n{"id": "k7q", "author": "a", "at": "2026-12-18T10:00:00Z",'
+        ' "body": "b"}\n-->'
     )
     assert [c.id for c in doc.comments] == ["k7q"]
 
@@ -276,10 +276,8 @@ def test_a_commented_page_renders_as_it_did() -> None:
     doc = parse.parse(commented, "html")
 
     assert len(doc.anchors) == 6 and doc.errors == ()
-    assert "</html>\n\n<!-- [marj:threads]" in commented
-    assert [p for p in _rendered(commented) if p[0] != "text" or p[1].strip()] == [
-        p for p in _rendered(_PAGE) if p[0] != "text" or p[1].strip()
-    ]
+    assert "</html>\n<!--[marj:threads]" in commented
+    assert _rendered(commented) == _rendered(_PAGE)
     assert edits.strip(commented, "html") == _PAGE
 
 
@@ -459,3 +457,52 @@ def test_html_inside_svg_or_math_is_read_as_html(text: str) -> None:
     commented = _point_before(text, "XYZ")
 
     assert commented.startswith("<!--[marj:")
+
+
+def test_a_page_ending_at_its_closing_tag_gains_no_text_after_it() -> None:
+    """A browser reads text after `</html>` into the body, where a line ending would make
+    `body:empty` false."""
+    page = '<style>body:empty::before{content:"Empty"}</style><body></body></html>'
+    added = edits.add_comment(page, "html", 0, 0, author="a", body="b", at=_AT, comment_id="k7q")
+
+    commented = edits.apply(page, added.edits)
+
+    assert commented == (
+        f"<!--[marj:k7q]-->{page}<!--[marj:threads]\n"
+        f'{{"id": "k7q", "author": "a", "at": "{_AT}", "body": "b"}}\n-->'
+    )
+    assert _rendered(commented) == _rendered(page)
+    assert edits.strip(commented, "html") == page
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["<p>x</p>", "<p>x</p>\n", "<p>x</p>\n\n", "<p>x</p>\r\n\r\n"],
+    ids=["no line ending", "one", "an empty line", "CRLF"],
+)
+def test_a_page_strips_back_exactly_whatever_it_ends_with(page: str) -> None:
+    commented = _commented(page, "x")
+
+    result = edits.strip(commented, "html")
+
+    assert result == page
+
+
+def test_a_line_ending_an_editor_adds_after_the_section_goes_with_it() -> None:
+    commented = _commented("<p>x</p>", "x") + "\n"
+
+    result = edits.strip(commented, "html")
+
+    assert result == "<p>x</p>"
+
+
+def test_a_section_in_markdown_s_spelling_is_still_read_and_stripped() -> None:
+    page = "<p><!--[marj:k7q]-->x<!--[/marj:k7q]--></p>\n"
+    commented = f'{page}\n<!-- [marj:threads]\n{{"id": "k7q", "author": "a", "at": "{_AT}", "body": "b"}}\n-->\n'
+    reply = edits.reply(commented, "html", "k7q", author="c", body="d", at=_AT)
+    replied = edits.apply(commented, reply.edits)
+
+    doc = parse.parse(replied, "html")
+
+    assert ([c.body for c in doc.comments], doc.errors) == (["b", "d"], ())
+    assert edits.strip(replied, "html") == "<p>x</p>\n"
