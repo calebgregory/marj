@@ -1,7 +1,10 @@
 import itertools
+import random
 import string
 
-from marj.comments import model
+import pytest
+
+from marj.comments import model, parse
 from marj.comments.edits import _write
 
 
@@ -60,3 +63,26 @@ def test_the_forbidden_list_holds_only_lowercase_ids_and_no_comment_lines() -> N
 
     assert forbidden and all(i == i.lower() and i.isalnum() for i in forbidden)
     assert {"ass", "a55", "fck"} <= forbidden
+
+
+def test_an_id_a_later_marj_s_record_uses_is_taken() -> None:
+    text = (
+        "# [marj:abc]\nx = 1\n\n# [marj:threads]\n"
+        '# {"kind": "comment", "id": "abc", "author": "a", "at": "2026-12-22T10:00:00Z", "body": "b"}\n'
+        '# {"kind": "comment", "v": 3, "id": "xyz", "re": "abc", "author": "Alex"}\n'
+    )
+    doc = parse.parse(text, "python")
+
+    with pytest.raises(ValueError, match="already used"):
+        _write.check_id_free(doc, "xyz")
+    assert "xyz" in _write.taken_ids(doc)
+
+
+def test_new_id_passes_over_an_id_a_later_marj_s_record_uses(monkeypatch) -> None:
+    text = 'x = 1\n\n# [marj:threads]\n# {"kind": "poll", "v": 3, "id": "xyz"}\n'
+    letters = iter("xyzabd")
+    monkeypatch.setattr(random.SystemRandom, "choice", lambda self, alphabet: next(letters))
+
+    result = _write.new_id(parse.parse(text, "python"))
+
+    assert result == "abd"

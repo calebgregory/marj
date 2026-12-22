@@ -164,7 +164,7 @@ def test_deleting_the_last_comment_keeps_records_a_later_marj_wrote() -> None:
         text,
         edits.add_comment(text, "python", 0, 5, author="Sam", body="q", comment_id="Root").edits,
     )
-    later = '{"kind": "poll", "on": "Root"}'
+    later = '{"kind": "poll", "title": "Lunch?"}'
     text += f"# {later}\n"
 
     after = edits.apply(text, edits.delete(text, "python", "Root"))
@@ -185,7 +185,7 @@ def test_deleting_the_last_comment_keeps_records_a_later_marj_wrote() -> None:
 def test_deleting_the_last_comment_on_the_section_s_closing_line_keeps_the_closing(
     kind: model.FileKind, page: str, opening: str
 ) -> None:
-    poll = '{"kind": "poll", "on": "k7q"}'
+    poll = '{"kind": "poll", "title": "Lunch?"}'
     comment = (
         '{"kind": "comment", "id": "k7q", "author": "a", "at": "2026-12-22T10:00:00Z", "body": "b"}'
     )
@@ -219,3 +219,23 @@ def test_identity_records_stay_in_a_file_holding_records_a_later_marj_wrote() ->
     after = edits.apply(text, edits.delete(text, "python", "Root"))
 
     assert [i.key for i in parse.parse(after, "python").identities] == [_ALEX.key]
+
+
+def test_a_comment_a_later_marj_s_reply_answers_isnt_deleted() -> None:
+    text = "x = 1\n"
+    text = edits.apply(
+        text,
+        edits.add_comment(text, "python", 0, 5, author="Sam", body="q", comment_id="abc").edits,
+    )
+    text += '# {"kind": "comment", "v": 3, "id": "xyz", "re": "abc", "author": "Alex"}\n'
+
+    with pytest.raises(ValueError, match="later marj"):
+        edits.delete(text, "python", "abc")
+
+
+def test_a_comment_no_later_record_names_is_still_deleted_beside_one() -> None:
+    text = _alex_s_thread_and_another() + '# {"kind": "poll", "on": "Other"}\n'
+
+    after = edits.apply(text, edits.delete(text, "python", "Root"))
+
+    assert [c.id for c in parse.parse(after, "python").comments] == ["Other"]
