@@ -1,5 +1,7 @@
 """Anchor a new thread and append its first comment."""
 
+import typing as ty
+
 from .. import kinds, model
 from . import _write
 from ._edit import Added
@@ -16,6 +18,7 @@ def add_comment(
     at: str | None = None,
     comment_id: str | None = None,
     by_lemon: bool = False,
+    signer: model.Signer | None = None,
 ) -> Added:
     """Anchor a new thread on `text[start:end]` and append its first comment.
 
@@ -34,10 +37,20 @@ def add_comment(
         _write.check_id_free(doc, comment_id)
     comment_id = comment_id or _write.new_id(doc)
     anchor_edits = kinds.get(kind).place_anchor(text, start, end, doc, comment_id)
-    record = {"id": comment_id, "author": author, "at": at or _write.now(), "body": body}
+    at = at or _write.now()
+    signed = _write.signed(doc, signer, at)
+    record: dict[str, ty.Any] = {
+        "kind": "comment",
+        "id": comment_id,
+        "author": author,
+        **signed.who,
+        "at": at,
+        "body": body,
+    }
     if by_lemon:
         record["by"] = "lemon"
-    added = Added(comment_id, [*anchor_edits, _write.append_record(text, doc, record)])
+    appended = _write.append_records(text, doc, [*signed.identity_records, record])
+    added = Added(comment_id, [*anchor_edits, appended])
     _write.check_readable(
         doc, text, added.edits, comment_id=comment_id, new_markers=len(anchor_edits)
     )

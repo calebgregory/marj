@@ -29,7 +29,7 @@ def test_a_reply_about_part_of_a_comment_records_its_span() -> None:
     )
 
     assert edits.apply(text, result.edits).endswith(
-        f'# {{"id": "Reply", "re": "Root", "span": [8, 20], "author": "Claude", "at": "{_AT}", '
+        f'# {{"kind": "comment", "id": "Reply", "re": "Root", "span": [8, 20], "author": "Claude", "at": "{_AT}", '
         '"body": "it fails fast"}\n'
     )
 

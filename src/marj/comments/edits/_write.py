@@ -69,13 +69,42 @@ def append_record(text: str, doc: model.Document, record: abc.Mapping[str, ty.An
 
     A new section starts as its kind spells it (`new_section`), and `strip` removes all of it.
     """
+    return append_records(text, doc, [record])
+
+
+def append_records(
+    text: str, doc: model.Document, records_to_append: abc.Sequence[abc.Mapping[str, ty.Any]]
+) -> model.Edit:
+    """Append `records_to_append`, in order, as one edit; see `append_record`."""
     newline = doc.newline
-    line = encode(record, doc.kind, newline)
+    lines = "".join(encode(record, doc.kind, newline) for record in records_to_append)
     if doc.section is not None:
         at = doc.section.insert_at
         needs_newline = at > 0 and text[at - 1] != "\n"
-        return model.Edit(at, at, (newline if needs_newline else "") + line)
-    return model.Edit(len(text), len(text), kinds.get(doc.kind).new_section(line, newline))
+        return model.Edit(at, at, (newline if needs_newline else "") + lines)
+    return model.Edit(len(text), len(text), kinds.get(doc.kind).new_section(lines, newline))
+
+
+class Signed(ty.NamedTuple):
+    """What signing a comment adds: its `who`, and the identity record to append before it."""
+
+    who: dict[str, str]
+    identity_records: list[dict[str, ty.Any]]
+
+
+def signed(doc: model.Document, signer: model.Signer | None, at: str) -> Signed:
+    """The comment names `signer` by key; the file gets an identity record for them unless the
+    one that counts (`Document.identity`) already gives the same name and email."""
+    if signer is None:
+        return Signed({}, [])
+    known = doc.identity(signer.key)
+    if known is not None and (known.name, known.email) == (signer.name, signer.email):
+        return Signed({"who": signer.key.text()}, [])
+    record: dict[str, ty.Any] = {"kind": "identity", "key": signer.key.text(), "name": signer.name}
+    if signer.email:
+        record["email"] = signer.email
+    record["at"] = at
+    return Signed({"who": signer.key.text()}, [record])
 
 
 def writable(text: str, kind: model.FileKind) -> model.Document:

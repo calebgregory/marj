@@ -36,8 +36,11 @@ def repair_duplicate_ids(text: str, kind: model.FileKind, before: str) -> list[m
     is whose: `before` has no comment with the id, more than two different comments share
     it, the markers with the id could pair more than one way, or not exactly one anchor
     covers what ours covered. We return no edits unless the result reads with fewer
-    errors than `text`."""
+    errors than `text`, and none for a file holding records a later marj wrote, which may
+    name the id we would change."""
     doc = parse.parse(text, kind)
+    if doc.skipped:
+        return []
     known = parse.parse(before, kind)
     matches = parse.marker_matches(text, kind)
     lines_by_offset = {line.offset: line for line in parse.record_lines(text, kind)}

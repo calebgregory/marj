@@ -18,6 +18,7 @@ def reply(
     at: str | None = None,
     comment_id: str | None = None,
     by_lemon: bool = False,
+    signer: model.Signer | None = None,
 ) -> Added:
     """Append a reply to comment `re_`, about `span` of its body when given."""
     doc = _write.writable(text, kind)
@@ -30,12 +31,15 @@ def reply(
     if comment_id is not None:
         _write.check_id_free(doc, comment_id)
     comment_id = comment_id or _write.new_id(doc)
-    record: dict[str, ty.Any] = {"id": comment_id, "re": re_}
+    at = at or _write.now()
+    signed = _write.signed(doc, signer, at)
+    record: dict[str, ty.Any] = {"kind": "comment", "id": comment_id, "re": re_}
     if span is not None:
         record["span"] = list(span)
-    record |= {"author": author, "at": at or _write.now(), "body": body}
+    record |= {"author": author, **signed.who, "at": at, "body": body}
     if by_lemon:
         record["by"] = "lemon"
-    added = Added(comment_id, [_write.append_record(text, doc, record)])
+    appended = _write.append_records(text, doc, [*signed.identity_records, record])
+    added = Added(comment_id, [appended])
     _write.check_readable(doc, text, added.edits, comment_id=comment_id, new_markers=0)
     return added

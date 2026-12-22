@@ -15,7 +15,8 @@ from . import kinds, lines, markers, model, records
 def parse(text: str, kind: model.FileKind) -> model.Document:
     file_kind = kinds.get(kind)
     found_section, record_lines, section_errors = file_kind.find_section(text)
-    comments, resolutions, record_errors = records.read(record_lines)
+    read = records.read(record_lines)
+    comments, resolutions = read.comments, read.resolutions
     body_end = found_section.start if found_section else len(text)
     body_scan = _body_scan(text, body_end, file_kind)
     found_markers = markers.find(text, body_scan, file_kind)
@@ -37,7 +38,7 @@ def parse(text: str, kind: model.FileKind) -> model.Document:
             sorted(
                 [
                     *section_errors,
-                    *record_errors,
+                    *read.errors,
                     *anchor_errors,
                     *unclosed_errors,
                     *_link_errors(anchors, comments, resolutions),
@@ -47,6 +48,8 @@ def parse(text: str, kind: model.FileKind) -> model.Document:
         section=found_section,
         newline=model.newline_of(text),
         unclosed_string=unclosed_string,
+        identities=read.identities,
+        skipped=read.skipped,
     )
 
 

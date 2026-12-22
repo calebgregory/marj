@@ -12,7 +12,9 @@ def resolve(
     if doc.comment(comment_id) is None:
         raise ValueError(f"no comment {comment_id} in this file")
     edit = _write.append_record(
-        text, doc, {"resolves": comment_id, "author": author, "at": at or _write.now()}
+        text,
+        doc,
+        {"kind": "resolution", "resolves": comment_id, "author": author, "at": at or _write.now()},
     )
     after = parse.parse(apply(text, [edit]), kind)
     if len(after.resolutions) != len(doc.resolutions) + 1 or len(after.errors) != len(doc.errors):

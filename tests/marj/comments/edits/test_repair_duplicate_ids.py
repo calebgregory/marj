@@ -232,3 +232,16 @@ def test_our_anchor_after_theirs_in_the_file_stays_ours() -> None:
     doc = parse.parse(repaired, "markdown")
     new_id = next(c.id for c in doc.comments if c.body == "theirs")
     assert {a.id: repaired[a.start : a.end] for a in doc.anchors} == {"abc": "b", new_id: "a"}
+
+
+def test_ids_stay_shared_in_a_file_holding_records_a_later_marj_wrote() -> None:
+    later = '{"kind": "comment", "v": 3, "id": "x01", "re": "abc", "author": "B"}'
+    before = _md("One <!--[marj:abc]-->a<!--[/marj:abc]--> two b.", _MINE)
+    synced = _md(
+        "One <!--[marj:abc]-->a<!--[/marj:abc]--> two <!--[marj:abc]-->b<!--[/marj:abc]-->.",
+        _THEIRS,
+        later,
+        _MINE,
+    )
+
+    assert edits.repair_duplicate_ids(synced, "markdown", before) == []

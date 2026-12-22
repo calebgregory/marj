@@ -13,7 +13,7 @@ from pygls import uris
 from pygls.lsp.client import LanguageClient
 
 from marj import doc_plugin_write, host
-from marj.comments import cli, notice, operations, parse
+from marj.comments import cli, model, notice, operations, parse
 from marj.lsp import positions, registry
 
 _WAIT: ty.Final = 10.0
@@ -93,7 +93,7 @@ class _Editor:
             text = text[:start] + new_text + text[end:]
         self.change(uri, text)
 
-    async def start(self, root: Path) -> None:
+    async def start(self, root: Path, initialization_options: ty.Any = None) -> None:
         await self.client.start_io(sys.executable, "-m", "marj", "lsp", env=self.env)
         await self.client.initialize_async(
             types.InitializeParams(
@@ -102,6 +102,7 @@ class _Editor:
                 workspace_folders=[
                     types.WorkspaceFolder(uri=uris.from_fs_path(str(root)) or "", name="root")
                 ],
+                initialization_options=initialization_options,
             )
         )
         self.client.initialized(types.InitializedParams())
@@ -202,10 +203,15 @@ def env(tmp_path) -> ty.Iterator[dict[str, str]]:
         yield environ
 
 
-def _drive(env: dict[str, str], root: Path, scenario: ty.Callable[[_Editor], ty.Awaitable[None]]):
+def _drive(
+    env: dict[str, str],
+    root: Path,
+    scenario: ty.Callable[[_Editor], ty.Awaitable[None]],
+    initialization_options: ty.Any = None,
+):
     async def main() -> None:
         editor = _Editor(env)
-        await editor.start(root)
+        await editor.start(root, initialization_options)
         try:
             await scenario(editor)
         finally:
@@ -1305,3 +1311,113 @@ def test_a_person_s_comment_is_refused_by_a_buffer_holding_other_text(
         assert notes.read_text() == text
 
     _drive(env, tmp_path, scenario)
+
+
+def test_a_comment_is_signed_with_the_identity_the_editor_gave_when_the_order_lists_it(
+    env, tmp_path
+) -> None:
+    Path(env["MARJ_CONFIG"]).write_text(
+        'author = "caleb"\n[identity]\nprefer = ["relay", "config"]\n'
+    )
+    note = tmp_path / "plan.md"
+    note.write_text("Scale the flour.\n")
+    given = {
+        "identity": {
+            "source": "relay",
+            "id": "u123",
+            "name": "Caleb Gregory",
+            "email": "c@example.com",
+        }
+    }
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: bool(editor.threads))
+        answer = await editor.command(
+            "marj.comment",
+            {
+                "uri": uri,
+                "range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 9}},
+                "body": "grams?",
+            },
+        )
+
+        doc = parse.parse(editor.texts[uri], "markdown")
+        comment = doc.comment(answer["id"])
+        relay_key = model.IdentityKey("relay", "u123")
+        assert comment is not None
+        assert (comment.author, comment.who) == ("Caleb Gregory", relay_key)
+        assert [(i.key, i.name, i.email) for i in doc.identities] == [
+            (relay_key, "Caleb Gregory", "c@example.com")
+        ]
+
+    _drive(env, tmp_path, scenario, given)
+
+
+def test_without_relay_in_the_order_a_given_identity_is_kept_but_doesnt_sign(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text("Scale the flour.\n")
+    given = {"identity": {"source": "relay", "id": "u123", "name": "Caleb Gregory"}}
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: bool(editor.threads))
+        answer = await editor.command(
+            "marj.comment",
+            {
+                "uri": uri,
+                "range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 9}},
+                "body": "grams?",
+            },
+        )
+
+        comment = parse.parse(editor.texts[uri], "markdown").comment(answer["id"])
+        assert comment is not None
+        assert (comment.author, comment.who) == ("Caleb Gregory", None)
+        assert (Path(env["MARJ_STATE_DIR"]) / "identities" / "relay.json").exists()
+
+    _drive(env, tmp_path, scenario, given)
+
+
+def test_the_relay_identity_signs_in_a_root_that_lists_it_and_nowhere_else(env, tmp_path) -> None:
+    vault, repo = tmp_path / "vault", tmp_path / "repo"
+    vault.mkdir()
+    repo.mkdir()
+    Path(env["MARJ_CONFIG"]).write_text(
+        f'author = "caleb"\n[[identity.roots]]\npath = "{vault}"\nprefer = ["relay", "config"]\n'
+    )
+    (vault / "plan.md").write_text("Scale the flour.\n")
+    (repo / "notes.md").write_text("Scale the flour.\n")
+    given = {
+        "identity": {
+            "source": "relay",
+            "id": "u123",
+            "name": "Caleb Gregory",
+            "email": "c@example.com",
+        }
+    }
+    signed: dict[str, str] = {}
+
+    async def scenario(editor: _Editor) -> None:
+        for name, note in (("vault", vault / "plan.md"), ("repo", repo / "notes.md")):
+            uri = editor.open(note)
+            await _until(lambda uri=uri: any(t.get("uri") == uri for t in editor.threads))
+            answer = await editor.command(
+                "marj.comment",
+                {
+                    "uri": uri,
+                    "range": {
+                        "start": {"line": 0, "character": 6},
+                        "end": {"line": 0, "character": 9},
+                    },
+                    "body": "grams?",
+                },
+            )
+            comment = parse.parse(editor.texts[uri], "markdown").comment(answer["id"])
+            assert comment is not None
+            signed[name] = comment.author
+            assert (comment.who is not None) == (name == "vault")
+
+    _drive(env, tmp_path, scenario, given)
+
+    assert signed == {"vault": "Caleb Gregory", "repo": "caleb"}

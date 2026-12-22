@@ -80,6 +80,29 @@ class Anchor(ty.NamedTuple):
     closing: tuple[int, int] | None
 
 
+class IdentityKey(ty.NamedTuple):
+    """Who signed, to an identity provider: the provider (`relay`) and its id for them.
+    A record spells it `<source>:<id>`; a source has no `:`."""
+
+    source: str
+    id: str
+
+    def text(self) -> str:
+        return f"{self.source}:{self.id}"
+
+
+# An identity provider's name; `marj.identity` checks a client's against it too.
+SOURCE: ty.Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+
+def identity_key(text: str) -> IdentityKey | None:
+    """The key `text` spells, or None when it isn't one."""
+    source, colon, id_ = text.partition(":")
+    if not colon or not SOURCE.fullmatch(source) or not id_:
+        return None
+    return IdentityKey(source, id_)
+
+
 @dataclasses.dataclass(frozen=True)
 class Comment:
     id: str
@@ -89,6 +112,7 @@ class Comment:
     re: str | None = None
     span: tuple[int, int] | None = None
     by_lemon: bool = False  # `"by": "lemon"`, which `marj comments` writes; else a person's
+    who: IdentityKey | None = None  # its signer's identity record, when they had an id
     offset: int = 0  # where the record's line starts
     extra: dict[str, ty.Any] = dataclasses.field(default_factory=dict)
 
@@ -100,6 +124,39 @@ class Resolution:
     at: str
     offset: int = 0
     extra: dict[str, ty.Any] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass(frozen=True)
+class IdentityRecord:
+    """An identity record: what a file knows of whoever a comment names by `key`, a person or,
+    one day, a lemon. A file may hold several for one key (two people's edits each added one,
+    or a name changed); `Document.identity` gives the one that counts."""
+
+    key: IdentityKey
+    name: str
+    at: str
+    email: str | None = None
+    offset: int = 0
+    extra: dict[str, ty.Any] = dataclasses.field(default_factory=dict)
+
+
+class Signer(ty.NamedTuple):
+    """Who signs a comment being written, when an identity provider knows them by an id:
+    the comment names `key`, and the file gets an identity record for it unless the one it
+    has already says the same."""
+
+    key: IdentityKey
+    name: str
+    email: str | None = None
+
+
+class SkippedRecord(ty.NamedTuple):
+    """A record of a kind, or a version, this marj doesn't know: a later marj wrote it. We
+    keep it as written and leave it out of everything we read."""
+
+    offset: int
+    kind: str | None
+    version: int
 
 
 class Section(ty.NamedTuple):
@@ -128,9 +185,19 @@ class Document:
     section: Section | None
     newline: str
     unclosed_string: int | None = None  # where a Python string the file never closes starts
+    identities: tuple[IdentityRecord, ...] = ()  # every identity record, in file order
+    skipped: tuple[SkippedRecord, ...] = ()
 
     def comment(self, comment_id: str) -> Comment | None:
         return next((c for c in self.comments if c.id == comment_id), None)
+
+    def identity(self, key: IdentityKey) -> IdentityRecord | None:
+        """The identity record for `key` that counts: the latest `at`, and of records with the
+        same `at`, the last in the file."""
+        records_for_key = [p for p in self.identities if p.key == key]
+        return max(
+            records_for_key, key=lambda p: (instant(p.at) or _EARLIEST, p.offset), default=None
+        )
 
     def anchor(self, anchor_id: str) -> Anchor | None:
         return next((a for a in self.anchors if a.id == anchor_id), None)
@@ -155,6 +222,9 @@ def file_kind(path: str) -> FileKind | None:
 
 def newline_of(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
+
+
+_EARLIEST: ty.Final = dt.datetime.min.replace(tzinfo=dt.UTC)
 
 
 def instant(value: str) -> dt.datetime | None:

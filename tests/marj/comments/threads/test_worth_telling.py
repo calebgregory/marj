@@ -1,4 +1,4 @@
-from marj.comments import parse, threads
+from marj.comments import model, parse, threads
 
 
 def _text(*records: str) -> str:
@@ -98,3 +98,72 @@ def test_only_comments_named_new_are_told() -> None:
     result = threads.worth_telling(doc, {"New"}, {"caleb"})
 
     assert [c.id for c in result] == ["New"]
+
+
+def test_a_thread_i_started_under_another_name_is_still_mine_by_my_identity() -> None:
+    # Started in Obsidian, signed with the Relay identity; read in nvim, signed `caleb`.
+    doc = parse.parse(
+        _text(
+            _identity_record("u1", "Caleb Gregory"),
+            _with_identity("Root", "Caleb Gregory", "u1"),
+            _comment("Ans", "peter", re="Root", minute=1),
+        ),
+        "python",
+    )
+
+    result = threads.worth_telling(doc, {"Ans"}, {"caleb", _relay("u1")})
+
+    assert [c.id for c in result] == ["Ans"]
+
+
+def _relay(relay_id: str) -> model.IdentityKey:
+    return model.IdentityKey("relay", relay_id)
+
+
+def _identity_record(relay_id: str, name: str) -> str:
+    return (
+        f'{{"kind": "identity", "key": "relay:{relay_id}", "name": "{name}", '
+        '"at": "2026-12-16T18:00:00Z"}'
+    )
+
+
+def _with_identity(
+    comment_id: str, author: str, relay_id: str, *, re: str | None = None, minute: int = 0
+) -> str:
+    re_field = f', "re": "{re}"' if re else ""
+    return (
+        f'{{"kind": "comment", "id": "{comment_id}"{re_field}, "author": "{author}", '
+        f'"who": "relay:{relay_id}", '
+        f'"at": "2026-12-16T19:{minute:02}:00Z", "body": "b"}}'
+    )
+
+
+def test_another_person_with_my_name_is_told_of_by_their_id() -> None:
+    doc = parse.parse(
+        _text(
+            _identity_record("u1", "Alex"),
+            _identity_record("u2", "Alex"),
+            _with_identity("Root", "Alex", "u1"),
+            _with_identity("Ans", "Alex", "u2", re="Root", minute=1),
+        ),
+        "python",
+    )
+
+    result = threads.worth_telling(doc, {"Ans"}, {"Alex", _relay("u1")})
+
+    assert [c.id for c in result] == ["Ans"]
+
+
+def test_a_thread_i_started_before_a_rename_is_still_mine_by_my_id() -> None:
+    doc = parse.parse(
+        _text(
+            _identity_record("u1", "Alex Old"),
+            _with_identity("Root", "Alex Old", "u1"),
+            _comment("Ans", "peter", re="Root", minute=1),
+        ),
+        "python",
+    )
+
+    result = threads.worth_telling(doc, {"Ans"}, {"Alex New", _relay("u1")})
+
+    assert [c.id for c in result] == ["Ans"]
