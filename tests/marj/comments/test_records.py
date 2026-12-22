@@ -27,8 +27,8 @@ def test_records_of_kinds_and_versions_we_dont_know_are_skipped_not_errors() -> 
 
     assert result.errors == []
     assert result.skipped == (
-        model.SkippedRecord(0, "reaction", 2),
-        model.SkippedRecord(1000, "comment", 3),
+        model.SkippedRecord(0, "reaction", 2, frozenset({"k7q"})),
+        model.SkippedRecord(1000, "comment", 3, frozenset({"k7q"})),
     )
 
 

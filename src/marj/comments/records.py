@@ -114,15 +114,34 @@ def _record(obj: object, offset: int) -> _Record | model.ParseError:
         return _record_error(offset, "a record's `v` is not a version")
     if isinstance(current, record_versions.TooNew):
         kind = obj.get("kind")
-        return model.SkippedRecord(offset, kind if isinstance(kind, str) else None, current.version)
+        return model.SkippedRecord(
+            offset, kind if isinstance(kind, str) else None, current.version, _id_words(obj)
+        )
 
     kind = current.get("kind")
     read_kind = _READERS.get(kind) if isinstance(kind, str) else None
     if read_kind is None:
         if not isinstance(kind, str):
             return _record_error(offset, "a record's `kind` is missing or not a word")
-        return model.SkippedRecord(offset, kind, record_versions.CURRENT)
+        return model.SkippedRecord(offset, kind, record_versions.CURRENT, _id_words(current))
     return read_kind(current, offset)
+
+
+def _id_words(record: record_versions.Raw) -> frozenset[str]:
+    """Every string in `record` but its `kind`, keys aside and however deep, that reads as a
+    comment id."""
+    found: set[str] = set()
+    stack: list[object] = [value for key, value in record.items() if key != "kind"]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            if model.ID.fullmatch(value):
+                found.add(value)
+        elif isinstance(value, dict):
+            stack += value.values()
+        elif isinstance(value, list):
+            stack += value
+    return frozenset(found)
 
 
 def _signed(record: record_versions.Raw, offset: int) -> tuple[str, str] | model.ParseError:

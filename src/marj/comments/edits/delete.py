@@ -6,7 +6,8 @@ It also removes the identity records no remaining comment names, so the file kee
 doesn't need. Another copy of the file may hold a new comment that names one; after a sync
 that comment still says who signed it by its key, and its signer's next comment there writes
 the record again (`_write.signed`). In a file holding records a later marj wrote, which may
-name an identity, identity records stay, and so does the section.
+name an identity, identity records stay, and so does the section; and we refuse to delete a
+comment such a record may name (`SkippedRecord.words`), which would leave it naming nothing.
 """
 
 from .. import model, parse, records
@@ -22,6 +23,11 @@ def delete(text: str, kind: model.FileKind, comment_id: str) -> list[model.Edit]
         raise ValueError(f"no comment {comment_id} in this file")
 
     doomed = _with_replies(doc, comment_id)
+    if any(record.words & doomed for record in doc.skipped):
+        raise ValueError(
+            "a record a later marj wrote may name this comment or a reply below it;"
+            " update marj to delete it"
+        )
     if len(doomed) == len(doc.comments) and not doc.skipped:
         # the last comment: everything goes as `strip` removes it, with its checks, so a
         # section with a line we can't read is refused rather than removed

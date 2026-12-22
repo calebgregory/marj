@@ -236,7 +236,13 @@ Each record names its `kind`:
   later than its own, since a later marj wrote it: it isn't an error, `strip` removes it
   with the section, and no other edit changes it. Deleting the last comment leaves the
   section when it holds such a record, and `migrate` and the repair of shared ids change
-  no id in such a file, since the record may name one.
+  no id in such a file, since the record may name one. For the same reason a new comment's
+  id avoids every id it may use, and deleting a comment such a record may name, or one
+  above it in its thread, is refused. marj reads the ids a record it skips may use from
+  its string values, at any depth, that are whole ids, leaving out its top-level `kind`.
+  So a later kind of record must write each comment id it uses or names as a string value
+  of its own (`"re": "k7q"`), not as an object's key (`{"k7q": 2}`) or inside a longer
+  string, for this marj to protect it.
 
 - A comment without `re` starts a thread, and its anchor has its id. A thread whose anchor
   is gone is an *orphan*.

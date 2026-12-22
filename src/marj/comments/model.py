@@ -152,11 +152,15 @@ class Signer(ty.NamedTuple):
 
 class SkippedRecord(ty.NamedTuple):
     """A record of a kind, or a version, this marj doesn't know: a later marj wrote it. We
-    keep it as written and leave it out of everything we read."""
+    keep it as written and leave it out of everything we read. `words` holds every string value
+    in it, but its `kind`, that is a whole id, since we can't tell which of its fields name
+    comments: its own id, the comment it answers, and so on. A later kind must write the ids it
+    uses that way (docs/marj.md) for us to protect them."""
 
     offset: int
     kind: str | None
     version: int
+    words: frozenset[str] = frozenset()
 
 
 class Section(ty.NamedTuple):

@@ -28,11 +28,10 @@ def new_id(
     doc: model.Document, *, also_taken: abc.Iterable[str] = (), seed: str | None = None
 ) -> str:
     """Three lowercase letters and digits that no comment or anchor in `doc` uses, nor any
-    of `also_taken`, and that aren't forbidden (`forbidden_ids`). A file that holds every
+    of `also_taken`, nor any a record a later marj wrote may use, and that aren't forbidden (`forbidden_ids`). A file that holds every
     such id gets four characters. With `seed`, the same seed and the same taken ids give
     the same id, so two machines that rename one comment give it one new id."""
-    taken = {c.id.lower() for c in doc.comments} | {m.id.lower() for m in doc.markers}
-    taken |= {i.lower() for i in also_taken}
+    taken = taken_ids(doc) | {i.lower() for i in also_taken}
     choose = random.Random(seed).choice if seed is not None else random.SystemRandom().choice
 
     def free(candidate: str) -> bool:
@@ -113,9 +112,18 @@ def writable(text: str, kind: model.FileKind) -> model.Document:
     return parse.parse(text, kind)
 
 
+def taken_ids(doc: model.Document) -> set[str]:
+    """The ids `doc` uses, lowercased: its comments' and anchors', and any a record a later
+    marj wrote may use (`SkippedRecord.words`)."""
+    return (
+        {c.id.lower() for c in doc.comments}
+        | {m.id.lower() for m in doc.markers}
+        | {word.lower() for record in doc.skipped for word in record.words}
+    )
+
+
 def check_id_free(doc: model.Document, comment_id: str) -> None:
-    taken = {c.id.lower() for c in doc.comments} | {m.id.lower() for m in doc.markers}
-    if comment_id.lower() in taken:
+    if comment_id.lower() in taken_ids(doc):
         raise ValueError(f"id {comment_id} is already used in this file")
 
 
