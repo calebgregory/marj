@@ -81,3 +81,93 @@ def test_whether_editors_save_after_a_comment_comes_from_marjs_config(
 
     assert loaded == config.Config(autosave_on_comment=autosave_on_comment)
     assert ("autosave_on_comment in" in capsys.readouterr().err) == warned
+
+
+@pytest.mark.parametrize(
+    ("toml", "prefer", "warned"),
+    [
+        ("", ("config", "system"), False),
+        (
+            '[identity]\nprefer = ["relay", "config", "system"]\n',
+            ("relay", "config", "system"),
+            False,
+        ),
+        ("[identity]\nprefer = 3\n", ("config", "system"), True),
+        ('[identity]\nprefer = ["relay", ""]\n', ("config", "system"), True),
+    ],
+)
+def test_the_identity_order_comes_from_marjs_config(
+    tmp_path, monkeypatch, capsys, toml, prefer, warned
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(toml)
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    result = config.load()
+
+    assert result.identity_prefer == prefer
+    assert ("must be a list of names" in capsys.readouterr().err) is warned
+
+
+def test_identity_roots_come_from_marjs_config_and_bad_entries_are_left_out(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[[identity.roots]]\n"
+        f'path = "{tmp_path / "notes"}"\n'
+        'prefer = ["relay", "config"]\n'
+        "[[identity.roots]]\n"
+        'prefer = ["relay"]\n'
+    )
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    result = config.load()
+
+    assert result.identity_roots == (
+        config.IdentityRoot((tmp_path / "notes").resolve(), ("relay", "config")),
+    )
+    assert "needs a path and a prefer list" in capsys.readouterr().err
+
+
+def test_the_most_specific_root_holding_a_file_gives_its_identity_order(tmp_path) -> None:
+    notes, private = tmp_path / "notes", tmp_path / "notes" / "private"
+    settings = config.Config(
+        identity_prefer=("config", "system"),
+        identity_roots=(
+            config.IdentityRoot(notes.resolve(), ("relay", "config")),
+            config.IdentityRoot(private.resolve(), ("system",)),
+        ),
+    )
+
+    in_notes = config.identity_prefer_for(settings, notes / "plan.md")
+    in_private = config.identity_prefer_for(settings, private / "diary.md")
+    elsewhere = config.identity_prefer_for(settings, tmp_path / "repo" / "code.py")
+
+    assert in_notes == ("relay", "config")
+    assert in_private == ("system",)
+    assert elsewhere == ("config", "system")
+
+
+@pytest.mark.parametrize("bad", ["notes", "./notes", "~nosuchuser-marj-test/notes"])
+def test_an_identity_root_that_isnt_absolute_is_left_out_and_its_siblings_kept(
+    tmp_path, monkeypatch, capsys, bad
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[[identity.roots]]\n"
+        f'path = "{bad}"\n'
+        'prefer = ["relay"]\n'
+        "[[identity.roots]]\n"
+        f'path = "{tmp_path / "vault"}"\n'
+        'prefer = ["relay", "config"]\n'
+    )
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+    monkeypatch.chdir(tmp_path)
+
+    result = config.load()
+
+    assert result.identity_roots == (
+        config.IdentityRoot((tmp_path / "vault").resolve(), ("relay", "config")),
+    )
+    assert "must be absolute" in capsys.readouterr().err

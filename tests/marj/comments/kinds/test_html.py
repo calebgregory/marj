@@ -199,7 +199,8 @@ def test_the_threads_section_goes_after_the_closing_html_tag() -> None:
         "We drop the", "We <!--[marj:k7q]-->drop the<!--[/marj:k7q]-->"
     )
     assert commented[doc.section.start :] == (
-        '<!--[marj:threads]\n{"id": "k7q", "author": "a", "at": "2026-12-18T10:00:00Z",'
+        '<!--[marj:threads]\n{"kind": "comment", "id": "k7q", "author": "a",'
+        ' "at": "2026-12-18T10:00:00Z",'
         ' "body": "b"}\n-->'
     )
     assert [c.id for c in doc.comments] == ["k7q"]
@@ -469,7 +470,7 @@ def test_a_page_ending_at_its_closing_tag_gains_no_text_after_it() -> None:
 
     assert commented == (
         f"<!--[marj:k7q]-->{page}<!--[marj:threads]\n"
-        f'{{"id": "k7q", "author": "a", "at": "{_AT}", "body": "b"}}\n-->'
+        f'{{"kind": "comment", "id": "k7q", "author": "a", "at": "{_AT}", "body": "b"}}\n-->'
     )
     assert _rendered(commented) == _rendered(page)
     assert edits.strip(commented, "html") == page

@@ -334,3 +334,14 @@ def test_empty_lines_a_formatter_added_above_the_section_go_with_it(ending: str)
     result = edits.strip(formatted, "python")
 
     assert result == original
+
+
+def test_a_record_a_later_marj_wrote_goes_with_the_section() -> None:
+    text = (
+        "<!--[marj:k7q]-->One<!--[/marj:k7q]-->\n\n<!-- [marj:threads]\n"
+        f'{{"kind": "comment", "id": "k7q", "author": "a", "at": "{_AT}", "body": "b"}}\n'
+        '{"kind": "reaction", "on": "k7q"}\n'
+        "-->\n"
+    )
+
+    assert edits.strip(text, "markdown") == "One\n"

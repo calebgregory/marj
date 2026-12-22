@@ -3,10 +3,10 @@ import textwrap
 
 import pytest
 
-from marj.comments import edits, parse
+from marj.comments import edits, model, parse
 
 _AT = "2026-11-19T19:40:00Z"
-_RECORD = f'{{"id": "SleepRib", "author": "caleb.gregory", "at": "{_AT}", "body": "why?"}}'
+_RECORD = f'{{"kind": "comment", "id": "SleepRib", "author": "caleb.gregory", "at": "{_AT}", "body": "why?"}}'
 _BACKTICK = chr(0x60)
 
 
@@ -239,7 +239,9 @@ def test_markdown_markers_are_written_with_the_marj_key_and_no_spaces(
         comment_id="k7q",
     )
 
-    record = '{"id": "k7q", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
+    record = (
+        '{"kind": "comment", "id": "k7q", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
+    )
     assert edits.apply(text, result.edits) == f"{expected}\n<!-- [marj:threads]\n{record}\n-->\n"
 
 
@@ -248,7 +250,9 @@ def test_python_markers_and_the_threads_header_are_written_with_the_marj_key() -
 
     result = edits.add_comment(text, "python", 0, 5, author="a", body="b", at=_AT, comment_id="k7q")
 
-    record = '{"id": "k7q", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
+    record = (
+        '{"kind": "comment", "id": "k7q", "author": "a", "at": "2026-11-19T19:40:00Z", "body": "b"}'
+    )
     assert edits.apply(text, result.edits) == (
         f"# [marj:k7q]\nx = 1\n# [/marj:k7q]\n\n# [marj:threads]\n# {record}\n"
     )
@@ -396,3 +400,40 @@ def test_a_one_line_code_span_with_three_backticks_is_not_a_fence() -> None:
     )
 
     assert edits.strip(edits.apply(text, result.edits), "markdown") == text
+
+
+_ALEX = model.Signer(model.IdentityKey("relay", "u1"), "Alex", "alex@example.com")
+
+
+def _signed_comment(text: str, signer: model.Signer, at: str) -> str:
+    return edits.apply(
+        text,
+        edits.add_comment(
+            text, "markdown", 0, 3, author=signer.name, body="q", at=at, signer=signer
+        ).edits,
+    )
+
+
+def test_a_signed_comment_names_its_identity_and_the_file_gets_its_record_once() -> None:
+    once = _signed_comment("One two.\n", _ALEX, "2026-12-22T10:00:00Z")
+    twice = _signed_comment(once, _ALEX, "2026-12-22T10:01:00Z")
+
+    doc = parse.parse(twice, "markdown")
+    assert [c.who for c in doc.comments] == [_ALEX.key, _ALEX.key]
+    assert [(i.key, i.name, i.email) for i in doc.identities] == [
+        (_ALEX.key, "Alex", "alex@example.com")
+    ]
+    assert doc.errors == ()
+    assert twice.count('"kind": "identity"') == 1
+
+
+def test_an_identity_whose_name_changed_gets_a_new_record_that_counts() -> None:
+    before = _signed_comment("One two.\n", _ALEX, "2026-12-22T10:00:00Z")
+    renamed = _ALEX._replace(name="Alex B")
+
+    after = _signed_comment(before, renamed, "2026-12-22T10:01:00Z")
+
+    doc = parse.parse(after, "markdown")
+    assert len(doc.identities) == 2
+    assert doc.identity(_ALEX.key) == doc.identities[1]
+    assert doc.identities[1].name == "Alex B"
