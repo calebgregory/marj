@@ -39,12 +39,17 @@ Under `C-c ;` (`marj-command-map`), in a buffer and in the thread panel:
 | `t` | `marj-show-thread` | move to the thread here in the panel |
 | `u` | `marj-toggle-unread` | show only threads with unread comments |
 | `n`, `N` | `marj-next-unread`, `marj-previous-unread` | in the panel, the next unread comment, which reads it; in the file, the next thread with one. `n` and `N` repeat under `repeat-mode` |
-| `w` | `marj-toggle-autosave` | save the file after each comment, so the lemon hears of it at once |
+| `w` | `marj-toggle-autosave` | turn saving the file after each comment on or off, in every buffer until you quit emacs |
 | `h` | `marj-toggle-markers` | show the hidden markers |
 | `d` | `marj-list-drafts` | the comments the server never confirmed |
 
 Setting `marj-reply-to` to `cursor` swaps what `c` and `C` answer in the panel. Left nil, it follows
 `reply_to` in marj's `config.toml`, which every editor shares.
+
+`marj-autosave` says whether to save the file once a comment, reply, resolve, delete or move is
+confirmed, so the lemon hears of it at once: `t` saves it, and nil leaves a batch of comments to go
+out on one save. Left at `config`, its default, it follows `autosave_on_comment` in marj's
+`config.toml`, which is off unless you turn it on.
 
 The panel shows a thread as a flat list of comments until one has several replies. Each of those
 starts a branch, with lines beside it that start at the comment they answer (`├`, `│`, `└`). A reply about part of a comment starts with

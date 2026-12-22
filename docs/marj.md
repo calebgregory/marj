@@ -348,8 +348,8 @@ buffer on every change, so it sees what you type before you save. It sends:
   reply to the conversation there could answer without starting a branch: those at or below
   it that have no reply, newest first, passing over a resolved exchange below an open
   comment. `config` holds the settings from marj's config that
-  clients follow, unless their own settings say otherwise: `{reply_to}`, `branch` or
-  `cursor` ([README](../README.md#configuring)).
+  clients follow, unless their own settings say otherwise: `{reply_to, autosave_on_comment}`,
+  the first `branch` or `cursor`, the second a boolean ([README](../README.md#configuring)).
 
 Clients write comments through `workspace/executeCommand`, each with one object argument,
 and the server answers with `workspace/applyEdit`:
@@ -420,7 +420,9 @@ require("marj").setup({
   -- "branch" or "cursor": what the comment key answers in the panel, over `reply_to` in
   -- marj's config.toml, which nil follows
   reply_to = nil,
-  autosave = false, -- save the file after each comment
+  -- true or false: whether to save the file after each comment, over `autosave_on_comment`
+  -- in marj's config.toml, which nil follows
+  autosave = nil,
   -- true in a buffer without threads leaves the comment and panel keys to the
   -- buffer's own mappings, such as another comment plugin's in a vault doc
   yield_to = function(buf) return false end,
@@ -476,10 +478,12 @@ server to the buffers already open.
   the panel shows the resolved comments around it while you read it. A reply written
   while the file was closed, which its inbox row lists, is unread when the file opens;
   each one you read drops off the row, and the row is marked read once it lists none.
-- **Saving.** `<leader>cw` turns on saving the file once the server confirms a comment,
-  reply, resolve, delete or move, so a lemon hears of it at once; it is off when nvim
-  starts, so a batch of comments goes out on one `:w`. A failed save is reported and
-  the comment stays in the buffer.
+- **Saving.** The client can save the file once the server confirms a comment, reply,
+  resolve, delete or move, so a lemon hears of it at once. It is off by default, so a batch
+  of comments goes out on one `:w`. `autosave_on_comment = true` in marj's config turns it on
+  for every editor, and `autosave` in `setup`, `true` or `false`, wins over that. `<leader>cw`
+  turns it on or off in every buffer until you quit nvim, whatever the settings say. A failed
+  save is reported and the comment stays in the buffer.
 - **Drafts.** The client saves what you write as you type, in nvim's state
   directory, and deletes it once the server confirms the comment. A refusal, a closed
   window or nvim exiting keeps it, the comment key offers it again on the same file (a

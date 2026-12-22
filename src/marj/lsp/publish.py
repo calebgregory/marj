@@ -75,7 +75,10 @@ def threads_params(
         "version": version,
         "unread": list(unread),  # comments the person hasn't seen, from the file's inbox row
         # what marj's config says of how clients behave; a client's own settings win
-        "config": {"reply_to": settings.reply_to},
+        "config": {
+            "reply_to": settings.reply_to,
+            "autosave_on_comment": settings.autosave_on_comment,
+        },
         "threads": [
             {
                 "anchor": _range(codec, thread.anchor.start, thread.anchor.end)

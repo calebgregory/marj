@@ -21,7 +21,8 @@
 -- on a thread's anchor moves you to it in the panel.  <leader>cx deletes a comment
 -- and its replies, or a whole thread on its anchor; <leader>cm moves a thread to the
 -- selected text; <leader>cw turns on saving the file after each comment, so the lemon
--- hears of it at once (off by default, so a batch of comments goes out on one :w).
+-- hears of it at once, or off again (off by default, so a batch of comments goes out on
+-- one :w; `autosave` sets which it starts as).
 --
 -- A lemon's reply that arrives while you work is announced and marked unread until you
 -- read it in the panel; once nothing in the file is unread, its inbox row is marked read.
@@ -48,8 +49,9 @@ local config = {
   -- cursor's branch, or "cursor", the comment under it; keys.reply_other answers the other.
   -- nil takes `reply_to` from marj's config.toml, which every editor shares.
   reply_to = nil,
-  -- save the file once the server confirms a comment, reply, resolve or delete
-  autosave = false,
+  -- whether to save the file once the server confirms a comment, reply, resolve, delete or
+  -- move.  nil takes `autosave_on_comment` from marj's config.toml, which every editor shares.
+  autosave = nil,
   -- yield_to(buf): true to leave the comment and panel keys to the buffer's own mappings
   -- in a buffer with no threads (a vault doc whose comments are CriticMarkup)
   yield_to = function(_) return false end,
@@ -60,6 +62,14 @@ local shared_reply_to = "branch"
 
 local function reply_to()
   return config.reply_to or shared_reply_to
+end
+
+-- `autosave_on_comment` in marj's config.toml, sent the same way
+local shared_autosave = false
+
+local function autosave()
+  if config.autosave ~= nil then return config.autosave end
+  return shared_autosave
 end
 
 local function notify(message, level)
@@ -123,6 +133,9 @@ end
 
 function M.on_threads(_, params, ctx)
   shared_reply_to = params.config and params.config.reply_to or shared_reply_to
+  if params.config and params.config.autosave_on_comment ~= nil then
+    shared_autosave = params.config.autosave_on_comment
+  end
   local buf = vim.fn.bufnr(vim.uri_to_fname(params.uri))
   if buf == -1 or not vim.api.nvim_buf_is_loaded(buf) then return end
   -- threads for an older version of the buffer would place anchors from text that has
@@ -200,7 +213,7 @@ end
 
 -- Saving after a confirmed change, when turned on: the lemon's watcher reads the file.
 local function save_if_auto(buf)
-  if not config.autosave or not vim.api.nvim_buf_is_loaded(buf) or not vim.bo[buf].modified then return end
+  if not autosave() or not vim.api.nvim_buf_is_loaded(buf) or not vim.bo[buf].modified then return end
   local ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("silent write") end)
   if not ok then
     notify("couldn't save the file, so the lemon won't hear of it until you do: " .. tostring(err),
@@ -652,14 +665,18 @@ function M.setup(opts)
       :format(config.keys.reply_other, taken_by), vim.log.levels.WARN)
   end
   config.yield_to = opts.yield_to or config.yield_to
-  if opts.autosave ~= nil then config.autosave = opts.autosave end
+  if type(opts.autosave) == "boolean" then
+    config.autosave = opts.autosave
+  elseif opts.autosave ~= nil then
+    notify(("autosave is true or false, not %s"):format(vim.inspect(opts.autosave)), vim.log.levels.WARN)
+  end
   if opts.reply_to == "branch" or opts.reply_to == "cursor" then
     config.reply_to = opts.reply_to
   elseif opts.reply_to ~= nil then
     notify(('reply_to is "branch" or "cursor", not %s'):format(vim.inspect(opts.reply_to)), vim.log.levels.WARN)
   end
   vim.keymap.set("n", config.keys.autosave, function()
-    config.autosave = not config.autosave
+    config.autosave = not autosave()
     notify("saving after each comment is " .. (config.autosave and "on" or "off"))
   end, { desc = "marj: save the file after each comment, or stop" })
   vim.api.nvim_create_user_command("MarjDrafts", list_drafts,

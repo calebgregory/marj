@@ -643,6 +643,69 @@ check("reading it in the panel does", not state.has_unread(fbuf))
 vim.api.nvim_set_current_win(vim.fn.bufwinid(fbuf))
 require("marj.panel").close()
 
+-- 27b. saving after each comment: marj's config.toml says, `setup` over it, and the toggle over both.
+-- It comes before anything sets `autosave` or presses the toggle, which outrank the config.
+local function autosave_settings()
+vim.cmd("edit " .. work .. "/autosave.py")
+local asbuf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(asbuf, 0, -1, false, { "a = 1", "b = 2" })
+vim.cmd("write")
+wait(8000, function() return state.get(asbuf) ~= nil end)
+local function config_says(autosave_on_comment)
+  vim.fn.writefile({ 'author = "Caleb Gregory"', "autosave_on_comment = " .. tostring(autosave_on_comment) },
+    vim.env.MARJ_CONFIG)
+  local refreshed = false
+  -- the server sends the threads, and the config with them, before it answers
+  require("marj.send").run(asbuf, "marj.refresh", function() return { uri = vim.uri_from_bufnr(asbuf) } end,
+    function() refreshed = true end)
+  check("the server answers a refresh", wait(5000, function() return refreshed end))
+end
+local comments_made = 0
+-- whether a comment you write now is saved to the file
+local function saves_a_comment()
+  comments_made = comments_made + 1
+  local body = "autosave comment " .. comments_made
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.api.nvim_feedkeys(vim.keycode(" cc" .. body .. "<Esc>:w<CR>"), "x", false)
+  -- the client removes the draft when the server confirms the comment, and saves right after
+  check(body .. " is confirmed", wait(8000, function()
+    return text(asbuf):find(body, 1, true) ~= nil and #drafts.all() == 0
+  end), text(asbuf))
+  vim.wait(100)
+  local saved = not vim.bo[asbuf].modified
+    and table.concat(vim.fn.readfile(work .. "/autosave.py"), "\n"):find(body, 1, true) ~= nil
+  vim.cmd("silent write")
+  return saved
+end
+config_says(false)
+check("a comment isn't saved when config.toml says false", not saves_a_comment())
+config_says(true)
+local notes_before_setup = #notes
+require("marj").setup({})
+check("setup without autosave warns of nothing", #notes == notes_before_setup, vim.list_slice(notes, notes_before_setup + 1))
+check("a comment is saved when config.toml says true", saves_a_comment())
+config_says(false)
+check("and not once config.toml says false again", not saves_a_comment())
+config_says(true)
+vim.api.nvim_feedkeys(" cw", "x", false)
+check("the toggle turns off what config.toml turned on", notes[#notes]:find("is off", 1, true) ~= nil, notes[#notes])
+check("and a comment isn't saved then", not saves_a_comment())
+vim.api.nvim_feedkeys(" cw", "x", false)
+check("the toggle turns it on again", notes[#notes]:find("is on", 1, true) ~= nil and saves_a_comment(), notes[#notes])
+require("marj").setup({ autosave = false })
+check("setup's autosave = false wins over config.toml's true", not saves_a_comment())
+config_says(false)
+require("marj").setup({ autosave = true })
+check("setup's autosave = true wins over config.toml's false", saves_a_comment())
+require("marj").setup({ autosave = "off" })
+check("setup refuses another autosave", notes[#notes]:find("autosave is true or false", 1, true) ~= nil, notes[#notes])
+check("and keeps the one it had", saves_a_comment())
+require("marj").setup({ autosave = false })
+vim.fn.writefile({ 'author = "Caleb Gregory"' }, vim.env.MARJ_CONFIG)
+end
+autosave_settings()
+vim.cmd("buffer " .. fbuf)
+
 -- 28. with saving turned on, a comment saves the file, so the lemon hears of it at once
 vim.api.nvim_feedkeys(vim.keycode(" cw"), "x", false)
 vim.api.nvim_win_set_cursor(0, { 1, 0 })

@@ -98,10 +98,10 @@ def test_the_threads_carry_the_config_that_clients_follow() -> None:
         _FILE,
         doc,
         positions.Codec(_FILE),
-        settings=config.Config(author="Caleb Gregory", reply_to="cursor"),
+        settings=config.Config(author="Caleb Gregory", reply_to="cursor", autosave_on_comment=True),
     )
 
-    assert params["config"] == {"reply_to": "cursor"}
+    assert params["config"] == {"reply_to": "cursor", "autosave_on_comment": True}
 
 
 def test_a_hint_at_the_anchor_gives_the_first_line_and_the_reply_count() -> None:
