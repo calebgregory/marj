@@ -3,6 +3,8 @@
 author = "Caleb Gregory"   # what your own comments are signed with; else your login name
 reply_to = "branch"        # which comment a reply in an editor's thread panel answers: "branch",
                            # the latest in the cursor's branch, or "cursor", the one under it
+autosave_on_comment = false  # whether an editor saves the file after each comment, reply,
+                             # resolve, delete or move
 """
 
 import dataclasses
@@ -20,6 +22,7 @@ ReplyTo = ty.Literal["branch", "cursor"]
 class Config:
     author: str | None = None
     reply_to: ReplyTo = "branch"  # the default for every client; an editor's own setting wins
+    autosave_on_comment: bool = False  # likewise
 
     def signature(self) -> str:
         """The author a comment you write in your editor gets. Set it to the name your Relay
@@ -50,4 +53,8 @@ def load() -> Config:
     if reply_to not in ("branch", "cursor"):
         print(f'Warning: reply_to in {_path()} must be "branch" or "cursor"', file=sys.stderr)
         reply_to = "branch"
-    return Config(author=author, reply_to=reply_to)
+    autosave_on_comment = data.get("autosave_on_comment", False)
+    if not isinstance(autosave_on_comment, bool):
+        print(f"Warning: autosave_on_comment in {_path()} must be true or false", file=sys.stderr)
+        autosave_on_comment = False
+    return Config(author=author, reply_to=reply_to, autosave_on_comment=autosave_on_comment)

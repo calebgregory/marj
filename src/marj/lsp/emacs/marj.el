@@ -39,11 +39,15 @@
 (require 'marj-compose)
 (require 'marj-panel)
 
-(defcustom marj-autosave nil
-  "Non-nil saves the file once the server confirms a comment, reply, resolve,
-delete or move, so the lemon hears of it at once.  Nil leaves a batch of
-comments to go out on one save."
-  :type 'boolean
+(defcustom marj-autosave 'config
+  "Whether to save the file once the server confirms a change of yours.
+That is a comment, reply, resolve, delete or move.  t saves it, so the
+lemon hears of it at once; nil leaves a batch of comments to go out on one
+save.  `config' takes `autosave_on_comment' from marj's config.toml, which
+every editor shares."
+  :type '(choice (const :tag "As marj's config.toml says" config)
+                 (const :tag "Save after each change" t)
+                 (const :tag "Don't save" nil))
   :group 'marj)
 
 (defcustom marj-yield-function #'ignore
@@ -73,6 +77,9 @@ buffer."
 
 (defvar marj--shared-reply-to 'branch
   "`reply_to' in marj's config.toml, as the server last sent it.")
+
+(defvar marj--shared-autosave nil
+  "`autosave_on_comment' in marj's config.toml, as the server last sent it.")
 
 (defvar marj-mode)
 (declare-function evil-visual-state-p "evil-states")
@@ -125,6 +132,9 @@ buffer."
 (defun marj--reply-to ()
   (or marj-reply-to marj--shared-reply-to))
 
+(defun marj--autosave-p ()
+  (if (eq marj-autosave 'config) marj--shared-autosave marj-autosave))
+
 (defun marj--in-panel-p ()
   (derived-mode-p 'marj-panel-mode))
 
@@ -132,8 +142,8 @@ buffer."
   (or (plist-get error :message) (format "%S" error)))
 
 (defun marj--save-if-auto (buffer)
-  "Save BUFFER after a confirmed change, when `marj-autosave' says to."
-  (when (and marj-autosave (buffer-live-p buffer) (buffer-modified-p buffer))
+  "Save BUFFER after a confirmed change, when `marj--autosave-p' says to."
+  (when (and (marj--autosave-p) (buffer-live-p buffer) (buffer-modified-p buffer))
     (condition-case oops
         (with-current-buffer buffer (save-buffer))
       (error (marj--say "couldn't save the file, so the lemon won't hear of it until you do: %s"
@@ -198,6 +208,8 @@ an arrival goes into *Messages*."
 (defun marj--on-threads (params)
   (when-let* ((reply-to (plist-get (plist-get params :config) :reply_to)))
     (setq marj--shared-reply-to (intern reply-to)))
+  (when-let* ((autosave (plist-get (plist-get params :config) :autosave_on_comment)))
+    (setq marj--shared-autosave (eq autosave t))) ; false arrives as `:json-false'
   (let ((buffer (marj--buffer-for-uri (plist-get params :uri))))
     (when buffer
       (with-current-buffer buffer
@@ -585,7 +597,7 @@ Asks which thread when the file has several."
 (defun marj-toggle-autosave ()
   "Save the file after each confirmed comment, or stop."
   (interactive)
-  (setq marj-autosave (not marj-autosave))
+  (setq marj-autosave (not (marj--autosave-p)))
   (marj--say "saving after each comment is %s" (if marj-autosave "on" "off")))
 
 (defun marj-toggle-markers ()

@@ -58,3 +58,26 @@ def test_which_comment_a_reply_answers_comes_from_marjs_config(
 
     assert loaded == config.Config(reply_to=reply_to)
     assert ("reply_to in" in capsys.readouterr().err) == warned
+
+
+@pytest.mark.parametrize(
+    ("toml", "autosave_on_comment", "warned"),
+    [
+        ("autosave_on_comment = true\n", True, False),
+        ("autosave_on_comment = false\n", False, False),
+        ("", False, False),
+        ('autosave_on_comment = "yes"\n', False, True),
+        ("autosave_on_comment = 1\n", False, True),
+    ],
+)
+def test_whether_editors_save_after_a_comment_comes_from_marjs_config(
+    tmp_path, monkeypatch, capsys, toml, autosave_on_comment, warned
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(toml)
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    loaded = config.load()
+
+    assert loaded == config.Config(autosave_on_comment=autosave_on_comment)
+    assert ("autosave_on_comment in" in capsys.readouterr().err) == warned

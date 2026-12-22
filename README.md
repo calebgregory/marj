@@ -28,9 +28,12 @@ marj reads `~/.config/marj/config.toml` (`MARJ_CONFIG` names another file):
 ```toml
 author = "Caleb Gregory"   # what your own comments are signed with; else your login name
 reply_to = "branch"        # what a reply in an editor's thread panel answers (the default)
+autosave_on_comment = false  # whether an editor saves the file after each comment (the default)
 ```
 
 `reply_to = "branch"` answers the latest comment in the cursor's branch, so a back-and-forth stays one conversation, asking which when several branches are open below the cursor, and `"cursor"` answers the comment under the cursor. Each editor has a second key for the other one, and a setting of its own that wins over this one.
+
+`autosave_on_comment = true` has your editor save the file once a comment, reply, resolve, delete or move is confirmed, so a lemon hears of it at once. With `false`, a batch of comments goes out when you save. Each editor has a key that turns this on and off until you quit the editor, and a setting of its own that wins over this one.
 
 ## Using marj with lemonaid
 

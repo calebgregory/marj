@@ -1126,18 +1126,74 @@ Asked which of several, it takes the first."
 
 ;;; Saving after each comment
 
-(ert-deftest marj-test-autosave-saves-after-a-comment ()
-  (marj-test--with-work
-    (marj-test--visit (marj-test--python-file))
-    (marj-test--keys "C-c ; w")
-    (should marj-autosave)
+(defun marj-test--config-says-autosave (value buffer)
+  "Write VALUE, as TOML, for `autosave_on_comment', and have BUFFER's server send it."
+  (with-temp-file (getenv "MARJ_CONFIG")
+    (insert "author = \"Caleb Gregory\"\nautosave_on_comment = " value "\n"))
+  (let ((refreshed nil))
+    ;; the server sends the threads, and the config with them, before it answers
+    (marj-run buffer "marj.refresh" (lambda () (list :uri (buffer-local-value 'marj--uri buffer)))
+              (lambda (&rest _) (setq refreshed t)))
+    (should (marj-test--wait 10 (lambda () refreshed)))))
+
+(defun marj-test--saves-a-comment-p (body)
+  "Whether a comment BODY, written now, is saved to the file."
+  (let ((buffer (current-buffer)))
     (marj-test--goto-line 4)
-    (marj-test--comment "C-c ; c" "saved at once")
-    (should (marj-test--wait 10 (lambda ()
-                                  (with-temp-buffer
-                                    (insert-file-contents (buffer-file-name (other-buffer nil t)))
-                                    nil)
-                                  (and (marj-test--has "saved at once") (not (buffer-modified-p))))))))
+    (marj-test--comment "C-c ; c" body)
+    ;; the client removes the draft when the server confirms the comment, and saves right after
+    (should (marj-test--wait 10 (lambda () (and (marj-test--has body buffer)
+                                                (null (marj-drafts))))))
+    (prog1 (and (not (buffer-modified-p buffer))
+                (with-temp-buffer
+                  (insert-file-contents (buffer-file-name buffer))
+                  (marj-test--has body)))
+      (with-current-buffer buffer (save-buffer)))))
+
+(defmacro marj-test--with-autosave-file (&rest body)
+  "Run BODY in a file's buffer, with `marj-autosave' as it is by default."
+  (declare (indent 0))
+  `(marj-test--with-work
+     (let ((marj-autosave (eval (car (get 'marj-autosave 'standard-value)) t))
+           (marj--shared-autosave nil))
+       (unwind-protect
+           (progn
+             (marj-test--visit (marj-test--python-file))
+             ,@body)
+         (with-temp-file (getenv "MARJ_CONFIG") (insert "author = \"Caleb Gregory\"\n"))))))
+
+(ert-deftest marj-test-marjs-config-says-whether-a-comment-is-saved ()
+  (marj-test--with-autosave-file
+    (should-not (marj-test--saves-a-comment-p "without a setting"))
+    (marj-test--config-says-autosave "true" (current-buffer))
+    (should (marj-test--saves-a-comment-p "config says true"))
+    (marj-test--config-says-autosave "false" (current-buffer))
+    (should-not (marj-test--saves-a-comment-p "config says false"))))
+
+(ert-deftest marj-test-emacss-autosave-wins-over-marjs-config ()
+  (marj-test--with-autosave-file
+    (marj-test--config-says-autosave "true" (current-buffer))
+    (let ((marj-autosave nil))
+      (should-not (marj-test--saves-a-comment-p "emacs says no")))
+    (marj-test--config-says-autosave "false" (current-buffer))
+    (let ((marj-autosave t))
+      (should (marj-test--saves-a-comment-p "emacs says yes")))))
+
+(ert-deftest marj-test-the-toggle-flips-whether-a-comment-is-saved ()
+  (marj-test--with-autosave-file
+    (marj-test--config-says-autosave "true" (current-buffer))
+    (marj-test--keys "C-c ; w")
+    (should (marj-test--said "saving after each comment is off"))
+    (should-not (marj-test--saves-a-comment-p "turned off"))
+    (marj-test--keys "C-c ; w")
+    (should (marj-test--said "saving after each comment is on"))
+    (should (marj-test--saves-a-comment-p "turned on again"))))
+
+(ert-deftest marj-test-the-toggle-turns-on-what-marjs-config-leaves-off ()
+  (marj-test--with-autosave-file
+    (marj-test--keys "C-c ; w")
+    (should (marj-test--said "saving after each comment is on"))
+    (should (marj-test--saves-a-comment-p "turned on"))))
 
 ;;; Moving a thread
 
