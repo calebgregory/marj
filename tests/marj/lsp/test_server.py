@@ -183,6 +183,12 @@ def _plain(params: ty.Any) -> dict[str, ty.Any]:
     return params
 
 
+def _latest_unread(editor: _Editor) -> list[str] | None:
+    """The unread ids in the newest threads the server sent, or None before it sent any: a
+    wait can start before the first arrives."""
+    return editor.threads[-1].get("unread") if editor.threads else None
+
+
 async def _until(condition: ty.Callable[[], bool]) -> None:
     deadline = asyncio.get_running_loop().time() + _WAIT
     while not condition():
@@ -1140,7 +1146,7 @@ def test_a_reply_that_arrives_in_an_open_note_is_sent_unread(env, tmp_path) -> N
 
         editor.change(uri, _talk("p1a"))
 
-        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
 
     _drive(env, tmp_path, scenario)
     from ..conftest import inbox_rows
@@ -1184,7 +1190,7 @@ def test_a_reply_that_arrived_while_the_threads_were_broken_is_sent_unread_once_
 
         editor.change(uri, whole)
 
-        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
 
     _drive(env, tmp_path, scenario)
 
@@ -1221,7 +1227,7 @@ def test_a_reply_another_server_recorded_first_is_still_sent_unread(
 
         notice.arrived(note, parse.parse(_talk("p1a"), "markdown"), {"Caleb Gregory"})
 
-        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
         assert sent_before == []
 
     _drive(env, tmp_path, scenario)
@@ -1256,7 +1262,7 @@ def test_a_new_reply_that_reuses_a_read_reply_s_id_in_an_open_note_is_sent_unrea
         uri = editor.open(note)
         await _until(lambda: _seen(note))
         editor.change(uri, _talk("p1a"))
-        await _until(lambda: editor.threads[-1].get("unread") == ["p1a"])
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
         notice.seen(note, ["p1a"])
         editor.change(uri, later)  # one sync swaps the read reply for a new one with its id
 
