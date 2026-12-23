@@ -1154,13 +1154,17 @@ def test_a_reply_that_arrives_in_an_open_note_is_sent_unread(env, tmp_path) -> N
     assert inbox_rows()[notice.channel(note)]["under"] == ""
 
 
-def test_scan_tells_of_a_reply_written_to_a_file_no_editor_has_open(env, tmp_path) -> None:
+def test_scan_tells_of_a_reply_written_to_a_file_no_editor_has_open(
+    env, tmp_path, monkeypatch
+) -> None:
     note = tmp_path / "plan.md"
     note.write_text(_talk())
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
     uri = uris.from_fs_path(str(note)) or ""
 
     async def scenario(editor: _Editor) -> None:
         await editor.command("marj.scan", {"uri": uri})
+        await _until(lambda: _seen(note))  # the scan answers before it reads the file
         note.write_text(_talk("p1a"))
 
         await editor.command("marj.scan", {"uri": uri})
