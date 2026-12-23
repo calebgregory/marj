@@ -283,6 +283,7 @@ file in one step. A write the model refuses leaves the file as it was and exits 
 
 ```sh
 marj comments list <path> [--unanswered (--self | --me <name>)] [--resolved]
+marj comments list <path | -> --json
 marj comments add <path> --lines <a>[-<b>] [--quote <text>] (--self | --as <name>) <body | ->
 marj comments reply <path> --re <id> [--after <id>] (--self | --as <name>) <body | ->
 marj comments resolve <path> <id> (--self | --as <name>)
@@ -293,6 +294,16 @@ marj comments strip <path>
   resolved branches out unless `--resolved`. With `--unanswered`, it prints only the
   threads with a comment waiting on `--me`, and marks those comments `UNANSWERED`. It
   prints format errors to stderr and exits 1 when there are any.
+- `list --json` prints, for a program that shows comments, the file's text without its
+  markers or threads section, its comments and resolutions as messages (the shape
+  notifications read: `key`, `kind`, `thread`, `author` with the `identity` and `email`
+  its identity record gives, `by_lemon`, `at`, `body`, `resolved`), and beside them each
+  thread's place: its anchor as UTF-8 byte offsets into that text, or null for an orphan,
+  and its comments' keys in tree order with `re`, `span` and depth
+  ([`messages`](../src/marj/comments/messages.py)). It shows no marker or section text
+  even where `strip` would refuse the file. With `-` as the path, it reads lines of
+  `{"path": ..., "text": ...}` from stdin and answers each with one line, so a host that
+  holds a note's text in memory reads many notes with one process.
 - `add` and `reply` print the new comment's id. A body of `-` is read from stdin. The
   comments they write are marked as a lemon's (`"by": "lemon"`).
 - `--self` signs with the signature the calling lemon's own doc waiter counts as its own
