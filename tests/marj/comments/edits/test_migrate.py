@@ -30,12 +30,12 @@ def test_a_markdown_file_is_rewritten_in_todays_markers_ids_and_header() -> None
         f"\n- <wbr><!--[marj:{item}] wbr-->item<!--[/marj:{item}]-->\n"
         "\nAn example: `<!-- [lma:Code] -->`\n"
         "\n<!-- [marj:threads]\n"
-        f'{{"id": "{root}", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "a \\u003e b"}}\n'
-        f'{{"id": "{reply}", "re": "{root}", "author": "d", "at": "2026-12-11T16:12:36Z",'
+        f'{{"kind": "comment", "id": "{root}", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "a \\u003e b"}}\n'
+        f'{{"kind": "comment", "id": "{reply}", "re": "{root}", "author": "d", "at": "2026-12-11T16:12:36Z",'
         ' "body": "y", "by": "lemon"}\n'
-        f'{{"id": "{own}", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "z"}}\n'
-        f'{{"id": "{item}", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "w"}}\n'
-        f'{{"resolves": "{root}", "author": "c", "at": "2026-12-11T16:13:36Z"}}\n'
+        f'{{"kind": "comment", "id": "{own}", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "z"}}\n'
+        f'{{"kind": "comment", "id": "{item}", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "w"}}\n'
+        f'{{"kind": "resolution", "resolves": "{root}", "author": "c", "at": "2026-12-11T16:13:36Z"}}\n'
         "-->\n"
     )
 
@@ -49,9 +49,10 @@ def test_a_python_file_keeps_its_indentation_and_line_endings() -> None:
     migrated = edits.migrate(text, "python")
 
     new_id = migrated.new_by_old["SleepRib"]
+    current_root = _ROOT.replace("{", '{"kind": "comment", ', 1)
     assert migrated.text == (
         f"def f():\r\n    # [marj:{new_id}]\r\n    x = 1\r\n    # [/marj:{new_id}]\r\n"
-        f"\r\n# [marj:threads]\r\n# {_ROOT.replace('SleepRib', new_id)}\r\n"
+        f"\r\n# [marj:threads]\r\n# {current_root.replace('SleepRib', new_id)}\r\n"
     )
 
 
@@ -98,3 +99,47 @@ def test_an_id_shorter_than_three_characters_gets_a_new_one() -> None:
     migrated = edits.migrate(text, "markdown")
 
     assert set(migrated.new_by_old) == {"ab"} and len(migrated.new_by_old["ab"]) == 3
+
+
+def test_a_record_a_later_marj_wrote_is_left_as_written() -> None:
+    later = '{"kind": "comment", "v": 3, "id": "k7q", "author": "c", "at": "2026-12-11T16:11:36Z"}'
+    text = f"<!--[marj:k7q]-->One<!--[/marj:k7q]-->\n\n<!-- [marj:threads]\n{_ROOT.replace('SleepRib', 'k7q')}\n{later}\n-->\n"
+
+    migrated = edits.migrate(text, "markdown")
+
+    assert f"\n{later}\n" in migrated.text
+    assert '{"kind": "comment", "id": "k7q"' in migrated.text
+
+
+def test_ids_dont_change_in_a_file_holding_records_a_later_marj_wrote() -> None:
+    later = '{"kind": "comment", "v": 3, "id": "SleepRib", "author": "c"}'
+    text = (
+        f"<!--[marj:SleepRib]-->One<!--[/marj:SleepRib]-->\n\n<!-- [marj:threads]\n{later}\n-->\n"
+    )
+
+    with pytest.raises(ValueError, match="later marj"):
+        edits.migrate(text, "markdown")
+
+
+def test_only_the_header_is_renamed_not_a_record_that_quotes_it() -> None:
+    later = '{"kind": "poll", "title": "[lma:threads]"}'
+    current = _ROOT.replace("SleepRib", "k7q").replace("{", '{"kind": "comment", ', 1)
+    text = (
+        f"<!--[marj:k7q]-->One<!--[/marj:k7q]-->\n\n<!-- [marj:threads]\n{current}\n{later}\n-->\n"
+    )
+
+    migrated = edits.migrate(text, "markdown")
+
+    assert migrated.text == text
+
+
+def test_a_record_that_names_version_1_is_written_in_version_2_without_it() -> None:
+    old = '{"v": 1, "id": "k7q", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "a"}'
+    text = f"<!--[marj:k7q]-->One<!--[/marj:k7q]-->\n\n<!-- [marj:threads]\n{old}\n-->\n"
+
+    migrated = edits.migrate(text, "markdown")
+
+    assert (
+        '{"kind": "comment", "id": "k7q", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "a"}'
+        in migrated.text
+    )

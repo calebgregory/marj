@@ -452,3 +452,24 @@ def test_an_id_may_start_with_a_digit(comment_id: str) -> None:
     result = parse.parse(text, "markdown")
 
     assert ([a.id for a in result.anchors], result.errors) == ([comment_id], ())
+
+
+def test_a_comment_naming_an_identity_the_file_has_no_record_of_still_reads() -> None:
+    # A sync can bring a comment without the identity record a deletion elsewhere removed;
+    # the comment's `who` still says who signed it.
+    text = (
+        "# [marj:k7q]\nx = 1\n\n# [marj:threads]\n"
+        f'# {{"kind": "comment", "id": "k7q", "author": "a", "who": "relay:u1", "at": "{_AT}", "body": "b"}}\n'
+    )
+
+    doc = parse.parse(text, "python")
+
+    assert doc.errors == ()
+    assert doc.comment("k7q") == model.Comment(
+        id="k7q",
+        author="a",
+        at=_AT,
+        body="b",
+        who=model.IdentityKey("relay", "u1"),
+        offset=doc.comments[0].offset,
+    )

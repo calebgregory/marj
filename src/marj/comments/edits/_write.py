@@ -28,11 +28,10 @@ def new_id(
     doc: model.Document, *, also_taken: abc.Iterable[str] = (), seed: str | None = None
 ) -> str:
     """Three lowercase letters and digits that no comment or anchor in `doc` uses, nor any
-    of `also_taken`, and that aren't forbidden (`forbidden_ids`). A file that holds every
+    of `also_taken`, nor any a record a later marj wrote may use, and that aren't forbidden (`forbidden_ids`). A file that holds every
     such id gets four characters. With `seed`, the same seed and the same taken ids give
     the same id, so two machines that rename one comment give it one new id."""
-    taken = {c.id.lower() for c in doc.comments} | {m.id.lower() for m in doc.markers}
-    taken |= {i.lower() for i in also_taken}
+    taken = taken_ids(doc) | {i.lower() for i in also_taken}
     choose = random.Random(seed).choice if seed is not None else random.SystemRandom().choice
 
     def free(candidate: str) -> bool:
@@ -69,13 +68,42 @@ def append_record(text: str, doc: model.Document, record: abc.Mapping[str, ty.An
 
     A new section starts as its kind spells it (`new_section`), and `strip` removes all of it.
     """
+    return append_records(text, doc, [record])
+
+
+def append_records(
+    text: str, doc: model.Document, records_to_append: abc.Sequence[abc.Mapping[str, ty.Any]]
+) -> model.Edit:
+    """Append `records_to_append`, in order, as one edit; see `append_record`."""
     newline = doc.newline
-    line = encode(record, doc.kind, newline)
+    lines = "".join(encode(record, doc.kind, newline) for record in records_to_append)
     if doc.section is not None:
         at = doc.section.insert_at
         needs_newline = at > 0 and text[at - 1] != "\n"
-        return model.Edit(at, at, (newline if needs_newline else "") + line)
-    return model.Edit(len(text), len(text), kinds.get(doc.kind).new_section(line, newline))
+        return model.Edit(at, at, (newline if needs_newline else "") + lines)
+    return model.Edit(len(text), len(text), kinds.get(doc.kind).new_section(lines, newline))
+
+
+class Signed(ty.NamedTuple):
+    """What signing a comment adds: its `who`, and the identity record to append before it."""
+
+    who: dict[str, str]
+    identity_records: list[dict[str, ty.Any]]
+
+
+def signed(doc: model.Document, signer: model.Signer | None, at: str) -> Signed:
+    """The comment names `signer` by key; the file gets an identity record for them unless the
+    one that counts (`Document.identity`) already gives the same name and email."""
+    if signer is None:
+        return Signed({}, [])
+    known = doc.identity(signer.key)
+    if known is not None and (known.name, known.email) == (signer.name, signer.email):
+        return Signed({"who": signer.key.text()}, [])
+    record: dict[str, ty.Any] = {"kind": "identity", "key": signer.key.text(), "name": signer.name}
+    if signer.email:
+        record["email"] = signer.email
+    record["at"] = at
+    return Signed({"who": signer.key.text()}, [record])
 
 
 def writable(text: str, kind: model.FileKind) -> model.Document:
@@ -84,9 +112,18 @@ def writable(text: str, kind: model.FileKind) -> model.Document:
     return parse.parse(text, kind)
 
 
+def taken_ids(doc: model.Document) -> set[str]:
+    """The ids `doc` uses, lowercased: its comments' and anchors', and any a record a later
+    marj wrote may use (`SkippedRecord.words`)."""
+    return (
+        {c.id.lower() for c in doc.comments}
+        | {m.id.lower() for m in doc.markers}
+        | {word.lower() for record in doc.skipped for word in record.words}
+    )
+
+
 def check_id_free(doc: model.Document, comment_id: str) -> None:
-    taken = {c.id.lower() for c in doc.comments} | {m.id.lower() for m in doc.markers}
-    if comment_id.lower() in taken:
+    if comment_id.lower() in taken_ids(doc):
         raise ValueError(f"id {comment_id} is already used in this file")
 
 

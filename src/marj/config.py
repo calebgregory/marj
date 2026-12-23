@@ -5,10 +5,17 @@ reply_to = "branch"        # which comment a reply in an editor's thread panel a
                            # the latest in the cursor's branch, or "cursor", the one under it
 autosave_on_comment = false  # whether an editor saves the file after each comment, reply,
                              # resolve, delete or move
+
+[identity]
+prefer = ["config", "system"]  # the order marj picks who signs your comments from (see
+                               # `marj.identity`), wherever no root below holds the file
+
+[[identity.roots]]             # an order for the files under one folder; the most
+path = "~/work/notes"          # specific root that holds a file wins
+prefer = ["relay", "config", "system"]
 """
 
 import dataclasses
-import getpass
 import os
 import pathlib
 import sys
@@ -19,15 +26,36 @@ ReplyTo = ty.Literal["branch", "cursor"]
 
 
 @dataclasses.dataclass(frozen=True)
+class IdentityRoot:
+    """An identity order for the files under *path* (resolved)."""
+
+    path: pathlib.Path
+    prefer: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
 class Config:
     author: str | None = None
     reply_to: ReplyTo = "branch"  # the default for every client; an editor's own setting wins
     autosave_on_comment: bool = False  # likewise
+    identity_prefer: tuple[str, ...] = ("config", "system")
+    identity_roots: tuple[IdentityRoot, ...] = ()
 
-    def signature(self) -> str:
-        """The author a comment you write in your editor gets. Set it to the name your Relay
-        comments carry, so a thread names you the same way in code and in a vault."""
-        return self.author or getpass.getuser()
+
+def identity_prefer_for(settings: Config, path: pathlib.Path | None) -> tuple[str, ...]:
+    """The identity order for a comment in *path*: the most specific of *settings*' roots
+    that holds it, else their `identity_prefer`. So an identity that carries an email
+    (Relay's) signs only where its root lists it, and never in, say, a repository that is
+    public."""
+    if path is None:
+        return settings.identity_prefer
+    resolved = path.expanduser().resolve()
+    holding = [
+        r for r in settings.identity_roots if r.path == resolved or r.path in resolved.parents
+    ]
+    if not holding:
+        return settings.identity_prefer
+    return max(holding, key=lambda root: len(root.path.parts)).prefer
 
 
 def _path() -> pathlib.Path:
@@ -57,4 +85,64 @@ def load() -> Config:
     if not isinstance(autosave_on_comment, bool):
         print(f"Warning: autosave_on_comment in {_path()} must be true or false", file=sys.stderr)
         autosave_on_comment = False
-    return Config(author=author, reply_to=reply_to, autosave_on_comment=autosave_on_comment)
+    identity_prefer = _identity_prefer(data.get("identity"))
+    identity_roots = _identity_roots(data.get("identity"))
+    return Config(
+        author=author,
+        reply_to=reply_to,
+        autosave_on_comment=autosave_on_comment,
+        identity_prefer=identity_prefer,
+        identity_roots=identity_roots,
+    )
+
+
+def _identity_prefer(table: object) -> tuple[str, ...]:
+    default = Config().identity_prefer
+    if table is None:
+        return default
+    prefer = table.get("prefer", list(default)) if isinstance(table, dict) else None
+    names = _names(prefer)
+    if names is None:
+        print(f"Warning: [identity] prefer in {_path()} must be a list of names", file=sys.stderr)
+        return default
+    return names
+
+
+def _names(prefer: object) -> tuple[str, ...] | None:
+    if not isinstance(prefer, list) or not all(isinstance(p, str) and p for p in prefer):
+        return None
+    return tuple(prefer)
+
+
+def _identity_roots(table: object) -> tuple[IdentityRoot, ...]:
+    """`[[identity.roots]]`, each `{path, prefer}`, with `path` absolute once `~` is expanded:
+    a relative one would mean whatever folder the editor started in. An entry that isn't
+    one is reported and left out on its own, so the files under it take the order of the
+    next root that holds them, else the top-level one."""
+    roots = table.get("roots", []) if isinstance(table, dict) else []
+    if not isinstance(roots, list):
+        print(f"Warning: [[identity.roots]] in {_path()} must be a list of tables", file=sys.stderr)
+        return ()
+    found: list[IdentityRoot] = []
+    for entry in roots:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        prefer = _names(entry.get("prefer")) if isinstance(entry, dict) else None
+        if not isinstance(path, str) or not path or prefer is None:
+            print(
+                f"Warning: an [[identity.roots]] entry in {_path()} needs a path and a prefer list",
+                file=sys.stderr,
+            )
+            continue
+        try:
+            expanded = pathlib.Path(path).expanduser()
+        except RuntimeError:  # `~someone` for a user this machine doesn't have
+            expanded = None
+        if expanded is None or not expanded.is_absolute():
+            print(
+                f"Warning: [[identity.roots]] path {path!r} in {_path()} must be absolute"
+                " (or start with ~)",
+                file=sys.stderr,
+            )
+            continue
+        found.append(IdentityRoot(expanded.resolve(), prefer))
+    return tuple(found)

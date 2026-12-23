@@ -159,11 +159,11 @@ def f():
   their case. — [code](../src/marj/comments/edits/repair.py)
 - `marj migrate <paths>` rewrites files pith or an earlier marj wrote: every marker in
   today's spelling, every id that isn't three or more lowercase letters and digits
-  replaced by a new one (in its record, the records that name it, and its markers), and
-  the threads header as `[marj:threads]`. It walks directories (but not hidden ones,
-  `node_modules` or `__pycache__`), skips a file an editor holds with unsaved changes,
-  moves unread replies' rows to their new ids, and with `--dry-run` only names the files
-  it would change. Markers inside code stay as written. Ids in inbox rows lemonaid showed
+  replaced by a new one (in its record, the records that name it, and its markers), the
+  threads header as `[marj:threads]`, and every record in today's version. It walks
+  directories (but not hidden ones, `node_modules` or `__pycache__`), skips a file an
+  editor holds with unsaved changes, moves unread replies' rows to their new ids, and with
+  `--dry-run` only names the files it would change. Markers inside code stay as written. Ids in inbox rows lemonaid showed
   before, and in notes that cite a thread, keep the old id.
 
 ## The threads section
@@ -205,11 +205,44 @@ section's; a line ending after its `-->`, which an editor may add on save, is. m
 reads a section in Markdown's spelling in an HTML file. A header inside a tag, a comment
 or a text element is text.
 
+Each record names its `kind`:
+
 | Record | Fields |
 |---|---|
-| Comment | `id`, `author`, `at` (ISO 8601, with a UTC offset of zero), `body` (Markdown), and `"by": "lemon"` on a comment `marj comments` wrote; a comment without it is a person's |
+| Comment | `"kind": "comment"`, `id`, `author`, `at` (ISO 8601, with a UTC offset of zero), `body` (Markdown), and `"by": "lemon"` on a comment `marj comments` wrote; a comment without it is a person's. A comment signed with an identity that has an id also has `who`, the identity's key ([README](../README.md#configuring)) |
 | Reply | a comment with `re`, the id of the comment it answers, and optionally `span`: `[start, end]`, a range of characters in that comment's body |
-| Resolution | `resolves`, `author`, `at` |
+| Resolution | `"kind": "resolution"`, `resolves`, `author`, `at`, `"by": "lemon"` on one `marj comments` wrote, and `who` when its signer's identity has an id, as on a comment |
+| Identity | `"kind": "identity"`, `key` (`<source>:<id>`, such as `relay:…`), `name`, `at`, and `email` when the provider gave one: what an identity provider says of whoever a comment's `who` names |
+
+```python
+# {"kind": "identity", "key": "relay:u123", "name": "Sam Lee", "email": "sam@example.com", "at": "2026-11-19T19:40:00Z"}
+# {"kind": "comment", "id": "k7q", "author": "Sam Lee", "who": "relay:u123", "at": "2026-11-19T19:40:00Z", "body": "why not `yield_results`?"}
+```
+
+- marj writes an identity record before the first comment that names it, and again
+  whenever the file has none for its key or the one it has gives another name or email. Of
+  several records for one key, the one with the latest `at` counts. Deleting a comment
+  also removes the identity records no remaining comment or resolution names, except in a
+  file holding records a later marj wrote (below), which may name one. Another copy of the
+  file may hold a new comment that names one, so a `who` with no identity record isn't an
+  error: the key still says who signed, and the signer's next comment writes the record
+  again.
+- Records have versions ([`record_versions`](../src/marj/comments/record_versions.py)). A
+  record names its version in `v`, except in version 2, today's: a record with no `v` is
+  version 2 when it has a `kind`, and version 1, which an earlier marj wrote, when it
+  doesn't; version 1 tells a resolution from a comment by `resolves`. marj reads every
+  record in today's version, through one step per version, and `marj migrate` rewrites
+  older ones in it. It skips a record whose kind it doesn't know, or whose version is
+  later than its own, since a later marj wrote it: it isn't an error, `strip` removes it
+  with the section, and no other edit changes it. Deleting the last comment leaves the
+  section when it holds such a record, and `migrate` and the repair of shared ids change
+  no id in such a file, since the record may name one. For the same reason a new comment's
+  id avoids every id it may use, and deleting a comment such a record may name, or one
+  above it in its thread, is refused. marj reads the ids a record it skips may use from
+  its string values, at any depth, that are whole ids, leaving out its top-level `kind`.
+  So a later kind of record must write each comment id it uses or names as a string value
+  of its own (`"re": "k7q"`), not as an object's key (`{"k7q": 2}`) or inside a longer
+  string, for this marj to protect it.
 
 - A comment without `re` starts a thread, and its anchor has its id. A thread whose anchor
   is gone is an *orphan*.
@@ -293,8 +326,10 @@ marj comments strip <path>
   a thread you started or wrote in: `marj:|<path>`, named like a lemon's. marj keeps the
   comments it has seen in each file on this machine, by id and time (so a new comment
   that reuses a stripped one's id is new); a comment it hasn't seen is new. The first time marj sees a file, its comments are taken as known, so old
-  files tell of nothing. A comment is yours when its `author` is your signature
-  (`author` in marj's config). Your own comments, lemons' replies (your own lemons' have
+  files tell of nothing. A comment is yours when it records an `identity` from a provider
+  you have one from (`[identity] prefer`, and the identities editors gave) and the ids match,
+  so two people with one name stay apart and a rename keeps a thread yours; otherwise, as
+  for comments written before identities, when its `author` is one of your names. Your own comments, lemons' replies (your own lemons' have
   their row already), comments in resolved branches, and threads you never wrote in tell
   of nothing. The editor server checks an open document whenever its comments change,
   and `marj.scan` checks a file no editor has open, for a client that sees files change
@@ -381,9 +416,13 @@ wrote a comment (choose the text again).
 A reply's `quote` is the text its `span` covered when you chose it; the server refuses
 the reply (`moved`) when the comment no longer says that.
 
-These comments are signed with `author` from marj's config ([README](../README.md#configuring)), else your login name. Set it to
-the name your Relay comments carry, so a thread names you the same way in code and in a
-vault.
+These comments are signed with the first identity marj has in the order for the file
+(the most specific `[[identity.roots]]` entry that holds it, else `[identity] prefer`;
+[README](../README.md#configuring)): by default `author` from marj's config, else your login
+name. A client may give an identity when it starts the server, as
+`initializationOptions.identity`, `{source, id, name, email?}` (the Obsidian plugin gives
+`relay`); marj keeps it in its state directory (`identities/<source>.json`) for every editor
+on the machine, and signs with it when the order lists its source.
 
 The server also listens on a socket in marj's state directory (`lsp/<pid>.sock`, with a
 record beside it), through which `marj comments` writes to an unsaved buffer and a

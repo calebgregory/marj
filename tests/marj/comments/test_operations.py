@@ -1,6 +1,6 @@
 import pytest
 
-from marj.comments import edits, operations, parse
+from marj.comments import edits, model, operations, parse
 
 
 @pytest.mark.parametrize(
@@ -108,3 +108,48 @@ def test_a_comment_an_operation_writes_is_marked_as_a_lemon_s(operation) -> None
     written = parse.parse(edits.apply(text, planned), "python").comment(comment_id)
     assert written.by_lemon is True
     assert parse.parse(text, "python").comment("Root").by_lemon is False
+
+
+def test_a_lemon_s_resolution_says_a_lemon_wrote_it() -> None:
+    planned, _ = operations.edits_for(
+        operations.Resolve("SleepRib", "BraveFig (Author)"), _FILE, "python"
+    )
+
+    [resolution] = parse.parse(edits.apply(_FILE, planned), "python").resolutions
+
+    assert resolution.by_lemon is True
+
+
+def test_a_lemon_s_resolution_hasn_t_landed_on_a_person_s_by_the_same_name_and_second() -> None:
+    at = "2026-11-19T20:00:00Z"
+    person_s = edits.resolve(
+        _FILE,
+        "python",
+        "SleepRib",
+        author="BraveFig (Author)",
+        at=at,
+        signer=model.Signer(model.IdentityKey("relay", "u1"), "BraveFig (Author)"),
+    )
+    text = edits.apply(_FILE, [person_s])
+
+    landed = operations.landed(
+        operations.Resolve("SleepRib", "BraveFig (Author)"), text, "python", at=at, comment_id=None
+    )
+
+    assert landed is False
+
+
+def test_a_resolution_lands_only_with_the_identity_it_was_written_with() -> None:
+    at = "2026-11-19T20:00:00Z"
+    alex_1 = model.Signer(model.IdentityKey("relay", "u1"), "Alex")
+    text = edits.apply(
+        _FILE, [edits.resolve(_FILE, "python", "SleepRib", author="Alex", at=at, signer=alex_1)]
+    )
+
+    def landed(who: model.IdentityKey) -> bool:
+        return operations.resolution_landed(
+            text, "python", resolves="SleepRib", author="Alex", at=at, who=who, by_lemon=False
+        )
+
+    assert landed(alex_1.key) is True
+    assert landed(model.IdentityKey("relay", "u2")) is False

@@ -27,7 +27,7 @@ from lsprotocol import types
 from pygls import uris
 from pygls.exceptions import JsonRpcException
 
-from .. import config
+from .. import config, identity
 from ..comments import edits, model, notice, operations, parse
 from . import bridge, documents, editing, positions, publish, sync
 from .documents import CommentsServer, Refused
@@ -52,6 +52,21 @@ _REQUEST_FAILED: ty.Final = -32803
 
 def build() -> CommentsServer:
     server = CommentsServer()
+
+    @server.feature(types.INITIALIZE)
+    def initialize(ls: CommentsServer, params: types.InitializeParams) -> None:
+        """A client may give the person's identity from a provider it knows
+        (`initializationOptions.identity`, `{source, id, name, email?}`), as the Obsidian
+        plugin gives the Relay login: marj remembers it for the whole machine
+        (`marj.identity`). One it can't use is logged and skipped."""
+        options = params.initialization_options
+        given = options.get("identity") if isinstance(options, dict) else None
+        if given is None:
+            return
+        try:
+            identity.remember(identity.from_client(given))
+        except (ValueError, OSError) as error:
+            _LOG.warning("couldn't keep the identity the editor gave: %s", error)
 
     @server.feature(types.INITIALIZED)
     async def initialized(ls: CommentsServer, _: types.InitializedParams) -> None:
@@ -89,19 +104,26 @@ def build() -> CommentsServer:
         """Arguments: `{uri, range, body}`. Anchors a thread on the range."""
         uri, body = _argument(arguments, "uri", str), _argument(arguments, "body", str)
         lsp_range = _argument(arguments, "range", dict)
-        author = config.load().signature()
+        document = documents.open_by_uri(ls, uri)
+        who = identity.signing(config.load(), _path_of(document))
 
         def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
             codec = documents.codec(ls, text)
             start, end = (codec.offset(_position(lsp_range, end)) for end in ("start", "end"))
             added = edits.add_comment(
-                text, kind, start, end, author=author, body=body, comment_id=comment_id
+                text,
+                kind,
+                start,
+                end,
+                author=who.name,
+                signer=who.signer(),
+                body=body,
+                comment_id=comment_id,
             )
             return editing.Change(
                 added.edits, added.comment_id, editing.has_comment(kind, added.comment_id)
             )
 
-        document = documents.open_by_uri(ls, uri)
         return {"id": await editing.apply(ls, document, change, retry=False)}
 
     @server.command(REPLY)
@@ -117,7 +139,8 @@ def build() -> CommentsServer:
         quote = arguments[0].get("quote") if arguments else None
         if quote is not None and (span is None or not isinstance(quote, str)):
             raise Refused("`quote` is a string, and comes with `span`")
-        author = config.load().signature()
+        document = documents.open_by_uri(ls, uri)
+        who = identity.signing(config.load(), _path_of(document))
 
         def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
             parent = parse.parse(text, kind).comment(re_)
@@ -134,22 +157,51 @@ def build() -> CommentsServer:
                     "moved",
                 )
             added = edits.reply(
-                text, kind, re_, author=author, body=body, span=span, comment_id=comment_id
+                text,
+                kind,
+                re_,
+                author=who.name,
+                signer=who.signer(),
+                body=body,
+                span=span,
+                comment_id=comment_id,
             )
             return editing.Change(
                 added.edits, added.comment_id, editing.has_comment(kind, added.comment_id)
             )
 
-        return {"id": await editing.apply(ls, documents.open_by_uri(ls, uri), change)}
+        return {"id": await editing.apply(ls, document, change)}
 
     @server.command(RESOLVE)
     @_refusals_as_errors
     async def resolve(ls: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
         """Arguments: `{uri, id}`."""
         uri, comment_id = _argument(arguments, "uri", str), _argument(arguments, "id", str)
-        operation = operations.Resolve(comment_id, config.load().signature())
-        change = editing.operation_change(operation, edits.now())
-        await editing.apply(ls, documents.open_by_uri(ls, uri), change)
+        document = documents.open_by_uri(ls, uri)
+        who = identity.signing(config.load(), _path_of(document))
+        at = edits.now()
+
+        def change(text: str, kind: model.FileKind, _: str | None) -> editing.Change:
+            # a person's resolution, signed as their comments are; a lemon's comes through
+            # the bridge as an `operations.Resolve`
+            resolved = edits.resolve(
+                text, kind, comment_id, author=who.name, at=at, signer=who.signer()
+            )
+            return editing.Change(
+                [resolved],
+                None,
+                lambda now: operations.resolution_landed(
+                    now,
+                    kind,
+                    resolves=comment_id,
+                    author=who.name,
+                    at=at,
+                    who=who.key(),
+                    by_lemon=False,
+                ),
+            )
+
+        await editing.apply(ls, document, change)
         return {}
 
     @server.command(DELETE)
@@ -384,12 +436,16 @@ def _in_background(
     return running
 
 
-def _mine() -> frozenset[str]:
-    """The names the reader's comments are signed with."""
-    return frozenset({config.load().signature()})
+def _path_of(document: documents.TextDocument) -> pathlib.Path | None:
+    return pathlib.Path(document.path) if document.path else None
 
 
-def _check_disk(path: pathlib.Path, kind: model.FileKind, mine: frozenset[str]) -> None:
+def _mine() -> identity.Mine:
+    """The names and identity keys the reader's comments may carry (`identity.mine`)."""
+    return identity.mine(config.load())
+
+
+def _check_disk(path: pathlib.Path, kind: model.FileKind, mine: identity.Mine) -> None:
     """Check the file on disk for comments that arrived (`notice.arrived`), reading it when
     the check runs, not when it was asked for, so a check queued behind others never takes
     an older text for the file as it is."""

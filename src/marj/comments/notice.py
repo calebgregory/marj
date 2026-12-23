@@ -255,7 +255,9 @@ def _unread(
     )
 
 
-def arrived(path: pathlib.Path, doc: model.Document, mine: abc.Set[str]) -> None:
+def arrived(
+    path: pathlib.Path, doc: model.Document, mine: abc.Set[str | model.IdentityKey]
+) -> None:
     """Record the comments *doc*, a text of *path* (an editor's buffer, or the file),
     holds as seen on this machine. Those that weren't, and that the reader signed *mine*
     should hear of (`threads.worth_telling`), are unread, in a row of their own: no lemon

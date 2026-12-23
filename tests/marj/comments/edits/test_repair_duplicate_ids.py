@@ -1,6 +1,6 @@
 import json
 
-from marj.comments import edits, parse
+from marj.comments import edits, model, parse
 
 _MINE = json.dumps({"id": "abc", "author": "A", "at": "2026-12-11T16:00:00Z", "body": "mine"})
 _THEIRS = json.dumps({"id": "abc", "author": "B", "at": "2026-12-11T16:00:30Z", "body": "theirs"})
@@ -232,3 +232,38 @@ def test_our_anchor_after_theirs_in_the_file_stays_ours() -> None:
     doc = parse.parse(repaired, "markdown")
     new_id = next(c.id for c in doc.comments if c.body == "theirs")
     assert {a.id: repaired[a.start : a.end] for a in doc.anchors} == {"abc": "b", new_id: "a"}
+
+
+def test_ids_stay_shared_in_a_file_holding_records_a_later_marj_wrote() -> None:
+    later = '{"kind": "comment", "v": 3, "id": "x01", "re": "abc", "author": "B"}'
+    before = _md("One <!--[marj:abc]-->a<!--[/marj:abc]--> two b.", _MINE)
+    synced = _md(
+        "One <!--[marj:abc]-->a<!--[/marj:abc]--> two <!--[marj:abc]-->b<!--[/marj:abc]-->.",
+        _THEIRS,
+        later,
+        _MINE,
+    )
+
+    assert edits.repair_duplicate_ids(synced, "markdown", before) == []
+
+
+def test_resolutions_by_two_people_of_one_name_in_one_second_follow_their_own_comments() -> None:
+    at = "2026-12-11T16:01:00Z"
+
+    def resolution(who: str) -> str:
+        return json.dumps(
+            {"kind": "resolution", "resolves": "abc", "author": "Alex", "who": who, "at": at}
+        )
+
+    before = _md("One a two b.", _MINE, resolution("relay:1"))
+    synced = _md("One a two b.", _MINE, resolution("relay:1"), _THEIRS, resolution("relay:2"))
+
+    repaired = _repaired(synced, before)
+
+    doc = parse.parse(repaired, "markdown")
+    theirs = next(c.id for c in doc.comments if c.body == "theirs")
+    assert theirs != "abc"
+    assert {r.who: r.resolves for r in doc.resolutions} == {
+        model.IdentityKey("relay", "1"): "abc",
+        model.IdentityKey("relay", "2"): theirs,
+    }

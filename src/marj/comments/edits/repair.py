@@ -36,8 +36,11 @@ def repair_duplicate_ids(text: str, kind: model.FileKind, before: str) -> list[m
     is whose: `before` has no comment with the id, more than two different comments share
     it, the markers with the id could pair more than one way, or not exactly one anchor
     covers what ours covered. We return no edits unless the result reads with fewer
-    errors than `text`."""
+    errors than `text`, and none for a file holding records a later marj wrote, which may
+    name the id we would change."""
     doc = parse.parse(text, kind)
+    if doc.skipped:
+        return []
     known = parse.parse(before, kind)
     matches = parse.marker_matches(text, kind)
     lines_by_offset = {line.offset: line for line in parse.record_lines(text, kind)}
@@ -109,12 +112,20 @@ def _plan(
 
 
 def _identity(comment: model.Comment) -> tuple[object, ...]:
-    return (comment.author, comment.at, comment.body, comment.re, comment.span)
+    return (
+        comment.author,
+        comment.who,
+        comment.by_lemon,
+        comment.at,
+        comment.body,
+        comment.re,
+        comment.span,
+    )
 
 
 def _stable(comment: model.Comment) -> tuple[object, ...]:
     """What names a comment even after someone edits its body by hand."""
-    return (comment.id, comment.author, comment.at, comment.re)
+    return (comment.id, comment.author, comment.who, comment.by_lemon, comment.at, comment.re)
 
 
 def _instant(comment: model.Comment) -> dt.datetime:
@@ -141,9 +152,17 @@ def _was_known(record: model.Comment | model.Resolution, known: model.Document) 
         if not held:
             return False
         return True if any(_stable(c) == _stable(record) for c in held) else None
-    return any(
-        (r.resolves, r.author, r.at) == (record.resolves, record.author, record.at)
-        for r in known.resolutions
+    return any(_resolution_key(r) == _resolution_key(record) for r in known.resolutions)
+
+
+def _resolution_key(resolution: model.Resolution) -> tuple[object, ...]:
+    """What tells two resolutions apart: two people with one name can resolve in one second."""
+    return (
+        resolution.resolves,
+        resolution.author,
+        resolution.who,
+        resolution.by_lemon,
+        resolution.at,
     )
 
 

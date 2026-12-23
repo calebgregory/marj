@@ -1,0 +1,131 @@
+"""Who writes a comment in an editor: identities from providers, in the order the person's
+config gives for the file's folder (`[[identity.roots]]`), else everywhere (`[identity]
+prefer`, default `["config", "system"]`).
+
+- `config`: the `author` setting.
+- `system`: the login name; always known, so it ends the order whether listed or not.
+- any other source, such as `relay`: an identity a client gave marj (the Obsidian plugin gives
+  the Relay login each time it starts), remembered in marj's state directory for the whole
+  machine, so every editor on it signs the same way. (The command line signs as a lemon,
+  `--as` or `--self`.) It is attribution an editor supplied, not proof of an account: any
+  editor that starts marj may give one, and the latest kept for a source applies.
+
+A comment signed with an identity that has an id names it (`who`) beside its plain `author`,
+and the file holds an identity record for it, so a changed display name breaks nothing;
+`config` and `system` have none.
+"""
+
+import dataclasses
+import getpass
+import json
+import os
+import pathlib
+import tempfile
+import typing as ty
+
+from . import config
+from .comments import model
+
+# A source names a file in the state directory, and comes from a client: keep it to a plain
+# word, so no client can name a path outside the directory.
+_SOURCE: ty.Final = model.SOURCE
+_BUILT_IN: ty.Final = frozenset({"config", "system"})
+
+
+@dataclasses.dataclass(frozen=True)
+class Identity:
+    source: str
+    name: str
+    id: str | None = None
+    email: str | None = None
+
+    def signer(self) -> model.Signer | None:
+        """Who a comment signed with this identity names, or None for one without an id."""
+        if self.id is None:
+            return None
+        return model.Signer(model.IdentityKey(self.source, self.id), self.name, self.email)
+
+    def key(self) -> model.IdentityKey | None:
+        return model.IdentityKey(self.source, self.id) if self.id is not None else None
+
+
+def from_client(raw: object) -> Identity:
+    """An identity a client sent (`{source, id, name, email?}`); ValueError when it isn't one."""
+    if not isinstance(raw, dict):
+        raise ValueError("an identity is an object")
+    source, name, id_ = raw.get("source"), raw.get("name"), raw.get("id")
+    email = raw.get("email")
+    if not isinstance(source, str) or not _SOURCE.fullmatch(source) or source in _BUILT_IN:
+        raise ValueError(f"an identity's source must be a plain lowercase word, not {source!r}")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("an identity needs a name")
+    if not isinstance(id_, str) or not id_:
+        raise ValueError("an identity needs an id")
+    if email is not None and not isinstance(email, str):
+        raise ValueError("an identity's email is a string")
+    return Identity(source=source, name=name.strip(), id=id_, email=email or None)
+
+
+def _directory() -> pathlib.Path:
+    state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
+    return pathlib.Path(state).expanduser() / "identities"
+
+
+def remember(identity: Identity) -> None:
+    """Keep *identity* as its source's, for every editor on this machine, replacing the one
+    before it; written whole or not at all."""
+    directory = _directory()
+    directory.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(dataclasses.asdict(identity))
+    fd, temp = tempfile.mkstemp(dir=directory, prefix=f".{identity.source}.", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(data)
+        os.replace(temp, directory / f"{identity.source}.json")
+    except BaseException:
+        pathlib.Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def remembered(source: str) -> Identity | None:
+    """The identity last given for *source*, or None when none was, or it can't be read."""
+    if not _SOURCE.fullmatch(source) or source in _BUILT_IN:
+        return None
+    try:
+        raw = json.loads((_directory() / f"{source}.json").read_text(encoding="utf-8"))
+        return from_client(raw) if raw.get("source") == source else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _of(source: str, settings: config.Config) -> Identity | None:
+    if source == "config":
+        return Identity("config", settings.author) if settings.author else None
+    if source == "system":
+        return Identity("system", getpass.getuser())
+    return remembered(source)
+
+
+def signing(settings: config.Config, path: pathlib.Path | None = None) -> Identity:
+    """The identity a comment written in an editor in *path* is signed with: the first in the
+    order for that file that marj knows, else the login name."""
+    for source in config.identity_prefer_for(settings, path):
+        if (found := _of(source, settings)) is not None:
+            return found
+    return Identity("system", getpass.getuser())
+
+
+Mine = frozenset[str | model.IdentityKey]
+
+
+def mine(settings: config.Config) -> Mine:
+    """Every name, and every identity key, the person's own comments may carry, whichever
+    identity signed them: a thread started under one is still theirs under another. Names are
+    strings and keys `IdentityKey`s, so a name never passes for a key."""
+    # Every source any order names: recognizing one's own comments isn't scoped, signing is.
+    sources = {*settings.identity_prefer, "config", "system"}
+    sources |= {source for root in settings.identity_roots for source in root.prefer}
+    known = [_of(source, settings) for source in sorted(sources)]
+    names = {each.name for each in known if each is not None}
+    keys = {key for each in known if each is not None and (key := each.key()) is not None}
+    return frozenset(names | keys)
