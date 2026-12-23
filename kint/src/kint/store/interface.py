@@ -1,0 +1,36 @@
+"""What a store offers its callers. A store is a module of functions that take its own
+state first, such as `kint.store.local` with its `LocalStore`, so another store can take its
+place without changing its callers."""
+
+import os
+import typing as ty
+from collections import abc
+
+from ..message import Message, Reader, Reason
+
+StoreState = ty.TypeVar("StoreState", contravariant=True)
+
+
+class Untold(ty.NamedTuple):
+    document: str
+    kind: str
+    key: str
+    reasons: tuple[Reason, ...]
+
+
+class Store(ty.Protocol[StoreState]):
+    """What marj and a host call. A store answers only for the current reader."""
+
+    def get_document_key(self, store: StoreState, path: str | os.PathLike[str]) -> str: ...
+
+    def list_unread(
+        self, store: StoreState, document: str, messages: abc.Sequence[Message], reader: Reader
+    ) -> list[str]: ...
+
+    def mark_as_read(
+        self, store: StoreState, document: str, keys: abc.Iterable[str], reader: Reader
+    ) -> None: ...
+
+    def list_untold(self, store: StoreState) -> list[Untold]: ...
+
+    def mark_as_told(self, store: StoreState, document: str, keys: abc.Iterable[str]) -> None: ...
