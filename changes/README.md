@@ -20,6 +20,8 @@ The first line names the kind of release the change needs, and the rest is the e
 - `# Minor`: a new feature or a significant change.
 - `# Major`: a breaking change.
 
+While marj is on 0.x, a beta, a breaking change takes `# Minor` instead, and its bullet starts with "Breaking:" in bold, since nothing else in the release notes shows it. `# Major` is for 1.0 and later.
+
 Group bullets under `#### Added`, `#### Changed`, `#### Deprecated`, `#### Removed`, `#### Fixed` or `#### Security`. Write each bullet as one or two sentences: what changed, and the one thing a reader would otherwise find surprising.
 
 A PR never adds a version to `pyproject.toml` (marj takes its version from the release tag) or edits a change file already on main. The `changes` workflow checks this.

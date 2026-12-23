@@ -122,6 +122,8 @@ class Resolution:
     resolves: str
     author: str
     at: str
+    by_lemon: bool = False  # `"by": "lemon"`, which `marj comments` writes; else a person's
+    who: IdentityKey | None = None  # its signer's identity record, when they had an id
     offset: int = 0
     extra: dict[str, ty.Any] = dataclasses.field(default_factory=dict)
 

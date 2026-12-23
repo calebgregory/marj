@@ -239,3 +239,12 @@ def test_a_comment_no_later_record_names_is_still_deleted_beside_one() -> None:
     after = edits.apply(text, edits.delete(text, "python", "Root"))
 
     assert [c.id for c in parse.parse(after, "python").comments] == ["Other"]
+
+
+def test_an_identity_a_remaining_resolution_names_is_kept() -> None:
+    text = _alex_s_thread_and_another()
+    text = edits.apply(text, [edits.resolve(text, "python", "Other", author="Alex", signer=_ALEX)])
+
+    after = edits.apply(text, edits.delete(text, "python", "Root"))
+
+    assert [i.key for i in parse.parse(after, "python").identities] == [_ALEX.key]

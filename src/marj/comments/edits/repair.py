@@ -112,12 +112,20 @@ def _plan(
 
 
 def _identity(comment: model.Comment) -> tuple[object, ...]:
-    return (comment.author, comment.at, comment.body, comment.re, comment.span)
+    return (
+        comment.author,
+        comment.who,
+        comment.by_lemon,
+        comment.at,
+        comment.body,
+        comment.re,
+        comment.span,
+    )
 
 
 def _stable(comment: model.Comment) -> tuple[object, ...]:
     """What names a comment even after someone edits its body by hand."""
-    return (comment.id, comment.author, comment.at, comment.re)
+    return (comment.id, comment.author, comment.who, comment.by_lemon, comment.at, comment.re)
 
 
 def _instant(comment: model.Comment) -> dt.datetime:
@@ -144,9 +152,17 @@ def _was_known(record: model.Comment | model.Resolution, known: model.Document) 
         if not held:
             return False
         return True if any(_stable(c) == _stable(record) for c in held) else None
-    return any(
-        (r.resolves, r.author, r.at) == (record.resolves, record.author, record.at)
-        for r in known.resolutions
+    return any(_resolution_key(r) == _resolution_key(record) for r in known.resolutions)
+
+
+def _resolution_key(resolution: model.Resolution) -> tuple[object, ...]:
+    """What tells two resolutions apart: two people with one name can resolve in one second."""
+    return (
+        resolution.resolves,
+        resolution.author,
+        resolution.who,
+        resolution.by_lemon,
+        resolution.at,
     )
 
 

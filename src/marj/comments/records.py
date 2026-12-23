@@ -75,7 +75,7 @@ def read(lines: abc.Iterable[RecordLine]) -> Read:
 _COMMENT_FIELDS: ty.Final = frozenset(
     {"kind", "id", "author", "at", "body", "re", "span", "by", "who"}
 )
-_RESOLUTION_FIELDS: ty.Final = frozenset({"kind", "resolves", "author", "at"})
+_RESOLUTION_FIELDS: ty.Final = frozenset({"kind", "resolves", "author", "at", "by", "who"})
 _IDENTITY_FIELDS: ty.Final = frozenset({"kind", "key", "name", "email", "at"})
 
 
@@ -162,10 +162,18 @@ def _resolution(record: record_versions.Raw, offset: int) -> model.Resolution | 
         return _record_error(offset, "a record has both `id` and `resolves`")
     if not isinstance(record.get("resolves"), str):
         return _record_error(offset, "a resolution's `resolves` is not an id")
+    who = record.get("who")
+    who_key = model.identity_key(who) if isinstance(who, str) else None
+    if who is not None and who_key is None:
+        return _record_error(
+            offset, f"a resolution of {record['resolves']} has a `who` that isn't `<source>:<id>`"
+        )
     return model.Resolution(
         resolves=record["resolves"],
         author=signed[0],
         at=signed[1],
+        by_lemon=record.get("by") == "lemon",
+        who=who_key,
         offset=offset,
         extra={k: v for k, v in record.items() if k not in _RESOLUTION_FIELDS},
     )
