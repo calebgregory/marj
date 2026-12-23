@@ -23,6 +23,24 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv run --with pytest-github-actions-annotate-failures pytest -q -rs -n auto
 
+  # kint, marj's notification store, is a project of its own in kint/.
+  kint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    defaults:
+      run:
+        working-directory: kint
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv run --with pytest-github-actions-annotate-failures pytest -q -rs
+
   # The nvim and emacs client tests skip without nvim 0.12 and emacs 30, and the emacs evil
   # tests without evil, so this job installs all three and fails if any test skipped.
   editor-clients:

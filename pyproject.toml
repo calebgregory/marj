@@ -41,6 +41,10 @@ raw-options = { fallback_version = "0.0.0" }
 [tool.hatch.build.targets.wheel]
 packages = ["src/marj"]
 
+# kint, beside marj, is a project of its own with its own tests.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.ruff]
 line-length = 100
 src = ["src"]
