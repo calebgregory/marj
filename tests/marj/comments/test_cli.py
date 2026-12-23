@@ -1,5 +1,6 @@
 import argparse
 import io
+import json
 import os
 import subprocess
 import sys
@@ -640,3 +641,46 @@ def test_migrate_moves_a_reply_s_unread_row_to_its_new_id(tmp_path) -> None:
 def test_migrate_refuses_a_path_that_doesn_t_exist(tmp_path, capsys) -> None:
     assert _run_migrate(str(tmp_path / "missing")) == 2
     assert "no such file or directory" in capsys.readouterr().err
+
+
+def test_list_json_reads_notes_from_stdin_and_answers_each(capsys) -> None:
+    note = "One <!--[marj:k7q]-->two<!--[/marj:k7q]-->.\n\n<!-- [marj:threads]\n" + (
+        '{"kind": "comment", "id": "k7q", "author": "Sam", "at": "2026-12-22T10:00:00Z", "body": "?"}\n-->\n'
+    )
+    lines = [
+        json.dumps({"path": "plan.md", "text": note}),
+        json.dumps({"path": "plan.txt", "text": "x"}),
+        "not json",
+    ]
+
+    exit_code = _run("list", "-", "--json", stdin="\n".join(lines) + "\n")
+
+    answers = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert exit_code == 0
+    assert answers[0]["path"] == "plan.md"
+    assert answers[0]["text"] == "One two.\n"
+    assert [m["key"] for m in answers[0]["messages"]] == ["k7q@2026-12-22T10:00:00Z"]
+    assert answers[1] == {"path": "plan.txt", "error": "not a Python, Markdown or HTML file"}
+    assert answers[2]["path"] is None and "not a request" in answers[2]["error"]
+
+
+def test_every_stdin_line_gets_an_answer_and_a_bad_one_doesn_t_stop_the_next(capsys) -> None:
+    note = json.dumps({"path": "plan.md", "text": "One.\n"})
+    lone_surrogate = '{"path": "plan.md", "text": "\\ud800"}'
+
+    exit_code = _run("list", "-", "--json", stdin="\n".join([lone_surrogate, "", note]) + "\n")
+
+    answers = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert exit_code == 0
+    assert [("error" in answer) for answer in answers] == [True, True, False]
+    assert answers[2]["text"] == "One.\n"
+
+
+def test_a_path_that_isn_t_a_string_is_answered_as_null(capsys) -> None:
+    requests = ['{"path": 1e999, "text": "hi"}', '{"path": {"a": [1]}, "text": "hi"}']
+
+    _run("list", "-", "--json", stdin="\n".join(requests) + "\n")
+
+    lines = capsys.readouterr().out.splitlines()
+    assert [json.loads(line)["path"] for line in lines] == [None, None]
+    assert not any("Infinity" in line for line in lines)

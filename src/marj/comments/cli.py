@@ -9,6 +9,7 @@ writes sends its change to that server, which applies it to the buffer, and `lis
 the buffer. Otherwise the command reads and writes the file.
 
     marj comments list <path> [--unanswered --me <name>] [--resolved]
+    marj comments list <path | -> --json
     marj comments add <path> --lines <a>[-<b>] --as <name> <body | ->
     marj comments reply <path> --re <id> --as <name> <body | ->
     marj comments resolve <path> <id> --as <name>
@@ -19,8 +20,10 @@ the buffer. Otherwise the command reads and writes the file.
 
 import argparse
 import functools
+import json
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 import typing as ty
@@ -28,7 +31,7 @@ from collections import abc
 
 from .. import file, host, location, signature
 from ..lsp import registry
-from . import edits, listing, model, notice, operations, parse
+from . import edits, listing, messages, model, notice, operations, parse
 
 _ATTEMPTS: ty.Final = 3
 _T = ty.TypeVar("_T")
@@ -115,6 +118,9 @@ def _body(given: str) -> str:
 def _list(a: argparse.Namespace) -> int:
     unsaved = [buffer for buffer in _open_buffers(a.target) if buffer.state == "unsaved"]
     text = unsaved[0].text if unsaved else _read(a.target)
+    if a.json:
+        print(json.dumps({"path": str(a.path), **messages.read(text, _kind(a.target))}))
+        return 0
     doc = parse.parse(text, _kind(a.target))
     if a.unanswered and not a.me:
         raise _Refused(
@@ -131,6 +137,42 @@ def _list(a: argparse.Namespace) -> int:
     for error in listing.errors_text(text, doc):
         print(f"{a.path}: {error}", file=sys.stderr)
     return 1 if doc.errors else 0
+
+
+def _list_json_lines() -> int:
+    """`list - --json`: for each line of stdin, `{"path": ..., "text": ...}`, one line of the
+    same JSON `list --json` prints, read from that text, so a host that holds a note's text
+    needn't write it to a file, and one process reads many notes. Every line gets one answer
+    line, in order: one marj can't read gets `{"path": ..., "error": ...}`, and the next
+    line is read as before."""
+    for line in sys.stdin:
+        print(json.dumps(_json_answer(line)), flush=True)
+    return 0
+
+
+def _json_answer(line: str) -> dict[str, ty.Any]:
+    path: str | None = None
+    try:
+        given = json.loads(line)
+        given_path = given.get("path") if isinstance(given, dict) else None
+        text = given.get("text") if isinstance(given, dict) else None
+        # only a string is echoed back: anything else may not even serialize as JSON
+        path = given_path if isinstance(given_path, str) else None
+        if path is None or not isinstance(text, str):
+            return {"path": path, "error": "not a request: give `path` and `text` as strings"}
+        if _SURROGATE.search(text) or _SURROGATE.search(path):
+            return {"path": None, "error": "not a request: the text isn't valid Unicode"}
+        kind = model.file_kind(path)
+        if kind is None:
+            return {"path": path, "error": "not a Python, Markdown or HTML file"}
+        return {"path": path, **messages.read(text, kind)}
+    except (ValueError, RecursionError) as error:
+        return {"path": path, "error": f"not a request: {error}"}
+    except Exception as error:  # one note marj fails on mustn't end the others' answers
+        return {"path": path, "error": f"marj couldn't read it: {type(error).__name__}"}
+
+
+_SURROGATE: ty.Final = re.compile("[\ud800-\udfff]")
 
 
 def _add(a: argparse.Namespace) -> int:
@@ -381,6 +423,11 @@ def setup_migrate_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _run(a: argparse.Namespace) -> ty.NoReturn:
+    if a.comments_func is _list and a.path == pathlib.Path("-"):
+        if not a.json:
+            print("-: reading notes from stdin needs --json", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(_list_json_lines())
     try:
         a.target = a.path.resolve()
         if getattr(a, "use_self", False):
@@ -415,6 +462,12 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     listing_parser.add_argument(
         "--resolved", action="store_true", help="include resolved threads and branches"
+    )
+    listing_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the comments as messages, and the text without them, as JSON; with -"
+        " as the path, read lines of {path, text} from stdin and answer each",
     )
     listing_parser.set_defaults(comments_func=_list)
 
