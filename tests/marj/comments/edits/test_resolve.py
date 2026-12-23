@@ -22,3 +22,24 @@ def test_a_resolution_is_appended_and_resolves_its_branch() -> None:
 def test_resolving_a_comment_that_isn_t_there_is_refused() -> None:
     with pytest.raises(ValueError, match="no comment Gone"):
         edits.resolve("a = 1\n", "python", "Gone", author="a")
+
+
+_ALEX = model.Signer(model.IdentityKey("relay", "u1"), "Alex", "alex@example.com")
+
+
+def test_a_signed_resolution_names_its_identity_and_the_file_gets_its_record() -> None:
+    text = "a = 1\n"
+    text = edits.apply(
+        text,
+        edits.add_comment(text, "python", 0, 0, author="a", body="b", comment_id="Root").edits,
+    )
+
+    resolved = edits.apply(
+        text, [edits.resolve(text, "python", "Root", author="Alex", at=_AT, signer=_ALEX)]
+    )
+
+    doc = parse.parse(resolved, "python")
+    assert doc.resolutions[0].who == _ALEX.key
+    assert doc.resolutions[0].by_lemon is False
+    assert doc.identity(_ALEX.key) is not None
+    assert doc.errors == ()

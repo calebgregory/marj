@@ -1360,6 +1360,39 @@ def test_a_comment_is_signed_with_the_identity_the_editor_gave_when_the_order_li
     _drive(env, tmp_path, scenario, given)
 
 
+def test_a_resolution_in_the_editor_is_signed_with_the_identity_and_isn_t_a_lemon_s(
+    env, tmp_path
+) -> None:
+    Path(env["MARJ_CONFIG"]).write_text(
+        'author = "caleb"\n[identity]\nprefer = ["relay", "config"]\n'
+    )
+    note = tmp_path / "plan.md"
+    note.write_text("Scale the flour.\n")
+    given = {"identity": {"source": "relay", "id": "u123", "name": "Caleb Gregory"}}
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: bool(editor.threads))
+        answer = await editor.command(
+            "marj.comment",
+            {
+                "uri": uri,
+                "range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 9}},
+                "body": "grams?",
+            },
+        )
+        await editor.command("marj.resolve", {"uri": uri, "id": answer["id"]})
+
+        [resolution] = parse.parse(editor.texts[uri], "markdown").resolutions
+        assert (resolution.author, resolution.who, resolution.by_lemon) == (
+            "Caleb Gregory",
+            model.IdentityKey("relay", "u123"),
+            False,
+        )
+
+    _drive(env, tmp_path, scenario, given)
+
+
 def test_without_relay_in_the_order_a_given_identity_is_kept_but_doesnt_sign(env, tmp_path) -> None:
     note = tmp_path / "plan.md"
     note.write_text("Scale the flour.\n")

@@ -119,9 +119,9 @@ def _check_same_records(
         (renamed(c.id), renamed(c.re), c.author, c.who, c.at, c.body) for c in before.comments
     ]
     found = [(c.id, c.re, c.author, c.who, c.at, c.body) for c in after.comments]
-    resolutions_kept = [(renamed(r.resolves), r.author, r.at) for r in before.resolutions] == [
-        (r.resolves, r.author, r.at) for r in after.resolutions
-    ]
+    resolutions_kept = [
+        (renamed(r.resolves), r.author, r.by_lemon, r.who, r.at) for r in before.resolutions
+    ] == [(r.resolves, r.author, r.by_lemon, r.who, r.at) for r in after.resolutions]
     identities_kept = [dataclasses.replace(i, offset=0) for i in before.identities] == [
         dataclasses.replace(i, offset=0) for i in after.identities
     ]

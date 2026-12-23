@@ -81,7 +81,8 @@ def edits_for(
             )
             return added.edits, added.comment_id
         case Resolve(resolved_id, author):
-            return [edits.resolve(text, kind, resolved_id, author=author, at=at)], None
+            edit = edits.resolve(text, kind, resolved_id, author=author, at=at, by_lemon=True)
+            return [edit], None
         case Strip():
             stripped = edits.strip(text, kind)
             return ([model.Edit(0, len(text), stripped)] if stripped != text else []), None
@@ -98,12 +99,31 @@ def landed(
                 comment_id is not None and parse.parse(text, kind).comment(comment_id) is not None
             )
         case Resolve(resolved_id, author):
-            return any(
-                r.resolves == resolved_id and r.author == author and r.at == at
-                for r in parse.parse(text, kind).resolutions
+            # a lemon's, which names no identity yet
+            return resolution_landed(
+                text, kind, resolves=resolved_id, author=author, at=at, who=None, by_lemon=True
             )
         case Strip():
             return edits.strip(text, kind) == text
+
+
+def resolution_landed(
+    text: str,
+    kind: model.FileKind,
+    *,
+    resolves: str,
+    author: str,
+    at: str,
+    who: model.IdentityKey | None,
+    by_lemon: bool,
+) -> bool:
+    """Whether `text` holds this resolution. Two people with one name can resolve one comment
+    in one second, so `who` and `by_lemon` count too."""
+    expected = (resolves, author, at, who, by_lemon)
+    return any(
+        (r.resolves, r.author, r.at, r.who, r.by_lemon) == expected
+        for r in parse.parse(text, kind).resolutions
+    )
 
 
 def check_seen(doc: model.Document, re_: str, after: str) -> None:

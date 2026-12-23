@@ -2,7 +2,7 @@
 its markers too. The one edit besides `strip` that removes records, and only the editor
 offers it: a person tidies a thread with it, and a lemon has no way to delete a comment.
 
-It also removes the identity records no remaining comment names, so the file keeps none it
+It also removes the identity records no remaining comment or resolution names, so the file keeps none it
 doesn't need. Another copy of the file may hold a new comment that names one; after a sync
 that comment still says who signed it by its key, and its signer's next comment there writes
 the record again (`_write.signed`). In a file holding records a later marj wrote, which may
@@ -37,6 +37,7 @@ def delete(text: str, kind: model.FileKind, comment_id: str) -> list[model.Edit]
     offsets |= {r.offset for r in doc.resolutions if r.resolves in doomed}
     if not doc.skipped:
         still_named = {c.who for c in doc.comments if c.id not in doomed}
+        still_named |= {r.who for r in doc.resolutions if r.resolves not in doomed}
         offsets |= {i.offset for i in doc.identities if i.key not in still_named}
     edits = [
         _record_removal(text, line)

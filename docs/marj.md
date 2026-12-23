@@ -211,7 +211,7 @@ Each record names its `kind`:
 |---|---|
 | Comment | `"kind": "comment"`, `id`, `author`, `at` (ISO 8601, with a UTC offset of zero), `body` (Markdown), and `"by": "lemon"` on a comment `marj comments` wrote; a comment without it is a person's. A comment signed with an identity that has an id also has `who`, the identity's key ([README](../README.md#configuring)) |
 | Reply | a comment with `re`, the id of the comment it answers, and optionally `span`: `[start, end]`, a range of characters in that comment's body |
-| Resolution | `"kind": "resolution"`, `resolves`, `author`, `at` |
+| Resolution | `"kind": "resolution"`, `resolves`, `author`, `at`, `"by": "lemon"` on one `marj comments` wrote, and `who` when its signer's identity has an id, as on a comment |
 | Identity | `"kind": "identity"`, `key` (`<source>:<id>`, such as `relay:…`), `name`, `at`, and `email` when the provider gave one: what an identity provider says of whoever a comment's `who` names |
 
 ```python
@@ -222,9 +222,9 @@ Each record names its `kind`:
 - marj writes an identity record before the first comment that names it, and again
   whenever the file has none for its key or the one it has gives another name or email. Of
   several records for one key, the one with the latest `at` counts. Deleting a comment
-  also removes the identity records no remaining comment names, except in a file holding
-  records a later marj wrote (below), which may name one. Another copy of the file
-  may hold a new comment that names one, so a `who` with no identity record isn't an
+  also removes the identity records no remaining comment or resolution names, except in a
+  file holding records a later marj wrote (below), which may name one. Another copy of the
+  file may hold a new comment that names one, so a `who` with no identity record isn't an
   error: the key still says who signed, and the signer's next comment writes the record
   again.
 - Records have versions ([`record_versions`](../src/marj/comments/record_versions.py)). A

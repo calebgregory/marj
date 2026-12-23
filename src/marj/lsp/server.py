@@ -179,8 +179,28 @@ def build() -> CommentsServer:
         uri, comment_id = _argument(arguments, "uri", str), _argument(arguments, "id", str)
         document = documents.open_by_uri(ls, uri)
         who = identity.signing(config.load(), _path_of(document))
-        operation = operations.Resolve(comment_id, who.name)
-        change = editing.operation_change(operation, edits.now())
+        at = edits.now()
+
+        def change(text: str, kind: model.FileKind, _: str | None) -> editing.Change:
+            # a person's resolution, signed as their comments are; a lemon's comes through
+            # the bridge as an `operations.Resolve`
+            resolved = edits.resolve(
+                text, kind, comment_id, author=who.name, at=at, signer=who.signer()
+            )
+            return editing.Change(
+                [resolved],
+                None,
+                lambda now: operations.resolution_landed(
+                    now,
+                    kind,
+                    resolves=comment_id,
+                    author=who.name,
+                    at=at,
+                    who=who.key(),
+                    by_lemon=False,
+                ),
+            )
+
         await editing.apply(ls, document, change)
         return {}
 
