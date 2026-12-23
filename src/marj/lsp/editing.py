@@ -103,13 +103,17 @@ async def apply(
     raise Refused(f"the editor didn't take the edit; tried {_ATTEMPTS} times")
 
 
-def operation_change(operation: operations.Operation, at: str) -> _Planner:
+def operation_change(
+    operation: operations.Operation, at: str, who: model.IdentityKey | None = None
+) -> _Planner:
     def change(text: str, kind: model.FileKind, comment_id: str | None) -> Change:
-        planned, result = operations.edits_for(operation, text, kind, at=at, comment_id=comment_id)
+        planned, result = operations.edits_for(
+            operation, text, kind, at=at, comment_id=comment_id, who=who
+        )
         return Change(
             planned,
             result,
-            lambda now: operations.landed(operation, now, kind, at=at, comment_id=result),
+            lambda now: operations.landed(operation, now, kind, at=at, comment_id=result, who=who),
         )
 
     return change

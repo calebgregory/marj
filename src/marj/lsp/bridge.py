@@ -164,11 +164,15 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
             if state == "clean":
                 return {"open": True, "state": state}
             operation = operations.from_json(message["operation"])
-            observed = message.get("observed")
+            observed, who = message.get("observed"), message.get("who")
             result = await editing.apply(
                 ls,
                 document,
-                editing.operation_change(operation, edits.now()),
+                editing.operation_change(
+                    operation,
+                    edits.now(),
+                    model.identity_key(who) if isinstance(who, str) else None,
+                ),
                 retry=not isinstance(operation, operations.Add),
                 observed=observed if isinstance(observed, str) else None,
             )

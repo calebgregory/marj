@@ -1,6 +1,7 @@
 """A stand-in for the `lemonaid` commands marj calls (`marj.host`), for tests: plain Python,
 nothing from lemonaid. Its inbox is a JSON file, `FAKE_LEMONAID_STATE`; `FAKE_SIGNATURE` and
-`FAKE_CHANNEL` are what `watch doc --signature` and `brief id --self --json` answer, with
+`FAKE_CHANNEL` are what `watch doc --signature` and `brief id --self --json` answer, the
+latter with `FAKE_LEMON_ID` too, and fails with `FAKE_BRIEF_DOWN` set; with
 `FAKE_INBOX_DOWN` set every inbox command fails, and `FAKE_INBOX_SLOW` makes each one
 take that many seconds first. `FAKE_LEMONS` holds what `lemon where` answers for each channel,
 as JSON, and both `lemon where` and `lemon open-beside` fail for a channel not in it, as for a
@@ -33,11 +34,15 @@ def main() -> int:
     args = sys.argv[1:]
     lemons = json.loads(os.environ.get("FAKE_LEMONS") or "{}")
     if args[:3] == ["brief", "id", "--self"]:
+        if os.environ.get("FAKE_BRIEF_DOWN"):
+            print("lemonaid: the database is locked", file=sys.stderr)
+            return 1
         channel = os.environ.get("FAKE_CHANNEL", "")
         if not channel:
             print(json.dumps({"error": "no brief"}))
             return 1
-        print(json.dumps({"channel": channel, "error": None}))
+        lemon_id = os.environ.get("FAKE_LEMON_ID")
+        print(json.dumps({"lemon_id": lemon_id, "channel": channel, "error": None}))
         return 0
     if args[:3] == ["watch", "doc", "--signature"]:
         signature = os.environ.get("FAKE_SIGNATURE", "")

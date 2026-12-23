@@ -10,7 +10,8 @@ import typing as ty
 
 import pytest
 
-from marj.comments import cli, edits, parse
+from marj import config, identity
+from marj.comments import cli, edits, model, parse
 
 
 def _run(*argv: str, stdin: str = "") -> int:
@@ -235,6 +236,90 @@ def test_self_is_refused_with_lemonaid_s_reason_when_there_is_no_signature(code,
 
     assert refused == 2 and "no signature: no brief" in capsys.readouterr().err
     assert "marj:" not in code.read_text()
+
+
+_HILLY: ty.Final = model.IdentityKey("lemonaid", "HillyHad.review-comments")
+
+
+def _be_hilly(monkeypatch) -> None:
+    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
+    monkeypatch.setenv("FAKE_CHANNEL", "claude:hilly")
+    monkeypatch.setenv("FAKE_LEMON_ID", _HILLY.id)
+
+
+def test_self_names_the_lemon_by_its_lemon_id_with_one_identity_record(
+    code, monkeypatch, capsys
+) -> None:
+    _be_hilly(monkeypatch)
+
+    _run("add", str(code), "--lines", "4", "--self", "a note")
+    root = capsys.readouterr().out.strip()
+    _run("reply", str(code), "--re", root, "--self", "more")
+    _run("resolve", str(code), root, "--self")
+
+    doc = parse.parse(code.read_bytes().decode(), "python")
+    assert [(c.author, c.who, c.by_lemon) for c in doc.comments] == [
+        ("HillyHad (Author)", _HILLY, True),
+        ("HillyHad (Author)", _HILLY, True),
+    ]
+    assert [(r.author, r.who, r.by_lemon) for r in doc.resolutions] == [
+        ("HillyHad (Author)", _HILLY, True)
+    ]
+    assert [(i.key, i.name, i.email) for i in doc.identities] == [
+        (_HILLY, "HillyHad (Author)", None)
+    ]
+
+
+def test_as_signs_by_name_only_even_for_a_lemon_with_a_lemon_id(code, monkeypatch, capsys) -> None:
+    _be_hilly(monkeypatch)
+
+    _run("add", str(code), "--lines", "4", "--as", "HillyHad (Author)", "a note")
+    root = capsys.readouterr().out.strip()
+    _run("reply", str(code), "--re", root, "--as", "HillyHad (Author)", "more")
+    _run("resolve", str(code), root, "--as", "HillyHad (Author)")
+
+    doc = parse.parse(code.read_bytes().decode(), "python")
+    assert [c.who for c in doc.comments] == [None, None]
+    assert [r.who for r in doc.resolutions] == [None]
+    assert doc.identities == ()
+
+
+@pytest.mark.parametrize(
+    "lemonaid_says",
+    [
+        {"FAKE_LEMON_ID": ""},  # a lemon with no Lemon-ID
+        {"FAKE_CHANNEL": ""},  # no brief at all
+        {"FAKE_BRIEF_DOWN": "1"},  # lemonaid can't be reached for it
+    ],
+)
+def test_self_without_a_lemon_id_still_writes_the_comment_signed_by_name_only(
+    code, monkeypatch, capsys, lemonaid_says
+) -> None:
+    _be_hilly(monkeypatch)
+    for name, value in lemonaid_says.items():
+        monkeypatch.setenv(name, value)
+
+    status = _run("add", str(code), "--lines", "4", "--self", "a note")
+
+    doc = parse.parse(code.read_bytes().decode(), "python")
+    written = doc.comment(capsys.readouterr().out.strip())
+    assert status == 0
+    assert (written.author, written.who, written.by_lemon) == ("HillyHad (Author)", None, True)
+    assert doc.identities == ()
+
+
+def test_a_lemon_that_signs_is_not_remembered_among_the_person_s_identities(
+    code, monkeypatch
+) -> None:
+    settings = config.Config(author="Caleb G", identity_prefer=("lemonaid", "config"))
+    before = identity.mine(settings)
+    _be_hilly(monkeypatch)
+
+    _run("add", str(code), "--lines", "4", "--self", "a note")
+
+    assert parse.parse(code.read_bytes().decode(), "python").comments[0].who == _HILLY
+    assert not identity._directory().exists()
+    assert identity.mine(settings) == before
 
 
 def test_a_second_reply_must_name_the_newest_reply_it_read(code, capsys) -> None:

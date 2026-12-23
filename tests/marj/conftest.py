@@ -43,6 +43,8 @@ def _marj_state_and_a_fake_lemonaid(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("FAKE_LEMONAID_STATE", str(tmp_path / "fake-inbox.json"))
     monkeypatch.delenv("FAKE_SIGNATURE", raising=False)
     monkeypatch.delenv("FAKE_CHANNEL", raising=False)
+    monkeypatch.delenv("FAKE_LEMON_ID", raising=False)
+    monkeypatch.delenv("FAKE_BRIEF_DOWN", raising=False)
     monkeypatch.delenv("FAKE_LEMONS", raising=False)
     monkeypatch.delenv("FAKE_TERMINAL_REFUSES", raising=False)
 

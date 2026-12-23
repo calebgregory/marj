@@ -29,7 +29,7 @@ import sys
 import typing as ty
 from collections import abc
 
-from .. import file, host, location, signature
+from .. import file, host, identity, location, signature
 from ..lsp import registry
 from . import edits, listing, messages, model, notice, operations, parse
 
@@ -181,6 +181,7 @@ def _add(a: argparse.Namespace) -> int:
     comment_id = _carry_out(
         a.target,
         operations.Add(a.lines, a.author, body, a.quote or ""),
+        who=a.who,
         retry=False,
         replaced=lambda _before, _after, written: told.append(_tell_the_inbox(a, written, body)),
     )
@@ -196,6 +197,7 @@ def _reply(a: argparse.Namespace) -> int:
     comment_id = _carry_out(
         a.target,
         operations.Reply(a.re, a.author, body, a.after or ""),
+        who=a.who,
         replaced=lambda _before, _after, written: told.append(_tell_the_inbox(a, written, body)),
     )
     if not told:  # it went to an editor's buffer
@@ -235,7 +237,7 @@ def own_signature(target: pathlib.Path) -> str:
 
 
 def _resolve(a: argparse.Namespace) -> int:
-    _carry_out(a.target, operations.Resolve(a.id, a.author))
+    _carry_out(a.target, operations.Resolve(a.id, a.author), who=a.who)
     return 0
 
 
@@ -262,6 +264,7 @@ def _carry_out(
     target: pathlib.Path,
     operation: operations.Operation,
     *,
+    who: model.IdentityKey | None = None,
     retry: bool = True,
     replaced: _Replaced | None = None,
 ) -> str | None:
@@ -288,6 +291,10 @@ def _carry_out(
             "path": str(target),
             "operation": operations.to_json(operation),
         }
+        if who is not None:
+            # beside the operation, not in it: a server an older marj started refuses an
+            # operation with a field it doesn't know, and ignores this
+            request["who"] = who.text()
         line_based = isinstance(operation, operations.Add)
         if line_based:
             request["observed"] = registry.text_digest(buffer.text)
@@ -300,7 +307,7 @@ def _carry_out(
             raise _Refused(_MOVED)
 
     def change(text: str) -> tuple[str, str | None]:
-        planned, result = operations.edits_for(operation, text, kind)
+        planned, result = operations.edits_for(operation, text, kind, who=who)
         return edits.apply(text, planned), result
 
     return _rewrite(target, change, retry=retry, replaced=replaced)
@@ -430,12 +437,14 @@ def _run(a: argparse.Namespace) -> ty.NoReturn:
         sys.exit(_list_json_lines())
     try:
         a.target = a.path.resolve()
+        a.who = None
         if getattr(a, "use_self", False):
             signed = own_signature(a.target)
             if a.comments_func is _list:
                 a.me = [*a.me, signed]
             else:
                 a.author = signed
+                a.who = identity.calling_lemon()
         code = a.comments_func(a)
     except (_Refused, ValueError, registry.Unreachable) as refusal:
         print(f"{a.path}: {refusal}", file=sys.stderr)

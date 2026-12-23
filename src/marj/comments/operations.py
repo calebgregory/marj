@@ -46,10 +46,12 @@ def edits_for(
     *,
     at: str | None = None,
     comment_id: str | None = None,
+    who: model.IdentityKey | None = None,
 ) -> tuple[list[model.Edit], str | None]:
     """The edits against `text` that carry out `operation`, and the new comment's id when it
-    writes one. `at` and `comment_id` fix the record's time and id, so the same operation
-    tried again writes the same record. Raises ValueError for what the model refuses."""
+    writes one. `who` is the identity of the lemon that signs it, when it has one. `at` and
+    `comment_id` fix the record's time and id, so the same operation tried again writes the
+    same record. Raises ValueError for what the model refuses."""
     match operation:
         case Add(lines, author, body, quote):
             start, end = _body_line_range(text, kind, lines)
@@ -65,6 +67,7 @@ def edits_for(
                 at=at,
                 comment_id=comment_id,
                 by_lemon=True,
+                signer=_signer(who, author),
             )
             return added.edits, added.comment_id
         case Reply(re_, author, body, after):
@@ -78,20 +81,39 @@ def edits_for(
                 at=at,
                 comment_id=comment_id,
                 by_lemon=True,
+                signer=_signer(who, author),
             )
             return added.edits, added.comment_id
         case Resolve(resolved_id, author):
-            edit = edits.resolve(text, kind, resolved_id, author=author, at=at, by_lemon=True)
+            edit = edits.resolve(
+                text,
+                kind,
+                resolved_id,
+                author=author,
+                at=at,
+                by_lemon=True,
+                signer=_signer(who, author),
+            )
             return [edit], None
         case Strip():
             stripped = edits.strip(text, kind)
             return ([model.Edit(0, len(text), stripped)] if stripped != text else []), None
 
 
+def _signer(who: model.IdentityKey | None, author: str) -> model.Signer | None:
+    return model.Signer(who, author) if who is not None else None
+
+
 def landed(
-    operation: Operation, text: str, kind: model.FileKind, *, at: str, comment_id: str | None
+    operation: Operation,
+    text: str,
+    kind: model.FileKind,
+    *,
+    at: str,
+    comment_id: str | None,
+    who: model.IdentityKey | None = None,
 ) -> bool:
-    """Whether `text` already holds what `edits_for(operation, ..., at=at)` wrote, the
+    """Whether `text` already holds what `edits_for(operation, ..., at=at, who=who)` wrote, the
     comment `comment_id` for one that writes a comment."""
     match operation:
         case Add() | Reply():
@@ -99,9 +121,8 @@ def landed(
                 comment_id is not None and parse.parse(text, kind).comment(comment_id) is not None
             )
         case Resolve(resolved_id, author):
-            # a lemon's, which names no identity yet
             return resolution_landed(
-                text, kind, resolves=resolved_id, author=author, at=at, who=None, by_lemon=True
+                text, kind, resolves=resolved_id, author=author, at=at, who=who, by_lemon=True
             )
         case Strip():
             return edits.strip(text, kind) == text

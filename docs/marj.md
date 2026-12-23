@@ -212,7 +212,7 @@ Each record names its `kind`:
 | Comment | `"kind": "comment"`, `id`, `author`, `at` (ISO 8601, with a UTC offset of zero), `body` (Markdown), and `"by": "lemon"` on a comment `marj comments` wrote; a comment without it is a person's. A comment signed with an identity that has an id also has `who`, the identity's key ([README](../README.md#configuring)) |
 | Reply | a comment with `re`, the id of the comment it answers, and optionally `span`: `[start, end]`, a range of characters in that comment's body |
 | Resolution | `"kind": "resolution"`, `resolves`, `author`, `at`, `"by": "lemon"` on one `marj comments` wrote, and `who` when its signer's identity has an id, as on a comment |
-| Identity | `"kind": "identity"`, `key` (`<source>:<id>`, such as `relay:…`), `name`, `at`, and `email` when the provider gave one: what an identity provider says of whoever a comment's `who` names |
+| Identity | `"kind": "identity"`, `key` (`<source>:<id>`, such as `relay:…`, or `lemonaid:<Lemon-ID>` for a lemon), `name`, `at`, and `email` when the provider gave one: what an identity provider says of whoever a comment's `who` names |
 
 ```python
 # {"kind": "identity", "key": "relay:u123", "name": "Sam Lee", "email": "sam@example.com", "at": "2026-11-19T19:40:00Z"}
@@ -310,6 +310,15 @@ marj comments strip <path>
   for that file, which `lemonaid watch doc --signature` prints. With `list
   --unanswered`, it counts that signature as yours. A lemon that signs with it can't
   drift from the name its own waiter matches.
+- `add`, `reply` and `resolve --self` also record which lemon wrote it: `who` is
+  `lemonaid:<Lemon-ID>`, the id `lemonaid brief id --self --json` gives, and the file gets
+  an identity record for it, named by the signature. marj asks lemonaid on each call and
+  keeps nothing, so a lemon's identity is never one of yours, and an editor can't give marj
+  an identity from `lemonaid`. A lemon with no Lemon-ID signs with its name alone, as `--as`
+  always does, and so does one whose Lemon-ID lemonaid can't give at that moment: the
+  comment is written either way. An editor server that an older marj started ignores the
+  Lemon-ID, so a comment it writes to an unsaved buffer has the name alone until you restart
+  the editor.
 - `reply` to a comment that already has replies needs `--after`, the id of its newest
   reply you have read, and refuses while a newer one exists, printing the comment and the
   replies you haven't read; a first reply needs nothing. Two replies to one comment are

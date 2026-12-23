@@ -13,6 +13,10 @@ prefer`, default `["config", "system"]`).
 A comment signed with an identity that has an id names it (`who`) beside its plain `author`,
 and the file holds an identity record for it, so a changed display name breaks nothing;
 `config` and `system` have none.
+
+lemonaid is the provider for lemons (`calling_lemon`). A lemon's identity says who wrote a
+comment and is never one of the person's own, so no client may give one from `lemonaid`, and
+we never remember one.
 """
 
 import dataclasses
@@ -23,13 +27,15 @@ import pathlib
 import tempfile
 import typing as ty
 
-from . import config
+from . import config, host
 from .comments import model
 
 # A source names a file in the state directory, and comes from a client: keep it to a plain
 # word, so no client can name a path outside the directory.
 _SOURCE: ty.Final = model.SOURCE
 _BUILT_IN: ty.Final = frozenset({"config", "system"})
+_LEMONS: ty.Final = "lemonaid"
+_NOT_A_CLIENT_S: ty.Final = _BUILT_IN | {_LEMONS}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -55,8 +61,10 @@ def from_client(raw: object) -> Identity:
         raise ValueError("an identity is an object")
     source, name, id_ = raw.get("source"), raw.get("name"), raw.get("id")
     email = raw.get("email")
-    if not isinstance(source, str) or not _SOURCE.fullmatch(source) or source in _BUILT_IN:
+    if not isinstance(source, str) or not _SOURCE.fullmatch(source):
         raise ValueError(f"an identity's source must be a plain lowercase word, not {source!r}")
+    if source in _NOT_A_CLIENT_S:
+        raise ValueError(f"a client can't give an identity from {source!r}")
     if not isinstance(name, str) or not name.strip():
         raise ValueError("an identity needs a name")
     if not isinstance(id_, str) or not id_:
@@ -89,7 +97,7 @@ def remember(identity: Identity) -> None:
 
 def remembered(source: str) -> Identity | None:
     """The identity last given for *source*, or None when none was, or it can't be read."""
-    if not _SOURCE.fullmatch(source) or source in _BUILT_IN:
+    if not _SOURCE.fullmatch(source) or source in _NOT_A_CLIENT_S:
         return None
     try:
         raw = json.loads((_directory() / f"{source}.json").read_text(encoding="utf-8"))
@@ -113,6 +121,13 @@ def signing(settings: config.Config, path: pathlib.Path | None = None) -> Identi
         if (found := _of(source, settings)) is not None:
             return found
     return Identity("system", getpass.getuser())
+
+
+def calling_lemon() -> model.IdentityKey | None:
+    """The key of the lemon that runs this command, asked of lemonaid on each call, or None
+    when it has no Lemon-ID or lemonaid can't say."""
+    lemon_id = host.own_lemon_id()
+    return model.IdentityKey(_LEMONS, lemon_id) if lemon_id else None
 
 
 Mine = frozenset[str | model.IdentityKey]

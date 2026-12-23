@@ -52,6 +52,7 @@ def test_an_identity_with_an_id_signs_by_its_key_and_one_without_doesnt() -> Non
         {**_RELAY, "source": "../../evil"},
         {**_RELAY, "source": "config"},
         {**_RELAY, "source": "system"},
+        {**_RELAY, "source": "lemonaid"},  # lemons' identities, never a person's
         {**_RELAY, "id": ""},
         {**_RELAY, "name": "  "},
         {**_RELAY, "email": 3},
@@ -74,6 +75,14 @@ def test_mine_holds_every_name_and_identity_key_the_person_may_sign_with() -> No
         "Caleb G",
         getpass.getuser(),
     }
+
+
+def test_a_lemon_s_identity_is_never_mine_even_when_one_is_stored_and_listed() -> None:
+    identity.remember(identity.Identity("lemonaid", "HillyHad (Author)", "HillyHad.review"))
+    settings = config.Config(author="Caleb G", identity_prefer=("lemonaid", "config"))
+
+    assert identity.mine(settings) == {"Caleb G", getpass.getuser()}
+    assert identity.signing(settings) == identity.Identity("config", "Caleb G")
 
 
 def test_a_stored_relay_login_makes_a_colleague_s_reply_in_my_thread_worth_telling() -> None:

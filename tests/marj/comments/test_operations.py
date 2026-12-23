@@ -120,6 +120,27 @@ def test_a_lemon_s_resolution_says_a_lemon_wrote_it() -> None:
     assert resolution.by_lemon is True
 
 
+@pytest.mark.parametrize(
+    "operation",
+    [
+        operations.Add("1", "BraveFig (Author)", "a note"),
+        operations.Reply("SleepRib", "BraveFig (Author)", "because"),
+        operations.Resolve("SleepRib", "BraveFig (Author)"),
+    ],
+)
+def test_an_operation_signed_with_a_lemon_s_identity_names_it_and_lands(operation) -> None:
+    at = "2026-11-19T20:00:00Z"
+    who = model.IdentityKey("lemonaid", "BraveFig.some-work")
+
+    planned, comment_id = operations.edits_for(operation, _FILE, "python", at=at, who=who)
+
+    applied = edits.apply(_FILE, planned)
+    doc = parse.parse(applied, "python")
+    assert [(i.key, i.name, i.at) for i in doc.identities] == [(who, "BraveFig (Author)", at)]
+    assert who in [r.who for r in (*doc.comments, *doc.resolutions)]
+    assert operations.landed(operation, applied, "python", at=at, comment_id=comment_id, who=who)
+
+
 def test_a_lemon_s_resolution_hasn_t_landed_on_a_person_s_by_the_same_name_and_second() -> None:
     at = "2026-11-19T20:00:00Z"
     person_s = edits.resolve(

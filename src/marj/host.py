@@ -45,12 +45,22 @@ def _lemonaid(*args: str, holding: int | None = None) -> str:
 
 def own_channel() -> str:
     """The calling lemon's inbox channel, or "" when it has none (a person, or no brief)."""
+    return _own_brief_field("channel")
+
+
+def own_lemon_id() -> str:
+    """The calling lemon's Lemon-ID, or "" when it has none (a person, or no brief) or
+    lemonaid can't say."""
+    return _own_brief_field("lemon_id")
+
+
+def _own_brief_field(name: ty.Literal["channel", "lemon_id"]) -> str:
     try:
         found = json.loads(_lemonaid("brief", "id", "--self", "--json"))
     except (Unavailable, json.JSONDecodeError):
         return ""
-    channel = found.get("channel") if isinstance(found, dict) else None
-    return channel if isinstance(channel, str) else ""
+    value = found.get(name) if isinstance(found, dict) else None
+    return value if isinstance(value, str) else ""
 
 
 def signature(doc: pathlib.Path) -> str:

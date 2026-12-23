@@ -407,6 +407,32 @@ def test_a_lemon_reply_goes_into_a_buffer_with_unsaved_changes(env, tmp_path) ->
     _drive(env, tmp_path, scenario)
 
 
+def test_a_lemon_s_identity_reaches_a_buffer_with_unsaved_changes(env, tmp_path) -> None:
+    code = tmp_path / "code.py"
+    code.write_text(_CODE)
+    hilly = {
+        "FAKE_SIGNATURE": "HillyHad (Author)",
+        "FAKE_CHANNEL": "claude:hilly",
+        "FAKE_LEMON_ID": "HillyHad.review",
+    }
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(code, "# typed, not saved\n" + _CODE)
+        added = await editor.lemonaid("comments", "add", str(code), "--lines", "2", "--self", "hi")
+        resolved = await editor.lemonaid(
+            "comments", "resolve", str(code), added[1].strip(), "--self"
+        )
+
+        assert (added[0], added[2], resolved[0], resolved[2]) == (0, "", 0, "")
+        doc = parse.parse(editor.texts[uri], "python")
+        who = model.IdentityKey("lemonaid", "HillyHad.review")
+        assert [r.who for r in (*doc.comments, *doc.resolutions)] == [who, who]
+        assert [(i.key, i.name) for i in doc.identities] == [(who, "HillyHad (Author)")]
+        assert editor.edits_received == 2
+
+    _drive(env | hilly, tmp_path, scenario)
+
+
 def test_a_lemon_reply_to_a_saved_buffer_writes_the_file(env, tmp_path) -> None:
     code = tmp_path / "code.py"
     code.write_text(_CODE)

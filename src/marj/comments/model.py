@@ -130,8 +130,8 @@ class Resolution:
 
 @dataclasses.dataclass(frozen=True)
 class IdentityRecord:
-    """An identity record: what a file knows of whoever a comment names by `key`, a person or,
-    one day, a lemon. A file may hold several for one key (two people's edits each added one,
+    """An identity record: what a file knows of whoever a comment names by `key`, a person or
+    a lemon. A file may hold several for one key (two people's edits each added one,
     or a name changed); `Document.identity` gives the one that counts."""
 
     key: IdentityKey
