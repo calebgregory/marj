@@ -1,0 +1,59 @@
+# kint
+
+kint keeps notification state for messages in documents: whether a reader has read each message, and whether anyone has told them of it yet. It decides which messages concern a reader, such as a reply in a thread they wrote in, and keeps that state in a store: a SQLite database on this machine for now.
+
+kint works only from what it is given. A parser turns a document's comments into messages and passes them in, and kint never reads the files. It answers only for the current reader. [marj](https://github.com/calebgregory/marj) is its first caller, for review comments kept in the files they are about.
+
+The name comes from "ken", which shares its root with "notify": to make known.
+
+## Messages
+
+A message is the general form of a comment, and serializes as JSON:
+
+```
+{key, kind, thread, author: {identity?, name, email?}, by_lemon, at, body, resolved}
+```
+
+- `key` names one message in its document, whatever its kind, and is opaque to kint. A caller that reuses ids puts the time in the key, so a new message never counts as read because an older one was.
+- `kind` is `comment` or `resolution`. A resolution is a message of its own, with its own author and time.
+- `thread` is the id of the thread's first comment.
+- `author.identity` is a key such as `relay:u123` or `lemonaid:<Lemon-ID>`. `author.name` is shown, and decides whose a message is only when the identity can't. `author.email` is an address to deliver to, and never decides a match.
+- `by_lemon` marks a message an agent (a lemon) wrote.
+- `at` is when it was written, in ISO 8601 UTC.
+
+A `Reader` is the reader's identity keys, and their names for messages written before identities.
+
+## Which messages concern the reader
+
+A message by the reader never does. Whose a message is: when it names an identity from a source the reader has a key from, the keys decide; otherwise the name does.
+
+- **The reader takes part in its thread:** they wrote a comment in it. Any comment outside a resolved branch, and any resolution, then concerns them, whoever wrote it, a lemon included.
+- **The reader's own lemon wrote it,** in any thread. The caller says which authors are the reader's lemons (`open_local_store(is_my_lemon=...)`).
+
+## The calls
+
+The calls make up the `kint.Store` protocol, which a store implements as a module of functions that take its own state first. `kint.store.local` is the one there is now: `open_local_store()` opens it and returns a `LocalStore`. A caller that shows a document, such as an editor's language server, makes three calls:
+
+| Call | When | What kint does |
+|---|---|---|
+| `get_document_key(store, path) -> document` | before any other call for a file | names the document with an opaque string |
+| `list_unread(store, document, messages, reader) -> keys` | when it shows the document's messages | records each message it hasn't seen, and answers which are unread |
+| `mark_as_read(store, document, keys, reader)` | when the reader has read messages | marks them read |
+
+`messages` is every message the document holds, not only the ones that changed. Whether a message concerns the reader depends on the others in its thread, and the store decides it once, when it first records the message: a reply passed without the reader's earlier comment in its thread is recorded as not concerning them, for good.
+
+A host, which tells the reader of new messages, calls `list_unread` for the document that changed, then `list_untold(store)`, tells the reader of each message it answers, and calls `mark_as_told(store, document, keys)` after. A host that stops between the two tells the reader twice rather than never.
+
+## What the store guarantees
+
+- **A caller showing a document and a host can't miss each other.** `list_unread` records and answers in one transaction, so whichever comes first records a message, and the other finds the record. Several processes can call it at once.
+- **"Read" is final.** Recording a message never changes its record, so a message once read stays read.
+- **"Told" is kept apart from "unread".** A message an editor recorded first is still untold, so a host still tells the reader of it, unless the reader has read it by then.
+- **A message written before the store was turned on never notifies,** in any document, nor does one whose time can't be read. Any other message the store hasn't seen is new, even in a document it has never seen.
+- **A moved or copied file keeps its state.** When the store meets a document it has no records for, a message that matches one under another document takes that record's read and told state. A match has the same key and the same author: by identity when both name one, so a renamed author still matches, and by name otherwise.
+
+## Development
+
+```sh
+uv run pytest
+```
