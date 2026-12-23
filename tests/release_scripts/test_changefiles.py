@@ -137,3 +137,10 @@ def test_pyproject_version_reads_any_valid_toml_spelling(pyproject: str):
 
 def test_pyproject_version_ignores_a_version_outside_project():
     assert changefiles.pyproject_version('[tool.x]\nversion = "9.9.9"\n') is None
+
+
+def test_pyproject_dependencies_reads_project_s_dependencies():
+    assert changefiles.pyproject_dependencies('[project]\ndependencies = ["kint>=0.1.0"]\n') == [
+        "kint>=0.1.0"
+    ]
+    assert changefiles.pyproject_dependencies("[project]\n") == []

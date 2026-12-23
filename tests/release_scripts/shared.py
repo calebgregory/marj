@@ -21,4 +21,5 @@ def load(file_name: str, module_name: str) -> types.ModuleType:
 
 
 changefiles = load("changefiles.py", "changefiles")
+projects = load("projects.py", "projects")
 changecheck = load("changecheck.py", "changecheck")

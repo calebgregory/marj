@@ -1,6 +1,6 @@
 [project]
 name = "kint"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Notifications for messages in documents: who has read what, and who should hear of it"
 readme = "README.md"
 license = "MIT"
@@ -17,8 +17,18 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
+
+# The version is the nearest kint-v* tag; marj's are v* (scripts/projects.py).
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+root = ".."
+fallback_version = "0.0.0"
+tag_regex = '^kint-v(?P<version>\d+\.\d+\.\d+)$'
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "kint-v[0-9]*"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/kint"]

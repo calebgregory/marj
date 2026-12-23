@@ -139,6 +139,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-xdist" },
+    { name = "pyyaml" },
     { name = "ruff" },
 ]
 
@@ -155,6 +156,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
+    { name = "pyyaml" },
     { name = "ruff" },
 ]
 

@@ -57,3 +57,5 @@ A host, which tells the reader of new messages, calls `list_unread` for the docu
 ```sh
 uv run pytest
 ```
+
+A PR that changes `src/` here adds a change file to [`changes/`](changes/README.md). kint is released from it with a version and `kint-v*` tags of its own.

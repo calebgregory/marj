@@ -1,16 +1,24 @@
 name: release
 
+# Releases kint and marj, each with versions, tags (kint-v* and v*) and change files
+# (kint/changes/ and changes/) of its own, and each only when it has something to release.
+# kint goes first, and marj's jobs start only once kint is released or has nothing to release,
+# since marj depends on it: when a kint job fails, marj isn't tagged.
+#
 # Daily at 01:08 UTC (9:08 PM Eastern during daylight time, 8:08 PM in winter, since cron runs in
-# UTC by default), and on demand from the Actions tab or `gh workflow run release.yml`. A run first
-# finishes the highest v* tag if it has no published GitHub Release (an earlier run failed
-# partway). Otherwise it requires the latest main commit's tests to pass and, if change
-# files were added since the highest tag and its workflow files match main's, tags that
-# commit with the next version. The tagged build is published to PyPI as marj and given a
-# GitHub Release whose notes are those files. It never commits to main. Before the first
-# release there is no tag: scripts/release.py then starts from 0.0.0 and counts every change
-# file. A run fails
-# when a release was due but deferred (tests not green, workflow files changed, main moved) and
-# succeeds when there was nothing to release.
+# UTC by default), and on demand from the Actions tab or `gh workflow run release.yml`. For
+# each project, a run (scripts/plan-release.sh) first finishes the project's highest tag if it
+# has no published GitHub Release (an earlier run failed partway). Otherwise it requires the
+# latest main commit's tests to pass and, if change files were added since the highest tag and
+# its workflow files match main's, tags that commit with the next version. The tagged build is
+# published to PyPI and given a GitHub Release whose notes are those files. It never commits to
+# main. Before a project's first release it has no tag: scripts/release.py then starts from
+# 0.0.0 and counts every change file. A run fails when a release was due but deferred (tests not
+# green, workflow files changed, main moved, or marj due at a commit with kint changes that
+# aren't released) and succeeds when there was nothing to release.
+#
+# The two projects' jobs share their steps through YAML anchors. PyPI's trusted publishers name
+# this file and the environment `pypi`, so don't rename either or move the pypi jobs elsewhere.
 on:
   schedule:
     - cron: "8 1 * * *"
@@ -24,18 +32,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  plan:
+  kint-plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write # to push the tag
       actions: read # to check the latest main commit's tests
+    env:
+      PROJECT: kint
     outputs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
-      previous: ${{ steps.plan.outputs.previous }}
-    steps:
+      tag: ${{ steps.plan.outputs.tag }}
+      previous-tag: ${{ steps.plan.outputs.previous-tag }}
+    steps: &plan-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
@@ -44,161 +55,149 @@ jobs:
         timeout-minutes: 17
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          latest=$(uv run --no-project scripts/release.py latest)
-          if [ "$latest" = 0.0.0 ]; then
-            published=true # nothing released yet, so nothing to finish
-          else
-            published=$(gh release view "v$latest" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft | not' 2>/dev/null || echo false)
-          fi
-          if [ "$published" != "true" ]; then
-            echo "v$latest is tagged but has no published Release: finishing it"
-            echo "Finishing existing tag v$latest. Main commits after that tag belong to a later release." >> "$GITHUB_STEP_SUMMARY"
-            {
-              echo "release=true"
-              echo "version=$latest"
-              echo "previous=$(uv run --no-project scripts/release.py latest --below "$latest")"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+        run: scripts/plan-release.sh
 
-          git fetch origin main
-          sha=$(git rev-parse FETCH_HEAD)
-          status=0
-          version=$(uv run --no-project scripts/release.py version --since "v$latest" --until "$sha") || status=$?
-          if [ "$status" -eq 2 ]; then
-            echo "nothing to release at $sha"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [ "$status" -eq 0 ] || exit "$status"
-
-          deadline=$((SECONDS + 900))
-          while true; do
-            test_status=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test --branch main --event push --commit "$sha" --limit 1 --json status,conclusion --jq '.[0] | if . == null then "missing" elif .status == "completed" then .conclusion else .status end')
-            case "$test_status" in
-              queued|in_progress|waiting|pending|requested)
-                if [ "$SECONDS" -ge "$deadline" ]; then
-                  test_status="timed out after 15 minutes ($test_status)"
-                  break
-                fi
-                echo "Waiting for test workflow on $sha: $test_status"
-                sleep 30
-                ;;
-              *) break ;;
-            esac
-          done
-          if [ "$test_status" != "success" ]; then
-            message="Release deferred: latest main commit $sha has test status '$test_status'. Rerun after its test workflow succeeds."
-            echo "::warning::$message"
-            echo "$message" >> "$GITHUB_STEP_SUMMARY"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-
-          # GitHub refuses to let this token create a ref at a commit whose workflow
-          # files differ from main's, by git push or through the API.
-          status=0
-          git diff --quiet "$sha" HEAD -- .github/workflows || status=$?
-          if [ "$status" -eq 1 ]; then
-            message="Release deferred: workflow files changed on main after $sha. Rerun once a newer commit passes the test workflow."
-            echo "::warning::$message"
-            echo "$message" >> "$GITHUB_STEP_SUMMARY"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          [ "$status" -eq 0 ] || exit "$status"
-
-          current=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$current" != "$sha" ]; then
-            message="Release deferred: main advanced from $sha to $current during planning. Rerun to include the new changes."
-            echo "::warning::$message"
-            echo "$message" >> "$GITHUB_STEP_SUMMARY"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-
-          # Fails, rather than moving it, if the tag already exists.
-          git push origin "$sha:refs/tags/v$version"
-          echo "Releasing main commit $sha as v$version. Later merges belong to the next release." >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "release=true"
-            echo "version=$version"
-            echo "previous=$latest"
-          } >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
+  kint-build:
+    needs: kint-plan
+    if: needs.kint-plan.outputs.release == 'true'
     runs-on: ubuntu-latest
-    steps:
+    env:
+      PROJECT: kint
+      FOLDER: kint
+      VERSION: ${{ needs.kint-plan.outputs.version }}
+      TAG: ${{ needs.kint-plan.outputs.tag }}
+      PREVIOUS_TAG: ${{ needs.kint-plan.outputs.previous-tag }}
+    steps: &build-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: v${{ needs.plan.outputs.version }}
+          ref: ${{ env.TAG }}
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
-      - env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          uv build
+      # The tag can be older than this workflow and its scripts, when a run finishes a release an
+      # earlier version of them began. So run this commit's scripts, from outside the tag's tree.
+      - run: git archive "$GITHUB_SHA" scripts | tar -x -C "$RUNNER_TEMP"
+      - run: |
+          uv build "$FOLDER" --out-dir dist
           # A run finishing a release rebuilds the tag, and a rebuild need not match the files
           # an earlier run uploaded to PyPI byte for byte: take PyPI's copies of those, so the
           # GitHub Release carries the same files.
-          uv run --no-project scripts/published-dist.py marj "$VERSION" dist
+          uv run --no-project "$RUNNER_TEMP/scripts/published-dist.py" "$PROJECT" "$VERSION" dist
           # hatch-vcs takes the version from the tag; a dev version here means it didn't.
           unzip -p dist/*.whl '*.dist-info/METADATA' | grep -qx "Version: $VERSION"
-      - env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          PREVIOUS: ${{ needs.plan.outputs.previous }}
-        run: |
-          uv run --no-project scripts/release.py notes --since "v$PREVIOUS" --until "v$VERSION" > release-notes.md
+      - run: |
+          uv run --no-project "$RUNNER_TEMP/scripts/release.py" "$PROJECT" notes --root . --since "$PREVIOUS_TAG" --until "$TAG" > release-notes.md
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release
+          name: ${{ env.PROJECT }}-release
           path: |
             dist/
             release-notes.md
 
-  pypi:
-    needs: [plan, build]
+  kint-pypi:
+    needs: [kint-plan, kint-build]
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/marj/${{ needs.plan.outputs.version }}/
+      url: https://pypi.org/project/kint/${{ needs.kint-plan.outputs.version }}/
     permissions:
       id-token: write
-    steps:
+    env:
+      PROJECT: kint
+    steps: &pypi-steps
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release
+          name: ${{ env.PROJECT }}-release
       - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
         with:
           # A run finishing a tag must not fail on files an earlier run uploaded.
           skip-existing: true
 
-  github-release:
-    needs: [plan, pypi]
+  kint-github-release:
+    needs: [kint-plan, kint-pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    steps:
+    env:
+      PROJECT: kint
+      TAG: ${{ needs.kint-plan.outputs.tag }}
+      LATEST: "false" # the repository's latest release is marj's
+    steps: &github-release-steps
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release
+          name: ${{ env.PROJECT }}-release
       - env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           # A draft means an earlier run failed partway: finish it instead.
-          draft=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
           if [ "$draft" = "true" ]; then
-            gh release upload "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md --draft=false
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md --latest="$LATEST" --draft=false
           else
-            gh release create "v$VERSION" dist/* \
+            gh release create "$TAG" dist/* \
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
-              --title "v$VERSION" \
+              --title "$TAG" \
+              --latest="$LATEST" \
               --notes-file release-notes.md
           fi
+
+  # A job is skipped when any job before it in its chain was, unless its condition calls a status
+  # function. kint's jobs are skipped when only marj is released, so each marj job calls
+  # !cancelled() and names the result it needs.
+  marj-plan:
+    needs: [kint-plan, kint-github-release]
+    if: >-
+      !cancelled() && needs.kint-plan.result == 'success' &&
+      (needs.kint-plan.outputs.release == 'false' || needs.kint-github-release.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # to push the tag
+      actions: read # to check the latest main commit's tests
+    env:
+      PROJECT: marj
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      previous-tag: ${{ steps.plan.outputs.previous-tag }}
+    steps: *plan-steps
+
+  marj-build:
+    needs: marj-plan
+    if: ${{ !cancelled() && needs.marj-plan.result == 'success' && needs.marj-plan.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: marj
+      FOLDER: .
+      VERSION: ${{ needs.marj-plan.outputs.version }}
+      TAG: ${{ needs.marj-plan.outputs.tag }}
+      PREVIOUS_TAG: ${{ needs.marj-plan.outputs.previous-tag }}
+    steps: *build-steps
+
+  marj-pypi:
+    needs: [marj-plan, marj-build]
+    if: ${{ !cancelled() && needs.marj-build.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/marj/${{ needs.marj-plan.outputs.version }}/
+    permissions:
+      id-token: write
+    env:
+      PROJECT: marj
+    steps: *pypi-steps
+
+  marj-github-release:
+    needs: [marj-plan, marj-pypi]
+    if: ${{ !cancelled() && needs.marj-pypi.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      PROJECT: marj
+      TAG: ${{ needs.marj-plan.outputs.tag }}
+      LATEST: "true"
+    steps: *github-release-steps

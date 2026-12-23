@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from .shared import SCRIPTS
+
 
 @pytest.mark.parametrize(
     ("test_status", "current", "published", "expected", "polls", "extra_env"),
@@ -28,6 +30,7 @@ import pytest
         ("failure", "tip", "true", "quiet", 0, {"NOTHING_TO_RELEASE": "1"}),
         ("missing", "tip", "true", "quiet", 0, {"NOTHING_TO_RELEASE": "1"}),
         ("in_progress", "tip", "true", "quiet", 0, {"NOTHING_TO_RELEASE": "1"}),
+        ("success", "tip", "true", "defer", 0, {"PROBLEMS": "kint has changes to release first"}),
         # Before the first tag there is no Release to finish, whatever `gh` would say.
         ("success", "tip", "false", "tag", 0, {"LATEST": "0.0.0"}),
         ("failure", "tip", "false", "defer", 0, {"LATEST": "0.0.0"}),
@@ -42,8 +45,7 @@ def test_plan_requires_success_on_current_main(
     polls: int,
     extra_env: dict[str, str],
 ):
-    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
-    planner = textwrap.dedent(workflow.split("        run: |\n", 1)[1].split("\n  build:")[0])
+    planner = (SCRIPTS / "plan-release.sh").read_text()
     stubs = r"""
     gh() {
       case "$1 $2" in
@@ -60,6 +62,8 @@ def test_plan_requires_success_on_current_main(
     }
     uv() {
       case "$*" in
+        *"release.py marj tag-prefix") echo v ;;
+        *"marj check-dependencies --until tip") echo "$PROBLEMS"; [ -z "$PROBLEMS" ] ;;
         *"latest --below"*) echo 0.115.2 ;;
         *latest) echo "${LATEST:-0.115.3}" ;;
         *"version --since v${LATEST:-0.115.3} --until tip") [ -z "$NOTHING_TO_RELEASE" ] || return 2; echo 0.115.4 ;;
@@ -85,10 +89,11 @@ def test_plan_requires_success_on_current_main(
     status_index, sleeps = tmp_path / "status-index", tmp_path / "sleeps"
     status_index.write_text("0\n")
     result = subprocess.run(
-        ["bash", "-e", "-o", "pipefail", "-c", textwrap.dedent(stubs) + planner],
+        ["bash", "-c", textwrap.dedent(stubs) + planner],
         env={
             **os.environ,
             **extra_env,
+            "PROJECT": "marj",
             "TEST_STATUS": test_status,
             "CURRENT": current,
             "PUBLISHED": published,
@@ -109,18 +114,19 @@ def test_plan_requires_success_on_current_main(
         assert "timed out after 15 minutes" in summary.read_text()
     if expected == "defer":
         assert output.read_text() == "release=false\n"
-        assert "Release deferred:" in summary.read_text()
+        assert "release deferred:" in summary.read_text()
         assert not pushed.exists()
     elif expected == "quiet":
         assert output.read_text() == "release=false\n"
         assert not pushed.exists()
     elif expected == "tag":
         assert "version=0.115.4\n" in output.read_text()
-        assert f"previous={extra_env.get('LATEST', '0.115.3')}\n" in output.read_text()
+        assert "tag=v0.115.4\n" in output.read_text()
+        assert f"previous-tag=v{extra_env.get('LATEST', '0.115.3')}\n" in output.read_text()
         assert pushed.read_text() == "push origin tip:refs/tags/v0.115.4\n"
         assert "Releasing main commit tip" in summary.read_text()
     else:
         assert "version=0.115.3\n" in output.read_text()
-        assert "previous=0.115.2\n" in output.read_text()
+        assert "previous-tag=v0.115.2\n" in output.read_text()
         assert "Finishing existing tag" in summary.read_text()
         assert not pushed.exists()

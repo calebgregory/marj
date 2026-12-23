@@ -1,9 +1,10 @@
-"""Change files in changes/: one per PR, versioned only when a release picks them up.
+"""Change files in a project's changes/: one per PR that changes the project, versioned only
+when a release picks them up.
 
 A change file is `YYYY-MM-DD-<two-to-six-word-title>.md`, dated the day the work started.
 Its first line names the bump (`# Patch`, `# Minor`, `# Major`) and the rest is the
-changelog entry. A release is made of the files added since the previous `v*` tag. See
-changes/README.md.
+changelog entry. A release is made of the files added since the project's previous
+tag. See changes/README.md.
 """
 
 import enum
@@ -13,7 +14,7 @@ import typing as ty
 from collections import abc, defaultdict
 
 README: ty.Final = "README.md"
-# The version before the first release: a repo with no `v*` tag releases everything in
+# The version before the first release: a project with no tag releases everything in its
 # changes/ as this version raised by the highest bump among them.
 START: ty.Final = "0.0.0"
 _NAME: ty.Final = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+){1,5}\.md$")
@@ -151,3 +152,7 @@ def release_notes(changes: abc.Mapping[str, str]) -> str:
 def pyproject_version(pyproject: str) -> str | None:
     """`[project]`'s static version, or None when the version is dynamic."""
     return tomllib.loads(pyproject).get("project", {}).get("version")
+
+
+def pyproject_dependencies(pyproject: str) -> list[str]:
+    return tomllib.loads(pyproject).get("project", {}).get("dependencies", [])

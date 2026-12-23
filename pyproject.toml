@@ -25,6 +25,7 @@ dev = [
     "pre-commit",
     "pytest",
     "pytest-xdist>=3.8.0",
+    "pyyaml",
     "ruff",
 ]
 
@@ -33,10 +34,14 @@ requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 # The version is the nearest v* tag; a commit past it gets a dev version. A tree without git
-# history builds as 0.0.0.
+# history builds as 0.0.0. By default hatch-vcs would also take kint's `kint-v*` tags.
 [tool.hatch.version]
 source = "vcs"
-raw-options = { fallback_version = "0.0.0" }
+
+[tool.hatch.version.raw-options]
+fallback_version = "0.0.0"
+tag_regex = '^v(?P<version>\d+\.\d+\.\d+)$'
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/marj"]
