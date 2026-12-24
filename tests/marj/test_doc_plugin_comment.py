@@ -117,6 +117,58 @@ def test_a_reply_to_a_resolved_thread_is_refused_with_what_to_do_instead() -> No
     assert status == b"error this thread is resolved: start a new thread on the passage to go on"
 
 
+def test_a_thread_is_resolved_by_its_key() -> None:
+    first = _first()
+    key = _thread_key("/notes/plan.md", first)
+    assert "resolvable" in _answered_threads("/notes/plan.md", first).splitlines()
+
+    after = _answered("/notes/plan.md", first, "author Bo", f"resolves {key}", f"at {_AT}")
+
+    [resolution] = parse.parse(after, "markdown").resolutions
+    assert (resolution.author, resolution.at) == ("Bo", _AT)
+    said = _answered_threads("/notes/plan.md", after).splitlines()
+    assert "resolved" in said and "resolvable" not in said
+
+
+def test_a_thread_with_a_reply_since_it_was_read_is_not_resolved() -> None:
+    first = _first()
+    key = _thread_key("/notes/plan.md", first)
+    replied = _answered("/notes/plan.md", first, "author Bo", f"re {key}", "body and?")
+
+    status, _ = _ask("/notes/plan.md", replied, "author Ada", f"resolves {key}")
+
+    assert status.startswith(b"error no thread")
+
+
+def test_write_comment_resolves_a_thread_in_the_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", str(tmp_path / "state"))
+    note, text = tmp_path / "plan.md", _first()
+    note.write_text(text)
+
+    answer = _write(str(note), text, "author Bo", f"resolves {_thread_key(str(note), text)}")
+
+    assert answer == [b"ok 7", b"written"]
+    assert len(parse.parse(note.read_text(), "markdown").resolutions) == 1
+
+
+@pytest.mark.parametrize("extra", ["body and?", "re {key}", "start 0", "end 4", "resolves {key}"])
+def test_a_request_that_resolves_and_does_anything_else_is_refused(
+    extra: str, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", str(tmp_path / "state"))
+    note, text = tmp_path / "plan.md", _first()
+    note.write_text(text)
+    key = _thread_key(str(note), text)
+    fields = ("author Bo", f"resolves {key}", extra.format(key=key))
+
+    status, _ = _ask(str(note), text, *fields)
+    answer = _write(str(note), text, *fields)
+
+    refused = b"error a request resolves one thread or adds a comment, not both"
+    assert (status, answer[0]) == (refused, refused)
+    assert note.read_text() == text
+
+
 def test_a_passage_below_the_threads_section_is_refused_with_how_to_comment_there() -> None:
     text = _first() + "\nA later paragraph.\n"
     start = text.index("later")

@@ -557,6 +557,10 @@ thread in the text has that key, as when someone else replied after it was read.
 file: lemonaid writes it only if the file still holds the text it sent. The comment isn't
 marked as a lemon's, so it waits on the lemon watching the file.
 
+A request with `resolves <key>` in place of the range and the body resolves that thread, as
+`marj comments resolve` does, under the same rules: it is refused when the thread has changed
+since it was read. `threads` marks each thread that isn't resolved `resolvable`.
+
 lemonaid asks first with `write-comment`, the same request under another name, and marj
 writes that comment itself, as `marj comments add` and `reply` do: under marj's lock, and only
 while the file still holds the text lemonaid sent. The request may also name the file's
