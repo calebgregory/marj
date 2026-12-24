@@ -75,11 +75,10 @@ def _yield_thread_lines(
 
 def _yield_whole_thread(thread: model.Thread, nodes: list[model.Node]) -> abc.Iterator[str]:
     """What a reader that shows the whole thread needs: the passage it is on, whether it is
-    resolved, and every comment, in the order the thread reads."""
+    resolved or can be, and every comment, in the order the thread reads."""
     if thread.anchor is not None:
         yield f"span {thread.anchor.start} {thread.anchor.end}"
-    if thread.root.resolved:
-        yield "resolved"
+    yield "resolved" if thread.root.resolved else "resolvable"
     for node in nodes:
         yield f"comment {_one_line(node.comment.author)}"
         if node.comment.at:

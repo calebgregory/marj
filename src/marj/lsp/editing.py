@@ -119,6 +119,10 @@ def has_comment(kind: model.FileKind, comment_id: str) -> abc.Callable[[str], bo
     return lambda text: parse.parse(text, kind).comment(comment_id) is not None
 
 
+def has_resolution(kind: model.FileKind, comment_id: str) -> abc.Callable[[str], bool]:
+    return lambda text: any(r.resolves == comment_id for r in parse.parse(text, kind).resolutions)
+
+
 async def _lands(
     ls: CommentsServer, document: TextDocument, landed: abc.Callable[[str], bool]
 ) -> bool:

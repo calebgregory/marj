@@ -12,8 +12,8 @@ from lsprotocol import types
 from pygls import uris
 from pygls.lsp.client import LanguageClient
 
-from marj import doc_plugin_write, host
-from marj.comments import cli, notice, operations, parse
+from marj import doc_plugin_keys, doc_plugin_write, host
+from marj.comments import cli, notice, operations, parse, threads
 from marj.lsp import positions, registry
 
 _WAIT: ty.Final = 10.0
@@ -1283,6 +1283,30 @@ def test_a_person_s_comment_goes_into_a_saved_buffer_that_holds_the_file(
         [comment] = parse.parse(editor.texts[uri], "markdown").comments
         assert (comment.author, comment.body) == ("Ada", "Which Friday?")
         assert notes.read_text() == text  # the editor saves it, with the rest of the buffer
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_person_resolving_a_thread_reaches_a_buffer_that_holds_the_file(
+    env, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    notes = tmp_path / "plan.md"
+    notes.write_text("# Plan\n\nShip it on Friday.\n")
+    _person_comment(notes, notes.read_text())
+    text = notes.read_text()
+    [thread] = threads.threads(parse.parse(text, "markdown"))
+    fields = [("author", "Bo"), ("resolves", doc_plugin_keys.key(thread))]
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(notes)
+        await _until(lambda: bool(editor.diagnostics))
+
+        written = await asyncio.to_thread(doc_plugin_write.written, str(notes), text, fields)
+        assert written == "written"
+        [resolution] = parse.parse(editor.texts[uri], "markdown").resolutions
+        assert (resolution.author, resolution.resolves) == ("Bo", thread.root.comment.id)
+        assert notes.read_text() == text
 
     _drive(env, tmp_path, scenario)
 
