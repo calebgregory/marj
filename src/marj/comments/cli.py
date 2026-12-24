@@ -29,9 +29,9 @@ import sys
 import typing as ty
 from collections import abc
 
-from .. import file, host, identity, location, signature
+from .. import config, file, host, identity, location, signature
 from ..lsp import registry
-from . import edits, listing, messages, model, notice, operations, parse
+from . import edits, listing, messages, model, notifications, operations, parse
 
 _ATTEMPTS: ty.Final = 3
 _T = ty.TypeVar("_T")
@@ -177,54 +177,46 @@ _SURROGATE: ty.Final = re.compile("[\ud800-\udfff]")
 
 def _add(a: argparse.Namespace) -> int:
     body = _body(a.body)
-    told: list[str] = []
     comment_id = _carry_out(
         a.target,
         operations.Add(a.lines, a.author, body, a.quote or ""),
         who=a.who,
         retry=False,
-        replaced=lambda _before, _after, written: told.append(_tell_the_inbox(a, written, body)),
+        replaced=_report_to_kint(a.target),
     )
-    if not told:  # it went to an editor's buffer
-        _tell_the_inbox(a, comment_id, body)
     print(comment_id)
     return 0
 
 
 def _reply(a: argparse.Namespace) -> int:
     body = _body(a.body)
-    told: list[str] = []
     comment_id = _carry_out(
         a.target,
         operations.Reply(a.re, a.author, body, a.after or ""),
         who=a.who,
-        replaced=lambda _before, _after, written: told.append(_tell_the_inbox(a, written, body)),
+        replaced=_report_to_kint(a.target),
     )
-    if not told:  # it went to an editor's buffer
-        _tell_the_inbox(a, comment_id, body)
     print(comment_id)
     return 0
 
 
-def _tell_the_inbox(a: argparse.Namespace, comment_id: str | None, body: str) -> str:
-    """A lemon's comment (`--self`) shows in the inbox, under that lemon; a person's, written
-    with `--as`, doesn't. Written to the file, we post it while we hold the file's lock, so
-    a strip can't remove the comment between the write and the post and leave the row
-    unread for good."""
-    if a.use_self and comment_id:
+def _report_to_kint(target: pathlib.Path) -> "_Replaced":
+    """Report the text a write left in *target* to kint (`notifications.observe`), while we
+    hold the file's lock, so a strip can't change the file between the write and the report.
+    Outside the vault nothing else watches the file for the reader, so this is how they
+    hear of a lemon's reply. A write sent to an editor's buffer is reported by the editor's
+    server instead."""
+
+    def report(_before: str, after: str, _result: object) -> None:
         try:
-            notice.replied(a.target, a.author, comment_id, body, _own_channel())
-        except (sqlite3.Error, OSError, ValueError) as error:
+            doc = parse.parse(after, _kind(target))
+            notifications.observe(target, doc, identity.mine(config.load()))
+        except (OSError, ValueError, sqlite3.Error) as error:
             # the comment is written, so the command succeeds: failing here would have a
             # lemon that retries write it twice
-            print(f"{comment_id} is written, but the inbox wasn't told: {error}", file=sys.stderr)
-    return comment_id or ""
+            print(f"{target} is written, but kint wasn't told: {error}", file=sys.stderr)
 
-
-def _own_channel() -> str:
-    """The calling lemon's inbox channel, or "" when nothing names it, which leaves its reply
-    row under no lemon."""
-    return host.own_channel()
+    return report
 
 
 def own_signature(target: pathlib.Path) -> str:
@@ -237,26 +229,19 @@ def own_signature(target: pathlib.Path) -> str:
 
 
 def _resolve(a: argparse.Namespace) -> int:
-    _carry_out(a.target, operations.Resolve(a.id, a.author), who=a.who)
+    _carry_out(
+        a.target,
+        operations.Resolve(a.id, a.author),
+        who=a.who,
+        replaced=_report_to_kint(a.target),
+    )
     return 0
 
 
 def _strip(a: argparse.Namespace) -> int:
-    """The comments the strip took out of the file can't be read any more, so they leave
-    the inbox, as the text it actually changed says, under the file's lock. A strip sent
-    to an unsaved buffer counts when the editor saves it."""
-    kind = _kind(a.target)
-    failed: list[str] = []
-
-    def drop_from_the_inbox(before: str, after: str, _result: object) -> None:
-        try:
-            notice.removed(a.target, notice.comment_ids(before, kind), after, kind)
-        except (sqlite3.Error, OSError) as error:
-            failed.append(str(error))
-
-    _carry_out(a.target, operations.Strip(), replaced=drop_from_the_inbox)
-    for error in failed:
-        print(f"stripped, but the inbox rows for it weren't updated: {error}", file=sys.stderr)
+    """The comments the strip took out of the file can't be read any more: reporting what
+    the file holds now leaves them out of its inbox row."""
+    _carry_out(a.target, operations.Strip(), replaced=_report_to_kint(a.target))
     return 0
 
 
@@ -387,11 +372,8 @@ def _migrate(a: argparse.Namespace) -> int:
                 print(f"{target}: would migrate")
                 continue
 
+            # comments that get new ids were written before kint, so they count as read
             migrated = _rewrite(target, functools.partial(_migrated, kind=_kind(target)))
-            try:
-                notice.renamed(target, migrated.new_by_old)
-            except (sqlite3.Error, OSError) as error:
-                print(f"{target}: migrated, but its inbox rows weren't: {error}", file=sys.stderr)
             print(f"{target}: migrated, {len(migrated.new_by_old)} id(s) renamed")
         except (_Refused, ValueError, registry.Unreachable) as refusal:
             print(f"{target}: {refusal}", file=sys.stderr)

@@ -265,10 +265,11 @@ local function value(x)
   return x
 end
 
--- `unread_ids` are the comments the file's inbox row says you haven't seen, so a reply
--- written while the file was closed is marked when it opens.  Returns the comments newly
--- unread, for announcing.
-function M.set(buf, threads, encoding, unread_ids)
+-- Install `threads`, with `unread_ids` the comments the server lists as unread and
+-- `unread_resolutions` the unread resolutions among them ({resolves, author, by}).  Returns
+-- the comments newly unread, and for those that arrived as a resolution, who resolved them,
+-- by id.  A comment the buffer didn't have before arrives as a reply.
+function M.set(buf, threads, encoding, unread_ids, unread_resolutions)
   for _, thread in ipairs(threads) do
     thread.anchor = value(thread.anchor)
     for _, comment in ipairs(thread.comments) do
@@ -278,29 +279,39 @@ function M.set(buf, threads, encoding, unread_ids)
   end
   -- the server sorts anchored threads by position and puts orphans last
   local previous = by_buf[buf]
+  -- a comment is unread exactly when the server lists it (`unread_ids`), except one you have
+  -- just read: it stays hidden until threads arrive that no longer list it, and is then
+  -- forgotten, so a later listing (a new resolution of it) marks it again
+  local listed = {}
+  for _, id in ipairs(unread_ids or {}) do listed[id] = true end
+  local hidden = {}
+  for id in pairs(previous and previous.hidden or {}) do
+    if listed[id] then hidden[id] = true end
+  end
   local st = {
     threads = threads, encoding = encoding, following = previous and previous.following, tick = 0,
-    unread = {},
-    read = previous and previous.read or {}, -- ids you have visited, never marked again
+    unread = {}, listed = listed, hidden = hidden,
   }
-  -- a lemon's comment new since the last notification is unread, and so is one the inbox
-  -- row lists; on the buffer's first notification nothing else is, since all would be new
-  local from_inbox = {}
-  for _, id in ipairs(unread_ids or {}) do from_inbox[id] = true end
+  -- what arrived is what is unread now and wasn't listed before
+  local listed_before = previous and previous.listed or {}
+  local resolver = {}
+  for _, resolution in ipairs(unread_resolutions or {}) do
+    resolver[resolution.resolves] = resolver[resolution.resolves] or resolution.author
+  end
   local known = {}
   for _, thread in ipairs(previous and previous.threads or {}) do
     for _, comment in ipairs(thread.comments) do known[comment.id] = true end
   end
-  local arrived = {}
+  local arrived, resolved_by = {}, {}
   for _, thread in ipairs(threads) do
     for _, comment in ipairs(thread.comments) do
       local id = comment.id
-      local new_reply = previous and not known[id] and comment.by == "lemon" and not comment.resolved
-      if previous and previous.unread[id] then
+      if listed[id] and not hidden[id] then
         st.unread[id] = true
-      elseif not st.read[id] and (new_reply or (from_inbox[id] and not known[id])) then
-        st.unread[id] = true
-        arrived[#arrived + 1] = comment
+        if not listed_before[id] then
+          arrived[#arrived + 1] = comment
+          if resolver[id] and (not previous or known[id]) then resolved_by[id] = resolver[id] end
+        end
       end
     end
   end
@@ -318,7 +329,7 @@ function M.set(buf, threads, encoding, unread_ids)
   local expected = 0
   for _, thread in ipairs(threads) do expected = expected + #(thread.markers or {}) end
   if #st.markers < expected then M.on_stale(buf) end
-  return arrived
+  return arrived, resolved_by
 end
 
 -- Draws the anchors again where nvim has carried them since the notification.
@@ -340,9 +351,9 @@ end
 function M.mark_seen(buf, comment)
   local st = by_buf[buf]
   if not (st and comment) then return {} end
-  st.read[comment.id] = true
   if not st.unread[comment.id] then return {} end
   st.unread[comment.id] = nil
+  st.hidden[comment.id] = true
   M.redraw(buf)
   return { comment.id }
 end

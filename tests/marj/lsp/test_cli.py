@@ -2,15 +2,14 @@ import argparse
 import json
 import os
 import pathlib
-import subprocess
 import threading
 import time
 import typing as ty
 
 import pytest
 
-from marj import location
-from marj.comments import edits, notice
+from marj import config, identity, location
+from marj.comments import edits, listing, notifications, parse
 from marj.lsp import cli, registry
 
 from ..conftest import terminal_commands
@@ -49,7 +48,9 @@ def _open_in(monkeypatch, tmp_path, *, server_at: str, caller_at: str) -> list[d
         cli.registry,
         "request",
         lambda record, message, timeout=None: (
-            {"holds": False}
+            {"open": False}
+            if message["op"] == "buffer"
+            else {"holds": False}
             if message["op"] == "holds"
             else asked.append(message) or {"shown": True}
         ),
@@ -147,7 +148,9 @@ def shown(monkeypatch) -> list[str]:
         cli.registry,
         "request",
         lambda record, message, timeout=None: (
-            {"holds": False}
+            {"open": False}
+            if message["op"] == "buffer"
+            else {"holds": False}
             if message["op"] == "holds"
             else asked.append(record.location.workspace) or {"shown": True}
         ),
@@ -156,11 +159,45 @@ def shown(monkeypatch) -> list[str]:
     return asked
 
 
+@pytest.fixture(autouse=True)
+def _reader_is_caleb(tmp_path, monkeypatch) -> None:
+    """The reader is caleb.gregory, who starts the threads these tests' lemons reply in."""
+    settings = tmp_path / "marj.toml"
+    settings.write_text('author = "caleb.gregory"\n[identity]\nprefer = ["config"]\n')
+    monkeypatch.setenv("MARJ_CONFIG", str(settings))
+
+
+def _report(path: pathlib.Path, text: str) -> None:
+    """Write *text* to *path* and report it to kint, as marj's CLI does after a write."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    kind = "python" if path.suffix == ".py" else "markdown"
+    notifications.observe(path, parse.parse(text, kind), identity.mine(config.load()))
+
+
+def _with_a_lemon_s_reply(text: str, kind: str, *, anchor: tuple[int, int]) -> str:
+    """*text* with a thread caleb.gregory started on *anchor*, and a reply to it from a lemon
+    that he hasn't read."""
+    added = edits.add_comment(
+        text, kind, *anchor, author="caleb.gregory", body="why?",
+        at="2026-12-01T00:00:00Z", comment_id="Root",
+    )  # fmt: skip
+    text = edits.apply(text, added.edits)
+    replied = edits.reply(
+        text, kind, "Root", author="HillyHad (Author)", body="because",
+        at="2026-12-01T00:01:00Z", comment_id="Reply", by_lemon=True,
+    )  # fmt: skip
+    return edits.apply(text, replied.edits)
+
+
 def _lemon_wrote_in(monkeypatch, note: pathlib.Path, *, session: str) -> None:
-    """An unread reply in *note* from claude:abc, which runs in tmux session *session*."""
+    """An unread reply in *note* from a lemon, and claude:abc, which runs in tmux session
+    *session*, runs the command. Until lemons sign with identities, kint can't say which
+    lemon replied, so the open goes beside the caller."""
     lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": session}}
     monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
-    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:abc")
+    monkeypatch.setenv("FAKE_CHANNEL", "claude:abc")
+    _report(note, _with_a_lemon_s_reply("# Guide\n\nSome text.\n", "markdown", anchor=(9, 19)))
 
 
 def _editor_open(*words: str) -> int:
@@ -183,7 +220,7 @@ def test_an_editor_beside_the_lemon_without_the_file_open_gives_way_to_a_new_one
 
     assert (shown, terminal_commands()) == (
         [],
-        [["lemon", "open-beside", "claude:abc", "--", "/opt/bin/nvim", str(note.resolve())]],
+        [["lemon", "open-beside", "claude:abc", "--", "/opt/bin/nvim", "+3", str(note.resolve())]],
     )
 
 
@@ -282,29 +319,13 @@ def test_with_no_lemon_the_editor_whose_workspace_holds_the_file_comes_before_yo
     assert shown == ["repo-editor"]
 
 
-def test_lemon_names_whom_to_open_beside_over_the_latest_replier(
-    monkeypatch, shown, tmp_path
-) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    _editors(tmp_path, "a-session", "b-session")
-    lemons = {
-        "claude:a": {"front_end": "tmux", "instance": _SERVER, "workspace": "a-session"},
-        "claude:b": {"front_end": "tmux", "instance": _SERVER, "workspace": "b-session"},
-    }
-    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
-    notice.replied(note, "HillyHad", "c1", "first", lemon="claude:a")
-    notice.replied(note, "HillyHad", "c2", "later", lemon="claude:b")
-
-    _editor_open(str(note), "--lemon", "claude:a")
-
-    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:a"])
-
-
 def test_an_editor_that_doesnt_answer_passes_to_the_next(monkeypatch, shown, tmp_path) -> None:
     guide = tmp_path / "repo" / "guide.md"  # no lemon wrote in it, so no lemon to open beside
     _editors(tmp_path, "work", "lma")
 
     def request(record, message, timeout=None):
+        if message["op"] == "buffer":
+            return {"open": False}  # no unsaved text to look in
         if record.location.workspace == "work":
             raise registry.Unreachable("the socket is gone")
         if message["op"] == "holds":
@@ -389,31 +410,9 @@ def test_an_editor_with_a_client_or_the_default_opens_without_a_warning(
 
 
 def _replied_in(code: pathlib.Path) -> None:
-    """*code* holds a thread anchored on its line 5, with an unread reply from claude:abc."""
+    """*code* holds a thread anchored on its line 5, with an unread reply from a lemon."""
     text = "import os\n\n\ndef f(x):\n    return x + 1\n"
-    added = edits.add_comment(
-        text,
-        "python",
-        12,
-        len(text),
-        author="caleb.gregory",
-        body="why?",
-        at="2026-12-01T00:00:00Z",
-        comment_id="Root",
-    )
-    text = edits.apply(text, added.edits)
-    replied = edits.reply(
-        text,
-        "python",
-        "Root",
-        author="HillyHad (Author)",
-        body="because",
-        at="2026-12-01T00:01:00Z",
-        comment_id="Reply",
-    )
-    code.parent.mkdir(parents=True, exist_ok=True)
-    code.write_text(edits.apply(text, replied.edits))
-    notice.replied(code, "HillyHad (Author)", "Reply", "because", lemon="claude:abc")
+    _report(code, _with_a_lemon_s_reply(text, "python", anchor=(12, len(text))))
 
 
 @pytest.mark.parametrize(
@@ -432,6 +431,97 @@ def test_without_a_line_the_editor_opens_at_the_lemons_latest_unread_reply(
     assert terminal_commands()[0][5] == expected
 
 
+def _two_threads_with_lemon_replies(code: pathlib.Path) -> None:
+    """*code* holds a thread on line 1 with a lemon's reply ("Older"), and one on line 5 with a
+    later one ("Newer"), both unread."""
+    text = "import os\n\n\ndef f(x):\n    return x + 1\n"
+    for root, anchor, reply, at in (
+        ("One", (0, 10), "Older", "2026-12-01T00:01:00Z"),
+        ("Two", (12, len(text)), "Newer", "2026-12-01T00:02:00Z"),
+    ):
+        added = edits.add_comment(
+            text, "python", *anchor, author="caleb.gregory", body="why?",
+            at="2026-12-01T00:00:00Z", comment_id=root,
+        )  # fmt: skip
+        text = edits.apply(text, added.edits)
+        replied = edits.reply(
+            text, "python", root, author="HillyHad (Author)", body="because",
+            at=at, comment_id=reply, by_lemon=True,
+        )  # fmt: skip
+        text = edits.apply(text, replied.edits)
+    _report(code, text)
+
+
+def _read(code: pathlib.Path, *comment_ids: str) -> None:
+    doc, mine = parse.parse(code.read_text(), "python"), identity.mine(config.load())
+    notifications.mark_seen(code, doc, comment_ids, mine)
+
+
+@pytest.mark.parametrize(
+    ("read", "opens_at"),
+    [(("Newer",), "Older"), (("Newer", "Older"), None)],
+    ids=["the newer one read", "both read"],
+)
+def test_the_editor_opens_at_the_newest_reply_you_haven_t_read(
+    monkeypatch, shown, tmp_path, read, opens_at
+) -> None:
+    code = tmp_path / "scratch" / "code.py"
+    _two_threads_with_lemon_replies(code)
+    line = opens_at and listing.reply_line(code.read_text(), "python", opens_at)
+    expected = [f"+{line}"] if line else []
+    _read(code, *read)
+    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+
+    _editor_open(str(code), "--lemon", "claude:abc")
+
+    assert terminal_commands()[0][5:] == [*expected, str(code.resolve())]
+
+
+def test_an_empty_buffer_in_the_editor_holding_the_file_has_no_reply_to_open_at(
+    monkeypatch, tmp_path
+) -> None:
+    """The buffer is what the reader sees, so a reply only the saved file still holds isn't
+    one to go to."""
+    code = tmp_path / "scratch" / "code.py"
+    _replied_in(code)
+    _editor(os.getpid(), workspace="other")
+    asked_to_show: list[object] = []
+
+    def request(record, message, timeout=None):
+        match message["op"]:
+            case "holds":
+                return {"holds": True}
+            case "buffer":
+                return {"open": True, "text": "", "state": "unsaved"}
+        asked_to_show.append(message.get("reply"))
+        return {"shown": True}
+
+    monkeypatch.setattr(cli.registry, "request", request)
+
+    _editor_open(str(code))
+
+    assert asked_to_show == [None]
+
+
+def test_with_kint_s_store_broken_the_editor_opens_without_a_line(
+    monkeypatch, shown, tmp_path, capsys
+) -> None:
+    from ..conftest import break_kint
+
+    code = tmp_path / "scratch" / "code.py"
+    _replied_in(code)
+    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    break_kint()
+
+    exit_code = _editor_open(str(code), "--lemon", "claude:abc")
+
+    assert exit_code == 0
+    assert terminal_commands()[0][4:] == ["/opt/bin/nvim", str(code.resolve())]
+    assert "couldn't ask kint" in capsys.readouterr().err
+
+
 def test_a_file_whose_replier_has_ended_opens_beside_the_caller_at_that_reply(
     monkeypatch, shown, tmp_path
 ) -> None:
@@ -446,33 +536,6 @@ def test_a_file_whose_replier_has_ended_opens_beside_the_caller_at_that_reply(
         0,
         [["lemon", "open-beside", "codex:self", "--", "/opt/bin/nvim", "+5", str(code.resolve())]],
     )
-
-
-def test_a_replier_that_has_ended_gives_way_to_the_latest_one_still_running(
-    monkeypatch, shown, tmp_path
-) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    monkeypatch.setenv("FAKE_CHANNEL", "codex:self")
-    lemons = {"claude:a": {"front_end": "plain"}, "codex:self": {"front_end": "plain"}}
-    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
-    notice.replied(note, "A (Author)", "First", "one", lemon="claude:a")
-    notice.replied(note, "B (Author)", "Second", "two", lemon="claude:ended")
-
-    _editor_open(str(note))
-
-    assert terminal_commands()[0][:3] == ["lemon", "open-beside", "claude:a"]
-
-
-def test_from_a_shell_a_file_whose_replier_has_ended_opens_in_your_editor(
-    monkeypatch, shown, tmp_path
-) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    _editors(tmp_path, "work", "lma")
-    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:ended")
-
-    exit_code = _editor_open(str(note))
-
-    assert (exit_code, shown, terminal_commands()) == (0, ["lma"], [])
 
 
 def _ends_after_we_ask(monkeypatch) -> None:
@@ -495,19 +558,6 @@ def test_a_replier_that_ends_while_we_open_gives_way_to_the_caller_at_its_reply(
         0,
         [["lemon", "open-beside", "codex:self", "--", "/opt/bin/nvim", "+5", str(code.resolve())]],
     )
-
-
-def test_from_a_shell_a_replier_that_ends_while_we_open_gives_way_to_your_editor(
-    monkeypatch, shown, tmp_path
-) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    _editors(tmp_path, "work", "lma")
-    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:ended")
-    _ends_after_we_ask(monkeypatch)
-
-    exit_code = _editor_open(str(note))
-
-    assert (exit_code, shown, terminal_commands()) == (0, ["lma"], [])
 
 
 def test_a_named_lemon_that_has_ended_fails_so_the_inbox_can_fall_back(
@@ -565,6 +615,8 @@ def _shown_by(monkeypatch, *, holding: int | None = None) -> list[int]:
     shown_by: list[int] = []
 
     def request(record, message, timeout=None):
+        if message["op"] == "buffer":
+            return {"open": False}  # no unsaved text to look in
         if message["op"] == "holds":
             return {"holds": record.pid == holding}
         shown_by.append(record.pid)
@@ -583,6 +635,8 @@ def test_a_stalled_editor_doesn_t_hold_up_one_that_has_the_file_open(monkeypatch
     asked: list[tuple[int, str, float | None]] = []
 
     def request(record, message, timeout=None):
+        if message["op"] == "buffer":
+            return {"open": False}  # no unsaved text to look in
         asked.append((record.pid, message["op"], timeout))
         if record.pid == stalled:
             raise registry.Unreachable("the editor server didn't answer: timed out")
@@ -608,6 +662,8 @@ def test_every_editor_is_asked_at_once_whether_it_has_the_file_open(monkeypatch,
     shown_by: list[int] = []
 
     def request(record, message, timeout=None):
+        if message["op"] == "buffer":
+            return {"open": False}  # no unsaved text to look in
         if message["op"] == "holds":
             try:
                 both_asking.wait()
@@ -638,6 +694,8 @@ def test_an_editor_that_didn_t_answer_is_asked_to_show_last(monkeypatch, tmp_pat
     shows: list[int] = []
 
     def request(record, message, timeout=None):
+        if message["op"] == "buffer":
+            return {"open": False}  # no unsaved text to look in
         if message["op"] == "holds":
             if record.pid != stalled:
                 return {"holds": False}
@@ -672,7 +730,7 @@ def test_an_editor_with_the_file_open_shows_it_without_asking_where_the_replier_
 ) -> None:
     note = tmp_path / "notes" / "guide.md"
     _editor(os.getpid(), workspace="other")
-    notice.replied(note, "HillyHad", "c1", "done", lemon="claude:abc")
+    _report(note, _with_a_lemon_s_reply("# Guide\n\nSome text.\n", "markdown", anchor=(9, 19)))
     shown_by = _shown_by(monkeypatch, holding=os.getpid())
     asked_lemonaid: list[str] = []
     monkeypatch.setattr(cli.host, "has_ended", lambda lemon: asked_lemonaid.append(lemon) or False)
@@ -681,79 +739,6 @@ def test_an_editor_with_the_file_open_shows_it_without_asking_where_the_replier_
     _editor_open(str(note))
 
     assert (shown_by, asked_lemonaid) == ([os.getpid()], [])
-
-
-def test_a_dismissed_newer_reply_leaves_the_open_to_the_older_replier_s(
-    monkeypatch, tmp_path
-) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    for pid, workspace in ((os.getpid(), "a-session"), (os.getppid(), "b-session")):
-        registry.write(
-            registry.Record(
-                pid=pid,
-                socket="/nowhere.sock",
-                roots=(),
-                location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
-                started=1.0,
-            )
-        )
-    lemons = {
-        "claude:a": {"front_end": "tmux", "instance": _SERVER, "workspace": "a-session"},
-        "claude:b": {"front_end": "tmux", "instance": _SERVER, "workspace": "b-session"},
-    }
-    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
-    notice.replied(note, "A (Author)", "First", "one", lemon="claude:a")
-    notice.replied(note, "B (Author)", "Second", "two", lemon="claude:b")
-    row = notice.channel(note, "claude:b")
-    subprocess.run([os.environ["MARJ_LEMONAID"], "inbox", "read", "--channel", row], check=True)
-    shown: list[tuple[str, str | None]] = []
-
-    def request(record, message, timeout=None):
-        if message["op"] == "show":
-            shown.append((record.location.workspace, message["reply"]))
-        return {"holds": False} if message["op"] == "holds" else {"shown": True}
-
-    monkeypatch.setattr(cli.registry, "request", request)
-    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
-
-    _editor_open(str(note))
-
-    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:a"])
-
-
-def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, tmp_path) -> None:
-    note = tmp_path / "notes" / "guide.md"
-    for pid, workspace in ((os.getpid(), "alpha"), (os.getppid(), "beta")):
-        registry.write(
-            registry.Record(
-                pid=pid,
-                socket="/nowhere.sock",
-                roots=(),
-                location=location.Location("tmux", _SERVER, workspace, pane=f"%{pid}"),
-                started=1.0,
-            )
-        )
-    lemons = {
-        "claude:alpha": {"front_end": "tmux", "instance": _SERVER, "workspace": "alpha"},
-        "claude:beta": {"front_end": "tmux", "instance": _SERVER, "workspace": "beta"},
-    }
-    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
-    monkeypatch.setenv("FAKE_CHANNEL", "claude:beta")  # the calling lemon
-    notice.replied(note, "Alpha (Author)", "First", "one", lemon="claude:alpha")
-    notice.seen(note, ["First"])  # the person read it
-    shown: list[str] = []
-
-    def request(record, message, timeout=None):
-        if message["op"] == "show":
-            shown.append(record.location.workspace)
-        return {"holds": False} if message["op"] == "holds" else {"shown": True}
-
-    monkeypatch.setattr(cli.registry, "request", request)
-    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
-
-    _editor_open(str(note))
-
-    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:beta"])
 
 
 def test_a_server_older_than_holds_is_asked_whether_it_has_the_buffer(
@@ -778,4 +763,5 @@ def test_a_server_older_than_holds_is_asked_whether_it_has_the_buffer(
 
     _editor_open(str(note), "--lemon", "claude:abc")
 
-    assert (asked, terminal_commands()) == (["holds", "buffer", "show"], [])
+    # the second `buffer` looks in its text for an unread reply to open at
+    assert (asked, terminal_commands()) == (["holds", "buffer", "buffer", "show"], [])

@@ -788,7 +788,8 @@ local function fake_inbox()
   local ok, rows = pcall(vim.json.decode, listed.stdout)
   return ok and rows or {}
 end
-local closed_row = "marj:" .. vim.env.FAKE_CHANNEL .. "|" .. resolved_closed
+-- under no lemon until lemons sign with identities
+local closed_row = "marj:|" .. resolved_closed
 check("the inbox row is written", vim.iter(fake_inbox()):any(function(r) return r.channel == closed_row end))
 local notes_before_open = #notes
 vim.cmd("edit " .. closed)
@@ -1448,6 +1449,79 @@ end
 vim.cmd("edit!")
 end
 flat_threads()
+
+-- 60. a comment is unread exactly when the latest threads list it, one you just read aside
+local function server_said()
+  local sb = vim.api.nvim_create_buf(false, true)
+  local function threads(with_reply)  -- fresh each time, since `state.set` fills them in
+    local comments = { { id = "c1", author = "Caleb Gregory", body = "q?", re = vim.NIL, span = vim.NIL } }
+    if with_reply ~= false then
+      comments[2] = { id = "r1", re = "c1", author = "BraveFig (Author)", body = "a", by = "lemon", span = vim.NIL }
+    end
+    return { { anchor = vim.NIL, markers = {}, comments = comments } }
+  end
+  local function said(unread, with_reply) return state.set(sb, threads(with_reply), "utf-16", unread) end
+  local function r1() return select(2, state.find_comment(sb, "r1")) end
+
+  said({}, false)
+  said({})
+  check("with nothing listed, a lemon's new reply isn't unread (notifications off)", not state.has_unread(sb))
+  local arrived = said({ "r1" })
+  check("a listed reply is unread and announced", state.comment_unread(sb, "r1") and #arrived == 1)
+  said({})
+  check("a row dismissed in the inbox: the next threads don't list it, so it isn't unread",
+    not state.comment_unread(sb, "r1"))
+  said({ "r1" })
+  state.mark_seen(sb, r1())
+  said({ "r1" })
+  check("a late threads that still lists what you just read leaves it read", not state.comment_unread(sb, "r1"))
+  said({})
+  arrived = said({ "c1" })
+  check("a resolution of a comment you have read marks it again", state.comment_unread(sb, "c1") and #arrived == 1)
+  said({ "r1" })
+  check("and so does the reply, listed again once the server stopped listing it", state.comment_unread(sb, "r1"))
+  vim.api.nvim_buf_delete(sb, { force = true })
+end
+server_said()
+
+-- 61. what arrived is announced as a reply or a resolution, never one as the other
+local function announced()
+  local path = work .. "/announce.md"
+  vim.fn.writefile({ "# Announce" }, path)
+  local ab = vim.fn.bufadd(path)
+  vim.fn.bufload(ab)
+  local function comment(id, author, body, re)
+    return { id = id, re = re or vim.NIL, author = author, body = body, span = vim.NIL }
+  end
+  local function send(comments, unread, resolutions)
+    local before = #notes
+    require("marj").on_threads(nil, {
+      uri = vim.uri_from_fname(path), version = vim.NIL, unread = unread,
+      unread_resolutions = resolutions or {},
+      threads = { { anchor = vim.NIL, markers = {}, comments = comments } },
+    }, { client_id = -1 })
+    return table.concat(vim.list_slice(notes, before + 1), "\n")
+  end
+  local root = function() return comment("c1", "Caleb Gregory", "grams?") end
+  local peters = function() return comment("r1", "Peter", "about 300", "c1") end
+  local by_peter = { resolves = "c1", author = "Peter", by = "person" }
+
+  send({ root() }, {})
+  local said = send({ root() }, { "c1" }, { by_peter })
+  check("a resolution says who resolved what", said:find("marj: Peter resolved: grams?", 1, true) ~= nil, said)
+  check("and not that you replied", said:find("Caleb Gregory replied", 1, true) == nil, said)
+  send({ root() }, {})
+  said = send({ root(), peters() }, { "r1" }, { { resolves = "r1", author = "Peter", by = "person" } })
+  check("a new reply resolved at once is announced as the reply", said:find("marj: Peter replied: about 300", 1, true) ~= nil, said)
+  send({ root(), peters() }, {})
+  said = send({ root(), peters() }, { "c1", "r1" }, { by_peter, { resolves = "r1", author = "Peter", by = "person" } })
+  check("several with a resolution among them are only new", said:find("marj: 2 new · ", 1, true) ~= nil, said)
+  send({ root() }, {})
+  said = send({ root(), peters(), comment("r2", "Don", "me too", "c1") }, { "r1", "r2" })
+  check("several replies are new comments", said:find("marj: 2 new comments · ", 1, true) ~= nil, said)
+  vim.api.nvim_buf_delete(ab, { force = true })
+end
+announced()
 end
 
 -- a script error must still write the results and quit, or nvim waits for input

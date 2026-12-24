@@ -20,6 +20,8 @@ import pytest
 
 from marj.lsp import cli
 
+from ..conftest import turn_kint_on_early
+
 _TESTS = Path(__file__).parent / "emacs" / "marj-test.el"
 # The whole run, from starting emacs to the last test. Each test also has a limit of its own
 # (`marj-test--with-work`), which ends a Lisp loop that lets emacs run timers (one that waits
@@ -55,6 +57,7 @@ def test_the_emacs_client(tmp_path) -> None:
     config.write_text('author = "Caleb Gregory"\n')
     # a short state directory: the server's socket path must fit in 104 bytes
     with tempfile.TemporaryDirectory(prefix="lma-em-", dir="/tmp") as state:
+        turn_kint_on_early(Path(state))
         environ = {
             **os.environ,
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",

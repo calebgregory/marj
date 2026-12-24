@@ -1409,5 +1409,83 @@ print(json.dumps([registry.request(r, {'op': 'holds', 'path': sys.argv[1]}, time
           (should (equal (plist-get argument :quote) "an")))
         (should (marj-test--wait 10 (lambda () (marj-test--has "which one?" buffer))))))))
 
+;;; What the server says is unread
+
+(defun marj-test--server-lists (unread &optional without-reply)
+  "Install a thread of a comment and, unless WITHOUT-REPLY, a lemon's reply to
+it, with UNREAD the ids the server lists.  The comments announced as new."
+  (marj-set-threads
+   (vector (list :anchor nil :markers []
+                 :comments (vconcat
+                            (list (list :id "c1" :author "Caleb Gregory" :body "q?"))
+                            (unless without-reply
+                              (list (list :id "r1" :re "c1" :author "BraveFig (Author)"
+                                          :body "a" :by "lemon"))))))
+   unread))
+
+(ert-deftest marj-test-a-comment-is-unread-exactly-when-the-server-lists-it ()
+  (with-temp-buffer
+    (marj-test--server-lists nil t)
+    (marj-test--server-lists nil)
+    (should-not (marj-comment-unread-p "r1"))   ; notifications off: a lemon's reply isn't
+    (should (equal (mapcar #'marj-comment-id (marj-test--server-lists '("r1"))) '("r1")))
+    (should (marj-comment-unread-p "r1"))
+    (marj-test--server-lists nil)                       ; a row dismissed in the inbox
+    (should-not (marj-comment-unread-p "r1"))))
+
+(ert-deftest marj-test-a-comment-you-just-read-stays-read-until-the-server-agrees ()
+  (with-temp-buffer
+    (marj-test--server-lists nil t)
+    (marj-test--server-lists '("r1"))
+    (should (equal (marj-mark-seen (current-buffer) (cdr (marj-find-comment "r1"))) '("r1")))
+    (marj-test--server-lists '("r1"))                   ; late threads, sent before the server heard
+    (should-not (marj-comment-unread-p "r1"))
+    (marj-test--server-lists nil)
+    (should (equal (mapcar #'marj-comment-id (marj-test--server-lists '("c1"))) '("c1")))
+    (should (marj-comment-unread-p "c1"))       ; a resolution of a comment you had read
+    (marj-test--server-lists '("r1"))
+    (should (marj-comment-unread-p "r1"))))
+
+(defun marj-test--announced (comments unread &optional resolutions)
+  "Install a thread of COMMENTS, (ID AUTHOR BODY RE) each, with UNREAD and
+RESOLUTIONS as the server lists them; what the echo area says of it."
+  (let (said)
+    (cl-letf (((symbol-function 'message)
+               (lambda (format &rest args) (push (apply #'format format args) said))))
+      (let ((arrived (marj-set-threads
+                      (vector (list :anchor nil :markers []
+                                    :comments (vconcat
+                                               (mapcar (lambda (c)
+                                                         (list :id (nth 0 c) :author (nth 1 c)
+                                                               :body (nth 2 c) :re (nth 3 c)))
+                                                       comments))))
+                      unread resolutions)))
+        (when arrived (marj--show-unread-line (current-buffer) arrived))))
+    (string-join (nreverse said) "\n")))
+
+(ert-deftest marj-test-an-arrival-is-announced-as-a-reply-or-a-resolution ()
+  (with-temp-buffer
+    (let ((root '("c1" "Caleb Gregory" "grams?" nil))
+          (peters '("r1" "Peter" "about 300" "c1"))
+          (by-peter '(:resolves "c1" :author "Peter" :by "person")))
+      (marj-test--announced (list root) nil)
+      (let ((said (marj-test--announced (list root) '("c1") (list by-peter))))
+        (should (string-match-p (regexp-quote "marj: Peter resolved: grams?") said))
+        (should-not (string-match-p "Caleb Gregory replied" said)))
+      (marj-test--announced (list root) nil)
+      (should (string-match-p
+               (regexp-quote "marj: Peter replied: about 300")
+               (marj-test--announced (list root peters) '("r1")
+                                     '((:resolves "r1" :author "Peter" :by "person")))))
+      (marj-test--announced (list root peters) nil)
+      (should (string-match-p
+               (regexp-quote "marj: 2 new · ")
+               (marj-test--announced (list root peters) '("c1" "r1")
+                                     (list by-peter '(:resolves "r1" :author "Peter" :by "person")))))
+      (marj-test--announced (list root) nil)
+      (should (string-match-p
+               (regexp-quote "marj: 2 new comments · ")
+               (marj-test--announced (list root peters '("r2" "Don" "me too" "c1")) '("r1" "r2")))))))
+
 (provide 'marj-test)
 ;;; marj-test.el ends here

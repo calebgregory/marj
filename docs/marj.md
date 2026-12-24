@@ -11,15 +11,18 @@ Python, Markdown and HTML (`.html`, `.htm`) files are supported.
 
 marj works on its own, and plugs into [lemonaid](https://github.com/petergaultney/lemonaid)
 for lemons: it imports nothing from lemonaid, and asks it for what it needs with lemonaid's
-own commands (`lemonaid brief id --self --json`, `lemonaid watch doc --signature`, `lemonaid
-inbox add --under` and `lemonaid inbox read`), and lemonaid runs it as a [document
-plugin](https://github.com/petergaultney/lemonaid/blob/main/docs/doc-plugins.md).
+own commands (`lemonaid brief id --self --json`, `lemonaid watch doc --signature`), and
+lemonaid runs it as a [document
+plugin](https://github.com/petergaultney/lemonaid/blob/main/docs/doc-plugins.md). What you
+have read, and the inbox rows that tell you of new comments, are kept by
+[kint](../kint/README.md), a package beside marj that marj depends on.
 
 ## Setting it up
 
 The [README](../README.md) says how to install marj, configure it, and add it to lemonaid's
-config. marj keeps its own state (unread replies, the editor servers' sockets, file locks)
-in `MARJ_STATE_DIR`, else `~/.local/state/marj`.
+config. marj keeps its own state (the editor servers' sockets, file locks, and kint's state,
+in `kint/`) in `MARJ_STATE_DIR`, else `~/.local/state/marj`. `notifications = false` in marj's
+config turns kint off: nothing shows unread, and no row tells you of a comment.
 
 ## Anchors
 
@@ -162,8 +165,8 @@ def f():
   replaced by a new one (in its record, the records that name it, and its markers), the
   threads header as `[marj:threads]`, and every record in today's version. It walks
   directories (but not hidden ones, `node_modules` or `__pycache__`), skips a file an
-  editor holds with unsaved changes, moves unread replies' rows to their new ids, and with
-  `--dry-run` only names the files it would change. Markers inside code stay as written. Ids in inbox rows lemonaid showed
+  editor holds with unsaved changes, and with `--dry-run` only names the files it would
+  change. A comment that gets a new id was written before kint, so it counts as read. Markers inside code stay as written. Ids in inbox rows lemonaid showed
   before, and in notes that cite a thread, keep the old id.
 
 ## The threads section
@@ -326,37 +329,34 @@ marj comments strip <path>
   written into, under the writers' lock and through the editor server alike.
 - `add --quote` anchors on that text within `--lines`, where it must appear once. Only
   Markdown and HTML can anchor part of a line; in Python an anchor covers whole lines.
-- A lemon's `add` or `reply --self` also shows a row in lemonaid's inbox, one per file
-  and lemon, so the person hears of it with the file closed: `lemonaid inbox add
-  "marj:<lemon's channel>|<path>" … --under <lemon's channel> --hide-when-read`, named
-  `↳ 💬 <file> · N unread` and showing the latest reply. lemonaid draws it under that
-  lemon and drops it once read ([inbox-items.md](https://github.com/petergaultney/lemonaid/blob/main/docs/inbox-items.md)); Enter on it runs the
-  `[inbox.openers]` `editor` command. marj keeps which replies are unread itself. The
-  editor marks those unread when the file opens and drops each one the person reads, and
-  the row is marked read (`lemonaid inbox read --channel`) once none is left. A reply
-  removed from the file (stripped or deleted) is dropped too, since it can't be read any
-  more: when `marj comments strip` writes the file, and when an editor saves a buffer
-  that has lost it, so a strip sent to an unsaved buffer counts once the buffer is saved.
-  Only comments the file held are dropped, and none when its threads can't be read
-  whole. A comment written to the file posts its row while it holds the file's lock, so
-  a strip can't come between the two. When lemonaid can't be reached, the comment is
-  still written and the command says the inbox wasn't told.
-- A comment from another person that arrives by sync (Relay writing a colleague's reply
-  into your note) shows a row too, on its own rather than under a lemon, when it answers
-  a thread you started or wrote in: `marj:|<path>`, named like a lemon's. marj keeps the
-  comments it has seen in each file on this machine, by id and time (so a new comment
-  that reuses a stripped one's id is new); a comment it hasn't seen is new. The first time marj sees a file, its comments are taken as known, so old
-  files tell of nothing. A comment is yours when it records an `identity` from a provider
-  you have one from (`[identity] prefer`, and the identities editors gave) and the ids match,
-  so two people with one name stay apart and a rename keeps a thread yours; otherwise, as
-  for comments written before identities, when its `author` is one of your names. Your own comments, lemons' replies (your own lemons' have
-  their row already), comments in resolved branches, and threads you never wrote in tell
-  of nothing. The editor server checks an open document whenever its comments change,
-  and `marj.scan` checks a file no editor has open, for a client that sees files change
-  on disk, as the Obsidian plugin does for its vault. A file whose threads can't be read
-  whole is left for later. The row clears as a lemon's does, when you read the reply
-  or dismiss the row; a reply deleted before you read it keeps its row until you
-  dismiss it. A row the inbox couldn't show is shown by the next check.
+- Every comment command that writes a file (`add`, `reply`, `resolve`, `strip`) reports
+  what the file holds now to kint, while it holds the file's lock, so a strip can't come
+  between the two; a write sent to an editor's buffer is reported by that editor's server.
+  Outside the vault nothing else watches a file for you, so this is how you hear of a
+  lemon's reply with the file closed. When kint can't be told, the comment is still
+  written and the command says so.
+- kint records each comment it is shown once, by its id and time (so a new comment that
+  reuses a stripped one's id is new), and decides then whether it concerns you: any comment
+  by someone else, a lemon included, in a thread you started or wrote in, resolved or not,
+  and any resolution of such a thread. A comment written before kint was turned on never
+  concerns you. A comment is yours when it records an `identity` from a provider you have one
+  from (`[identity] prefer`, and the identities editors gave) and the ids match, so two
+  people with one name stay apart and a rename keeps a thread yours; otherwise, as for
+  comments written before identities, when its `author` is one of your names.
+- kint keeps one row in lemonaid's inbox per file, `marj:|<path>`, named `↳ 💬 <file> · N
+  unread` and showing the latest comment you haven't read, with `--hide-when-read`
+  ([inbox-items.md](https://github.com/petergaultney/lemonaid/blob/main/docs/inbox-items.md)); Enter on it runs the
+  `[inbox.openers]` `editor` command. Until lemons sign with identities, a lemon's reply
+  goes in that row too, not under the lemon. kint counts from the text it is given, so a
+  comment stripped or deleted leaves the count when the file is next reported, and comes
+  back with it if it comes back; the row is marked read (`lemonaid inbox read --channel`)
+  once nothing in it is unread, and marking it read in the inbox reads what it showed.
+- The editor server reports an open document whenever its comments change, and
+  `marj.scan` reports a file no editor has open, for a client that sees files change on
+  disk, as the Obsidian plugin does for its vault. A file whose threads can't be read whole
+  is left for later. Reports wait their turn behind inbox updates, which can be slow, and a
+  later report of a file replaces one still waiting. A row the inbox couldn't show is shown
+  the next time the file is reported.
 - A write follows a symlink and changes the file it names, whose extension decides its
   kind. If the file changes while a command computes, whether an editor saved it or
   another command wrote it, `reply`, `resolve` and `strip` start again from the new text,
@@ -387,9 +387,19 @@ buffer on every change, so it sees what you type before you save. It sends:
 
 - A diagnostic at each anchor, a hint with the author and first line of the thread's
   first comment and its reply count, and an error at each format error.
-- `marj/threads`, a notification with `uri`, `version` and `threads`, on open and
-  whenever the buffer's comments, resolutions or set of anchors change, and when a client
-  asks with `marj.refresh`. An edit that only moves text sends nothing, so a client
+- `marj/threads`, a notification with `uri`, `version`, `threads` and `unread`, on open
+  and whenever the buffer's comments, resolutions or set of anchors change, when a client
+  asks with `marj.refresh`, and when what is unread changes, as after `marj.seen` or a row
+  dismissed in the inbox. `unread` is the ids of the comments to show unread, which is
+  kint's answer for this text: a resolution shows as the comment it resolves, and with
+  `notifications = false` it is empty. While the text can't be read whole, it is what the
+  last notification carried. A comment is unread exactly when the latest notification
+  lists it, except one the client has just reported read, which it keeps unmarked until a
+  notification no longer lists it. `unread_resolutions` holds a `{resolves, author, by}`
+  for each unread resolution, so a client can say who resolved what: nvim and emacs
+  announce `Peter resolved: <the comment's first line>`, a comment new to the buffer as a
+  reply even when it was resolved too, and several at once as `N new comments`, or `N new`
+  when a resolution is among them. An edit that only moves text sends nothing, so a client
   tracks each anchor from where the last notification put it. Each thread has an `anchor`
   range, or `null` for an orphan, and its `comments` in tree order, each with `id`, `re`,
   `span`, `author`, `by` (`lemon` or `person`), `at`, `body`, `resolved`, its `depth`
@@ -417,7 +427,7 @@ and the server answers with `workspace/applyEdit`:
 | `marj.delete` | `{uri, id}` | `{}` |
 | `marj.reanchor` | `{uri, id, range}` | `{}` |
 | `marj.refresh` | `{uri}` | `{}`; sends `marj/threads` again |
-| `marj.seen` | `{uri, ids}` | `{}`; drops these comments from the file's inbox row, which is marked read once it lists none |
+| `marj.seen` | `{uri, ids}` | `{}`; marks these comments, and the resolutions of them, read, then reports the document to kint, which updates its inbox row |
 | `marj.scan` | `{uri}` | `{}`; checks a file no editor has open for comments that arrived (see above); an open document is checked as it changes |
 
 `delete` removes a comment, every reply below it and their resolutions, and for a
@@ -455,7 +465,7 @@ marj editor notify <message>
 
 `open` shows a file in an editor with `window/showDocument`: in an editor that already has the file open, in any buffer, wherever it is, else in a new editor beside the lemon. A second nvim on the file would stop at the swap-file prompt, and two buffers on one file can overwrite each other's changes. The server knows only the Python, Markdown and HTML files the editor gave it, so for any other file it asks the editor (`marj/holds`, a request with `{uri}` answered `{holds}`). Every editor is asked at once, so a stalled one holds up the rest for at most a second; one that doesn't say in time, or whose server can't get an answer from it, is asked last. When several have the file open, the one in the caller's terminal workspace comes first, then the newest.
 
-The lemon is the one `--lemon` names, as the inbox opener does with the row's lemon (`{under}`); without it, or with an empty `--lemon` (a row drawn under no lemon), the lemon whose latest reply in the file you haven't read, passing over any that has ended, else the caller when a lemon runs the command. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI. With no lemon at all, as when you run the command in a shell, `open` asks the servers whose workspace holds the path, then the one in your own terminal workspace; with none answering, it prints why and exits 1.
+The lemon is the one `--lemon` names, as the inbox opener does with the row's lemon (`{under}`); without it, or with an empty `--lemon` (a row drawn under no lemon), the caller when a lemon runs the command. With no line asked for, it opens at the newest reply by a lemon that you haven't read, in an editor's buffer when one has the file open. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI. With no lemon at all, as when you run the command in a shell, `open` asks the servers whose workspace holds the path, then the one in your own terminal workspace; with none answering, it prints why and exits 1.
 
 A new editor is `$EDITOR` (else nvim), started with `+<line>` before the file, as vi and emacs take it, in a new window or tab beside the lemon (`lemonaid lemon open-beside`; see [open-beside.md](https://github.com/petergaultney/lemonaid/blob/main/docs/open-beside.md)). It closes when you quit the editor. Only nvim and emacs (`emacs` or `emacsclient`) have a marj client, so marj warns that any other editor opens the file without its comments. The program is found on `PATH` first, so a missing one fails here and the inbox falls back to the row's URI.
 
@@ -524,9 +534,11 @@ server to the buffers already open.
   comment under the cursor and its replies, after asking.
 - **Move.** `<leader>cm` with a selection moves a thread's anchor to it, asking which
   thread when the file has several.
-- **Replies.** A lemon's comment that arrives while you work is unread until you read
-  it in the panel: moving the cursor onto it there reads it, and nothing in the file
-  does. Its thread's sign shows `●` by the anchor, and in the panel the dot is beside
+- **Replies.** A comment is unread when the server says so (`unread` in `marj/threads`,
+  from kint), such as someone else's reply in a thread you wrote in, until you read it
+  in the panel: moving the cursor onto it there reads it, and nothing in the file does.
+  The client drops its mark at once and keeps it off until the server agrees, and with
+  `notifications = false` nothing is unread. Its thread's sign shows `●` by the anchor, and in the panel the dot is beside
   each unread comment. A line at the bottom says what arrived and how many comments in
   the file you haven't read, with `marj` yellow while any are, and counts down as you
   read. In the panel, `]u` and `[u` jump to the next or previous unread comment and
@@ -535,8 +547,8 @@ server to the buffers already open.
   is closed, for every buffer until you press it again; a thread you read meanwhile
   stays until you turn the filter off. A reply under a resolved comment is unread too:
   the panel shows the resolved comments around it while you read it. A reply written
-  while the file was closed, which its inbox row lists, is unread when the file opens;
-  each one you read drops off the row, and the row is marked read once it lists none.
+  while the file was closed is unread when the file opens; each one you read drops off
+  the file's inbox row, and the row is marked read once nothing in it is unread.
 - **Saving.** The client can save the file once the server confirms a comment, reply,
   resolve, delete or move, so a lemon hears of it at once. It is off by default, so a batch
   of comments goes out on one `:w`. `autosave_on_comment = true` in marj's config turns it on
@@ -643,28 +655,23 @@ Put your preferences for guides in `~/.lemons/skills/review-guide/overlay.md`.
 
 ## Known limits
 
-- Marking a reply row read in the inbox (`M` in `lma`) dismisses the replies it showed,
-  but marj learns of it only at its next change to that file's replies, when it reads the
-  row back from lemonaid. Until then the editor still shows those replies unread, and
-  reading them there doesn't bring the row back. A snoozed row isn't dismissed.
-- A marj process that stops between lemonaid showing a file's first row and marj
-  recording the row's id can't tell, on its next try, whether the person has dismissed
-  that row since, and shows it again.
+- Marking a row read in the inbox (`M` in `lma`) reads what it showed, but kint learns
+  of it only the next time the file is reported, when it reads the row back from
+  lemonaid. Until then the editor still shows those comments unread. A snoozed row isn't
+  dismissed.
 - The editor `marj editor open` starts beside a lemon is `$EDITOR`, and only nvim and
   emacs, with the client set up, show comments in it. An editor that doesn't take `+<line>` gets it
   anyway. A lemon in cmux or an OpenClaw session
   gets none, since lemonaid records no workspace to open it beside.
-- When lemonaid can't be reached, a reply row stays as it was, and marj shows it again
-  with the next change to any row.
+- When lemonaid can't be reached, a row stays as it was, and kint shows it again the next
+  time the file is reported.
 - A watched link that is pointed at a file of another kind (`notes.md` from a Markdown
   file to a Python one) keeps being read as the old kind until the text changes:
   lemonaid keeps a plugin's answer for the same path and text.
 
-- A reply's inbox row learns it is gone only when `marj comments strip` or a save
-  in an editor running `marj lsp` removes it. A reply that leaves the file another
-  way (a `git checkout` or `stash`, an editor without the server), or that was written
-  into an unsaved buffer and removed from it before any save, keeps its row unread
-  until the person marks it read.
+- A row learns a comment is gone only when the file is next reported. One that leaves the
+  file another way (a `git checkout` or `stash` with no editor open, an editor without the
+  server) keeps its row until then, or until the person marks it read.
 
 - In Markdown, a code span that runs over several lines, one of which is exactly
   `<!-- [marj:threads]`, is read as the threads section, and `strip` removes it. Write

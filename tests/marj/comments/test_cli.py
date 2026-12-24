@@ -456,57 +456,6 @@ def test_quote_is_refused_in_python(code, capsys) -> None:
     assert refused == 2 and "Python can't" in capsys.readouterr().err
 
 
-def test_a_lemon_s_reply_shows_in_the_inbox_under_it_until_it_is_seen(
-    code, monkeypatch, capsys
-) -> None:
-    from marj.comments import notice
-
-    from ..conftest import inbox_rows
-
-    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
-    monkeypatch.setenv("FAKE_CHANNEL", "claude:hilly")
-    row = notice.channel(code, "claude:hilly")
-    _run("add", str(code), "--lines", "4", "--as", "caleb.gregory", "why?")
-    root = capsys.readouterr().out.strip()
-    after_a_person_s_comment = inbox_rows().get(row)
-
-    _run("reply", str(code), "--re", root, "--self", "because\nmore")
-    first = capsys.readouterr().out.strip()
-    shown = inbox_rows()[row]
-    second_status = _run("reply", str(code), "--re", first, "--self", "and another thing")
-    said = capsys.readouterr()
-    second = said.out.strip()
-    assert second_status == 0, said.err
-    notice.seen(code, [first])
-    after_seeing_one = inbox_rows()[row]
-    unseen_after_one = notice.unread_ids(code)
-    notice.seen(code, [second])
-    after_seeing_both = inbox_rows()[row]
-
-    assert after_a_person_s_comment is None
-    assert {k: shown[k] for k in ("message", "name", "under", "hide_when_read", "status")} == {
-        "message": "HillyHad (Author): because",
-        "name": "↳ 💬 a.py · 1 unread",
-        "under": "claude:hilly",
-        "hide_when_read": True,
-        "status": "unread",
-    }
-    replies = shown["metadata"].pop("replies")
-    assert shown["metadata"] == {
-        "opener": "editor",
-        "path": str(code.resolve()),
-        "open_uri": code.resolve().as_uri(),
-        "comments": [first],
-    }
-    assert [r.partition("@")[0] for r in replies] == [first]
-    assert (after_seeing_one["name"], after_seeing_one["status"]) == (
-        "↳ 💬 a.py · 1 unread",
-        "unread",
-    )
-    assert unseen_after_one == [second]
-    assert after_seeing_both["status"] == "read"
-
-
 def test_after_compares_replies_in_file_order_not_by_their_times(code, capsys) -> None:
     _run("add", str(code), "--lines", "4", "--as", "caleb.gregory", "why?")
     root = capsys.readouterr().out.strip()
@@ -518,41 +467,6 @@ def test_after_compares_replies_in_file_order_not_by_their_times(code, capsys) -
     refused = _run("reply", str(code), "--re", root, "--after", "Known", "--as", "C", "me too")
 
     assert refused == 2 and "Unread" in capsys.readouterr().err
-
-
-def test_strip_marks_the_file_s_replies_read_since_they_can_no_longer_be(
-    code, tmp_path, monkeypatch, capsys
-) -> None:
-    from marj.comments import notice
-
-    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
-    monkeypatch.setenv("FAKE_CHANNEL", "claude:hilly")
-    _run("add", str(code), "--lines", "4", "--as", "caleb.gregory", "why?")
-    root = capsys.readouterr().out.strip()
-    _run("reply", str(code), "--re", root, "--self", "because")
-    unread_before = notice.unread_ids(code)
-
-    _run("strip", str(code))
-
-    assert unread_before != [] and notice.unread_ids(code) == []
-
-
-def test_strip_says_so_when_the_inbox_can_t_be_updated(code, monkeypatch, capsys) -> None:
-    import sqlite3
-
-    from marj.comments import notice
-
-    def unreachable(*args):
-        raise sqlite3.OperationalError("unable to open database file")
-
-    monkeypatch.setattr(notice, "removed", unreachable)
-    _run("add", str(code), "--lines", "4", "--as", "Sam", "why?")
-    capsys.readouterr()
-
-    status = _run("strip", str(code))
-
-    assert status == 0 and "marj:" not in code.read_text()
-    assert "inbox rows for it weren't updated" in capsys.readouterr().err
 
 
 def _locked_with_events(events: list[str]):
@@ -570,82 +484,6 @@ def _locked_with_events(events: list[str]):
             events.append("released")
 
     return locked
-
-
-def test_a_lemon_s_comment_reaches_the_inbox_while_the_file_is_still_locked(
-    code, tmp_path, monkeypatch, capsys
-) -> None:
-    """Posted after the lock, a strip could take the comment out first, and the late row
-    would stay unread with nothing left to read."""
-    from marj import file
-    from marj.comments import notice
-
-    events: list[str] = []
-    monkeypatch.setattr(file, "locked", _locked_with_events(events))
-    real_replied = notice.replied
-    monkeypatch.setattr(
-        notice, "replied", lambda *args, **kw: (events.append("posted"), real_replied(*args, **kw))
-    )
-    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
-    monkeypatch.setenv("FAKE_CHANNEL", "claude:hilly")
-
-    _run("add", str(code), "--lines", "4", "--self", "why?")
-
-    assert events == ["locked", "posted", "released"]
-
-
-def test_strip_drops_the_comments_it_removed_including_one_written_just_before(
-    code, tmp_path, monkeypatch, capsys
-) -> None:
-    """The comments to drop come from the text the strip changed, under the lock, not from
-    a read before it."""
-    import contextlib
-
-    from marj import file
-    from marj.comments import notice
-
-    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
-    monkeypatch.setenv("FAKE_CHANNEL", "claude:hilly")
-    _run("add", str(code), "--lines", "4", "--self", "first")
-    real_locked = file.locked
-    written_late = []
-
-    @contextlib.contextmanager
-    def another_lemon_writes_first(path, **kwargs):
-        if not written_late:  # the other lemon's add, which takes the lock before the strip
-            written_late.append(True)
-            _run("add", str(code), "--lines", "1", "--self", "second")
-        with real_locked(path, **kwargs):
-            yield
-
-    monkeypatch.setattr(file, "locked", another_lemon_writes_first)
-    capsys.readouterr()
-
-    _run("strip", str(code))
-
-    assert "marj:" not in code.read_text() and notice.unread_ids(code) == []
-
-
-def test_a_comment_written_while_the_inbox_is_unreachable_still_succeeds(
-    code, tmp_path, monkeypatch, capsys
-) -> None:
-    """Failing after the write would have a lemon that retries write the comment twice."""
-    import sqlite3
-
-    from marj.comments import notice
-
-    def unreachable(*args, **kwargs):
-        raise sqlite3.OperationalError("unable to open database file")
-
-    monkeypatch.setattr(notice, "replied", unreachable)
-    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
-    monkeypatch.setenv("FAKE_CHANNEL", "claude:hilly")
-
-    status = _run("add", str(code), "--lines", "4", "--self", "why?")
-
-    said = capsys.readouterr()
-    assert status == 0 and said.out.strip() in code.read_text()
-    assert "the inbox wasn't told" in said.err
 
 
 def _run_migrate(*argv: str) -> int:
@@ -709,20 +547,6 @@ def test_migrate_with_dry_run_names_the_files_and_changes_none(tmp_path, capsys)
     assert notes.read_text() == _OLD_NOTES
 
 
-def test_migrate_moves_a_reply_s_unread_row_to_its_new_id(tmp_path) -> None:
-    from marj.comments import notice
-
-    notes = tmp_path / "notes.md"
-    notes.write_text(_OLD_NOTES)
-    notice.replied(notes, "HillyHad (Author)", "GroupHad", "because", "claude:hilly")
-
-    status = _run_migrate(str(notes))
-
-    reply = next(c for c in parse.parse(notes.read_text(), "markdown").comments if c.re)
-    assert status == 0
-    assert notice.unread_ids(notes) == [reply.id]
-
-
 def test_migrate_refuses_a_path_that_doesn_t_exist(tmp_path, capsys) -> None:
     assert _run_migrate(str(tmp_path / "missing")) == 2
     assert "no such file or directory" in capsys.readouterr().err
@@ -769,3 +593,182 @@ def test_a_path_that_isn_t_a_string_is_answered_as_null(capsys) -> None:
     lines = capsys.readouterr().out.splitlines()
     assert [json.loads(line)["path"] for line in lines] == [None, None]
     assert not any("Infinity" in line for line in lines)
+
+
+@pytest.fixture
+def reader_caleb(tmp_path, monkeypatch) -> None:
+    """The reader is Caleb, by marj's config, so a thread he writes in is one he takes part in."""
+    settings = tmp_path / "marj.toml"
+    settings.write_text('author = "Caleb"\n[identity]\nprefer = ["config"]\n')
+    monkeypatch.setenv("MARJ_CONFIG", str(settings))
+
+
+def _unread(path) -> list[str]:
+    from marj import config, identity
+    from marj.comments import notifications
+
+    doc = parse.parse(path.read_text(), "python")
+    return notifications.observe(path, doc, identity.mine(config.load())).comment_ids
+
+
+def test_a_lemon_s_reply_in_the_reader_s_thread_shows_in_the_inbox_until_it_is_seen(
+    code, reader_caleb, monkeypatch, capsys
+) -> None:
+    from kint.inbox import delivery
+
+    from marj import config, identity
+    from marj.comments import notifications
+
+    from ..conftest import inbox_rows
+
+    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
+    row = delivery.channel(code.resolve())
+    _run("add", str(code), "--lines", "4", "--as", "Caleb", "why?")
+    root = capsys.readouterr().out.strip()
+    after_the_reader_s_comment = inbox_rows().get(row)
+
+    _run("reply", str(code), "--re", root, "--self", "because\nmore")
+    first = capsys.readouterr().out.strip()
+    shown = inbox_rows()[row]
+    second_status = _run("reply", str(code), "--re", first, "--self", "and another thing")
+    said = capsys.readouterr()
+    second = said.out.strip()
+    assert second_status == 0, said.err
+    mine = identity.mine(config.load())
+    doc = parse.parse(code.read_text(), "python")
+    notifications.mark_seen(code, doc, [first], mine)
+    unseen_after_one = notifications.observe(code, doc, mine).comment_ids
+    after_seeing_one = inbox_rows()[row]
+    notifications.mark_seen(code, doc, [second], mine)
+    notifications.observe(code, doc, mine)
+    after_seeing_both = inbox_rows()[row]
+
+    assert after_the_reader_s_comment is None
+    assert {k: shown[k] for k in ("message", "name", "under", "hide_when_read", "status")} == {
+        "message": "HillyHad (Author): because",
+        "name": "↳ 💬 a.py · 1 unread",
+        "under": "",
+        "hide_when_read": True,
+        "status": "unread",
+    }
+    keys = shown["metadata"].pop("keys")
+    assert shown["metadata"] == {
+        "opener": "editor",
+        "path": str(code.resolve()),
+        "open_uri": code.resolve().as_uri(),
+    }
+    assert [key.partition("@")[0] for key in keys] == [first]
+    assert (after_seeing_one["name"], after_seeing_one["status"]) == (
+        "↳ 💬 a.py · 1 unread",
+        "unread",
+    )
+    assert unseen_after_one == [second]
+    assert after_seeing_both["status"] == "read"
+
+
+def test_strip_clears_the_file_s_unread_replies_since_they_can_no_longer_be_read(
+    code, reader_caleb, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
+    _run("add", str(code), "--lines", "4", "--as", "Caleb", "why?")
+    root = capsys.readouterr().out.strip()
+    _run("reply", str(code), "--re", root, "--self", "because")
+    unread_before = _unread(code)
+
+    _run("strip", str(code))
+
+    assert unread_before != [] and _unread(code) == []
+
+
+def test_strip_says_so_when_kint_can_t_be_told(code, monkeypatch, capsys) -> None:
+    from marj.comments import notifications
+
+    def unreachable(*args):
+        raise OSError("unable to open database file")
+
+    monkeypatch.setattr(notifications, "observe", unreachable)
+    _run("add", str(code), "--lines", "4", "--as", "Sam", "why?")
+    capsys.readouterr()
+
+    status = _run("strip", str(code))
+
+    assert status == 0 and "marj:" not in code.read_text()
+    assert "kint wasn't told" in capsys.readouterr().err
+
+
+def test_a_comment_reaches_kint_while_the_file_is_still_locked(code, monkeypatch, capsys) -> None:
+    """Reported after the lock, a strip could take the comment out first, and the late report
+    would count it as unread with nothing left to read."""
+    from marj import file
+    from marj.comments import notifications
+
+    events: list[str] = []
+    monkeypatch.setattr(file, "locked", _locked_with_events(events))
+    real_observe = notifications.observe
+    monkeypatch.setattr(
+        notifications,
+        "observe",
+        lambda *args, **kw: (events.append("reported"), real_observe(*args, **kw))[1],
+    )
+
+    _run("add", str(code), "--lines", "4", "--as", "Sam", "why?")
+
+    assert events == ["locked", "reported", "released"]
+
+
+def test_strip_clears_the_comments_it_removed_including_one_written_just_before(
+    code, reader_caleb, monkeypatch, capsys
+) -> None:
+    """What kint hears is the text the strip changed, under the lock, not a read before it."""
+    import contextlib
+
+    from marj import file
+
+    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
+    _run("add", str(code), "--lines", "4", "--as", "Caleb", "first")
+    root = capsys.readouterr().out.strip()
+    real_locked = file.locked
+    written_late = []
+
+    @contextlib.contextmanager
+    def a_lemon_replies_first(path, **kwargs):
+        if not written_late:  # the lemon's reply, which takes the lock before the strip
+            written_late.append(True)
+            _run("reply", str(code), "--re", root, "--self", "second")
+        with real_locked(path, **kwargs):
+            yield
+
+    monkeypatch.setattr(file, "locked", a_lemon_replies_first)
+    capsys.readouterr()
+
+    _run("strip", str(code))
+
+    assert "marj:" not in code.read_text() and _unread(code) == []
+
+
+def test_a_comment_written_while_kint_is_unreachable_still_succeeds(
+    code, monkeypatch, capsys
+) -> None:
+    """Failing after the write would have a lemon that retries write the comment twice."""
+    from marj.comments import notifications
+
+    def unreachable(*args, **kwargs):
+        raise OSError("unable to open database file")
+
+    monkeypatch.setattr(notifications, "observe", unreachable)
+    monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
+
+    status = _run("add", str(code), "--lines", "4", "--self", "why?")
+
+    assert status == 0 and "kint wasn't told" in capsys.readouterr().err
+
+
+def test_a_comment_written_while_kint_s_store_is_broken_still_succeeds(code, capsys) -> None:
+    from ..conftest import break_kint
+
+    break_kint()
+
+    status = _run("add", str(code), "--lines", "4", "--as", "Sam", "why?")
+
+    assert status == 0 and "why?" in code.read_text()
+    assert "kint wasn't told" in capsys.readouterr().err

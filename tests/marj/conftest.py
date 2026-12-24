@@ -1,9 +1,11 @@
+import datetime as dt
 import json
 import os
 import pathlib
 import stat
 import sys
 import tempfile
+import typing as ty
 
 # Set before any test imports lemonaid, whose log handler opens its file at import. The tests that
 # run the real lemonaid (`real_lemonaid`, and the ones importing it) then never reach the
@@ -24,9 +26,11 @@ os.environ["TMUX"] = "/nonexistent/marj-tests,0,0"
 for _name in ("TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "CMUX_SURFACE_ID"):
     os.environ.pop(_name, None)
 
+import kint  # noqa: E402
 import pytest  # noqa: E402
 
 _FAKE: pathlib.Path = pathlib.Path(__file__).parent / "fake_lemonaid.py"
+_KINT_TURNED_ON: ty.Final = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +43,7 @@ def _marj_state_and_a_fake_lemonaid(tmp_path, monkeypatch) -> None:
     )
     command.chmod(command.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("MARJ_STATE_DIR", str(tmp_path / "marj-state"))
+    turn_kint_on_early(tmp_path / "marj-state")
     monkeypatch.setenv("MARJ_LEMONAID", str(command))
     monkeypatch.setenv("FAKE_LEMONAID_STATE", str(tmp_path / "fake-inbox.json"))
     monkeypatch.delenv("FAKE_SIGNATURE", raising=False)
@@ -47,6 +52,20 @@ def _marj_state_and_a_fake_lemonaid(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("FAKE_BRIEF_DOWN", raising=False)
     monkeypatch.delenv("FAKE_LEMONS", raising=False)
     monkeypatch.delenv("FAKE_TERMINAL_REFUSES", raising=False)
+
+
+def turn_kint_on_early(state_dir: pathlib.Path) -> None:
+    """kint, in marj's state directory *state_dir*, was turned on before any test's comments
+    were written, so they count as new."""
+    kint.open_local_store(state_dir / "kint" / "kint.db", turned_on=_KINT_TURNED_ON)
+
+
+def break_kint() -> None:
+    """Make kint's store in marj's state directory something SQLite can't read."""
+    store = pathlib.Path(os.environ["MARJ_STATE_DIR"]) / "kint" / "kint.db"
+    for leftover in (store.with_name("kint.db-wal"), store.with_name("kint.db-shm")):
+        leftover.unlink(missing_ok=True)
+    store.write_bytes(b"not a database " * 100)
 
 
 @pytest.fixture
@@ -66,6 +85,12 @@ def inbox_rows() -> dict:
     """The fake inbox's rows by channel."""
     path = pathlib.Path(os.environ["FAKE_LEMONAID_STATE"])
     return json.loads(path.read_text()) if path.exists() else {}
+
+
+def inbox_adds() -> list[list[str]]:
+    """The channel and message of each `inbox add` the fake ran, in order."""
+    path = pathlib.Path(os.environ["FAKE_LEMONAID_STATE"] + ".adds")
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
 def terminal_commands() -> list[list[str]]:

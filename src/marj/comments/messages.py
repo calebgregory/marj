@@ -25,26 +25,9 @@ give no messages and no threads, since we can't tell which records are the file'
 import re
 import typing as ty
 
+from kint import Author, Message
+
 from . import kinds, model, parse, threads
-
-MessageKind = ty.Literal["comment", "resolution"]
-
-
-class Author(ty.TypedDict, total=False):
-    identity: str  # the identity's key, `<source>:<id>`, when the record names one
-    name: ty.Required[str]
-    email: str
-
-
-class Message(ty.TypedDict):
-    key: str
-    kind: MessageKind
-    thread: str
-    author: Author
-    by_lemon: bool
-    at: str
-    body: str
-    resolved: bool
 
 
 class Anchor(ty.TypedDict):

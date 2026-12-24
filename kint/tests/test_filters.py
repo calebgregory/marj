@@ -43,7 +43,8 @@ def test_threads_taken_part_in_counts_only_the_readers_comments() -> None:
             message(thread="c01", name="Ghost (Author)", identity=None, by_lemon=True),
             ["takes_part"],
         ),
-        (message(thread="c01", resolved=True), []),
+        # a reply in a resolved branch, as one written after the resolution
+        (message(thread="c01", resolved=True), ["takes_part"]),
         (message(thread="c01", kind="resolution", resolved=True), ["takes_part"]),
         (message(thread="c01", name="Caleb", identity="relay:caleb"), []),
         (message(thread="c01", kind="resolution", name="Caleb", identity="relay:caleb"), []),

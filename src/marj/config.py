@@ -5,6 +5,7 @@ reply_to = "branch"        # which comment a reply in an editor's thread panel a
                            # the latest in the cursor's branch, or "cursor", the one under it
 autosave_on_comment = false  # whether an editor saves the file after each comment, reply,
                              # resolve, delete or move
+notifications = true  # whether marj shows unread comments and tells you of new ones (kint)
 
 [identity]
 prefer = ["config", "system"]  # the order marj picks who signs your comments from (see
@@ -38,6 +39,7 @@ class Config:
     author: str | None = None
     reply_to: ReplyTo = "branch"  # the default for every client; an editor's own setting wins
     autosave_on_comment: bool = False  # likewise
+    notifications: bool = True
     identity_prefer: tuple[str, ...] = ("config", "system")
     identity_roots: tuple[IdentityRoot, ...] = ()
 
@@ -85,12 +87,17 @@ def load() -> Config:
     if not isinstance(autosave_on_comment, bool):
         print(f"Warning: autosave_on_comment in {_path()} must be true or false", file=sys.stderr)
         autosave_on_comment = False
+    notifications = data.get("notifications", True)
+    if not isinstance(notifications, bool):
+        print(f"Warning: notifications in {_path()} must be true or false", file=sys.stderr)
+        notifications = True
     identity_prefer = _identity_prefer(data.get("identity"))
     identity_roots = _identity_roots(data.get("identity"))
     return Config(
         author=author,
         reply_to=reply_to,
         autosave_on_comment=autosave_on_comment,
+        notifications=notifications,
         identity_prefer=identity_prefer,
         identity_roots=identity_roots,
     )

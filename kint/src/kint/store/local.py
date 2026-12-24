@@ -23,7 +23,7 @@ import time
 import typing as ty
 from collections import abc
 
-from .. import filters
+from .. import filters, state
 from ..message import Message, Reader, Reason, written_at
 from .interface import Untold
 
@@ -43,8 +43,7 @@ _REASON_SEPARATOR: ty.Final = ","
 
 
 def default_db_path() -> pathlib.Path:
-    state_dir = os.environ.get("KINT_STATE_DIR") or "~/.local/state/kint"
-    return pathlib.Path(state_dir).expanduser() / "kint.db"
+    return state.default_state_dir() / "kint.db"
 
 
 class _Record(ty.NamedTuple):
@@ -149,13 +148,13 @@ def _stored_turned_on(conn: sqlite3.Connection) -> dt.datetime | None:
     return None if row is None else dt.datetime.fromisoformat(row[0])
 
 
-def get_document_key(store: LocalStore, path: str | os.PathLike[str]) -> str:
+def get_document_key(state: LocalStore, path: str | os.PathLike[str]) -> str:
     """The local store names a document by its resolved path."""
     return str(pathlib.Path(path).resolve())
 
 
 def list_unread(
-    store: LocalStore, document: str, messages: abc.Sequence[Message], reader: Reader
+    state: LocalStore, document: str, messages: abc.Sequence[Message], reader: Reader
 ) -> list[str]:
     """Record each of *messages*, all that *document* holds, that the store hasn't seen, and
     answer the keys of those the reader hasn't read, in their order. Whether a message
@@ -174,17 +173,17 @@ def list_unread(
         ):
             return copied
         at = written_at(message)
-        if at is None or at < store.turned_on:
+        if at is None or at < state.turned_on:
             return _READ
         reasons = filters.reasons(
             message,
             reader,
             threads_reader_takes_part_in=threads_reader_takes_part_in,
-            is_my_lemon=store.is_my_lemon,
+            is_my_lemon=state.is_my_lemon,
         )
         return _Record(unread=bool(reasons), told=not reasons, reasons=tuple(reasons))
 
-    with _writing(store.db_path) as conn:
+    with _writing(state.db_path) as conn:
         recorded = _recorded(conn, document)
         document_is_known = bool(recorded)
         for message in messages:
@@ -200,20 +199,20 @@ def list_unread(
     return [m["key"] for m in messages if m["key"] in unread]
 
 
-def mark_as_read(store: LocalStore, document: str, keys: abc.Iterable[str], reader: Reader) -> None:
+def mark_as_read(state: LocalStore, document: str, keys: abc.Iterable[str], reader: Reader) -> None:
     """Mark *keys* read. A key the store hasn't recorded is skipped."""
-    with _writing(store.db_path) as conn:
+    with _writing(state.db_path) as conn:
         conn.executemany(
             "UPDATE messages SET unread = 0 WHERE document = ? AND key = ?",
             [(document, key) for key in set(keys)],
         )
 
 
-def list_untold(store: LocalStore) -> list[Untold]:
+def list_untold(state: LocalStore) -> list[Untold]:
     """The unread messages no host has told the reader of. A host tells the reader first, and
     calls `mark_as_told` after, so a host that stops between the two tells them twice rather
     than never."""
-    conn = _connect(store.db_path)
+    conn = _connect(state.db_path)
     try:
         rows = conn.execute(
             "SELECT document, kind, key, reasons FROM messages WHERE unread = 1 AND told = 0"
@@ -223,18 +222,18 @@ def list_untold(store: LocalStore) -> list[Untold]:
     return [Untold(document, kind, key, _reasons(reasons)) for document, kind, key, reasons in rows]
 
 
-def mark_as_told(store: LocalStore, document: str, keys: abc.Iterable[str]) -> None:
-    with _writing(store.db_path) as conn:
+def mark_as_told(state: LocalStore, document: str, keys: abc.Iterable[str]) -> None:
+    with _writing(state.db_path) as conn:
         conn.executemany(
             "UPDATE messages SET told = 1 WHERE document = ? AND key = ?",
             [(document, key) for key in set(keys)],
         )
 
 
-def import_unread(store: LocalStore, document: str, messages: abc.Iterable[Message]) -> None:
+def import_unread(state: LocalStore, document: str, messages: abc.Iterable[Message]) -> None:
     """Record *messages* as unread and already told, as they were in a store kint replaces. A
     message the store has recorded already keeps its record."""
-    with _writing(store.db_path) as conn:
+    with _writing(state.db_path) as conn:
         for message in messages:
             _insert(conn, document, message, _Record(unread=True, told=True, reasons=()))
 

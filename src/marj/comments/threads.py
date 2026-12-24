@@ -100,48 +100,5 @@ def unanswered(doc: model.Document, mine: abc.Set[str]) -> list[model.Comment]:
     ]
 
 
-def signed_by(comment: model.Comment, mine: abc.Set[str | model.IdentityKey]) -> bool:
-    """Whether *comment* is the reader's, from *mine* (`identity.mine`: names, and identity
-    keys). When the comment names an identity (`who`) from a source the reader has one from,
-    the keys decide, so two people with one display name stay apart and a renamed person is
-    still themselves. Otherwise, as for comments written before identities, the name decides."""
-    if comment.who is not None:
-        reader_has_source = any(
-            isinstance(key, model.IdentityKey) and key.source == comment.who.source for key in mine
-        )
-        if reader_has_source:
-            return comment.who in mine
-    return comment.author in mine
-
-
-def worth_telling(
-    doc: model.Document, new_ids: abc.Set[str], mine: abc.Set[str | model.IdentityKey]
-) -> list[model.Comment]:
-    """Of the comments *new_ids* names, those the reader signed *mine* should hear of although
-    no lemon of theirs wrote them: a person's comment, outside resolved branches, in a
-    thread the reader started or wrote in (GitHub's "participating"). A lemon's reply is
-    left out: the reader's own lemons show theirs under the lemon already."""
-    told: list[model.Comment] = []
-    for thread in threads(doc):
-        nodes: list[model.Node] = []
-        stack = [thread.root]
-        while stack:
-            node = stack.pop()
-            nodes.append(node)
-            stack += node.replies
-        participating = any(signed_by(node.comment, mine) for node in nodes)
-        if not participating:
-            continue
-        told += [
-            node.comment
-            for node in nodes
-            if node.comment.id in new_ids
-            and not node.resolved
-            and not node.comment.by_lemon
-            and not signed_by(node.comment, mine)
-        ]
-    return sorted(told, key=_written_order)
-
-
 def _written_order(comment: model.Comment) -> tuple[dt.datetime, int]:
     return model.instant(comment.at) or dt.datetime.min.replace(tzinfo=dt.UTC), comment.offset

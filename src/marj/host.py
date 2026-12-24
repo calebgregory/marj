@@ -4,7 +4,6 @@
 import json
 import os
 import pathlib
-import re
 import subprocess
 import typing as ty
 from collections import abc
@@ -22,10 +21,14 @@ class NoLemon(Unavailable):
     """lemonaid says no lemon runs on a channel: its row is gone, or archived."""
 
 
+def lemonaid_command() -> str:
+    return os.environ.get("MARJ_LEMONAID") or "lemonaid"
+
+
 def _lemonaid(*args: str, holding: int | None = None) -> str:
     """Run a lemonaid command. *holding* is a file descriptor the command inherits, such as
     a lock's, so the lock stays held until the command ends even if we don't."""
-    command = [os.environ.get("MARJ_LEMONAID") or "lemonaid", *args]
+    command = [lemonaid_command(), *args]
     try:
         done = subprocess.run(
             command,
@@ -66,52 +69,6 @@ def _own_brief_field(name: ty.Literal["channel", "lemon_id"]) -> str:
 def signature(doc: pathlib.Path) -> str:
     """The name the calling lemon's own doc waiter counts as its own for *doc*."""
     return _lemonaid("watch", "doc", "--signature", str(doc)).strip()
-
-
-def show_row(
-    channel: str,
-    message: str,
-    name: str,
-    under: str,
-    path: pathlib.Path,
-    comments: abc.Sequence[str],
-    versions: abc.Sequence[str],
-    holding: int | None = None,
-) -> int | None:
-    """Add or update the inbox row on *channel*, drawn under the lemon *under*, unread; its
-    id, which stays the same for the channel. *comments* are the ids of the replies it
-    shows, and *versions* tell those replies apart from later ones with the same id; both
-    go in its metadata, so we can tell later which replies the person dismissed."""
-    metadata = {
-        "opener": "editor",
-        "path": str(path),
-        "open_uri": path.as_uri(),
-        "comments": list(comments),  # for whoever reads the row: the comment ids to look for
-        "replies": list(versions),  # what marj compares, when it reads the row back
-    }
-    said = _lemonaid(
-        "inbox", "add", channel, message, "-n", name,
-        "--under", under, "--hide-when-read", "--metadata", json.dumps(metadata),
-        holding=holding,
-    )  # fmt: skip
-    found = re.search(r"Added notification (\d+)", said)
-    return int(found[1]) if found else None
-
-
-def row(row_id: int) -> dict[str, ty.Any] | None:
-    """The inbox row *row_id* as lemonaid has it now (`status`, `name`, `message`), read in
-    one step, or None once it is gone."""
-    found = json.loads(_lemonaid("inbox", "get", str(row_id), "--json"))
-    return found if isinstance(found, dict) and "status" in found else None
-
-
-def read_row(channel: str, holding: int | None = None) -> None:
-    """Mark the row on *channel* read; a row that was never shown is fine."""
-    try:
-        _lemonaid("inbox", "read", "--channel", channel, holding=holding)
-    except Unavailable as error:
-        if "No notification" not in str(error):
-            raise
 
 
 def lemon_location(lemon: str) -> location.Location | None:

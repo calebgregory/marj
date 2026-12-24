@@ -12,9 +12,10 @@
 ;; buffer still holds the marker's text there; one that no longer does shows,
 ;; and we ask the server for threads again, once for it.
 ;;
-;; A lemon's comment that arrives after the buffer's first notification is
-;; unread until you read it in the panel; so is one the file's inbox row
-;; lists.  Your own comments never are.
+;; A comment is unread exactly when the server's latest notification lists
+;; it, except one you have just read in the panel: it stays hidden until a
+;; notification no longer lists it, and is then forgotten, so a later listing
+;; (a new resolution of it) marks it again.
 
 ;;; Code:
 
@@ -63,7 +64,12 @@ is about."
 (defvar-local marj--threads nil "The threads the server last sent, in its order.")
 (defvar-local marj--received nil "Non-nil once the server has sent threads.")
 (defvar-local marj--unread nil "The ids of comments you haven't read.")
-(defvar-local marj--read nil "The ids of comments you have read, never marked again.")
+(defvar-local marj--listed nil "The ids the server's latest notification said are unread.")
+(defvar-local marj--hidden nil
+  "The ids of comments you have read that the server still lists as unread.")
+(defvar-local marj--arrived-resolvers nil
+  "By id, who resolved each comment the latest notification
+brought as a resolution.")
 (defvar-local marj--markers nil
   "Each of the threads' markers: (OVERLAY TEXT ASKED HIDER).  OVERLAY tracks
 the marker, TEXT is what it should hold, ASKED says we asked the server
@@ -71,7 +77,8 @@ about it once, and HIDER is the overlay hiding it, while it is hidden.")
 (defvar-local marj--marker-timer nil)
 (defvar-local marj--margin-before nil "`left-margin-width' before we widened it.")
 
-(dolist (variable '(marj--threads marj--received marj--unread marj--read marj--markers
+(dolist (variable '(marj--threads marj--received marj--unread marj--listed marj--hidden
+                    marj--arrived-resolvers marj--markers
                     marj--margin-before))
   (put variable 'permanent-local t))
 
@@ -121,12 +128,11 @@ about it once, and HIDER is the overlay hiding it, while it is hidden.")
 (defun marj-mark-seen (buffer comment)
   "You have read COMMENT in BUFFER.  Its id in a list when it was unread."
   (with-current-buffer buffer
-    (when (and comment marj--read)
-      (puthash (marj-comment-id comment) t marj--read)
-      (when (gethash (marj-comment-id comment) marj--unread)
-        (remhash (marj-comment-id comment) marj--unread)
-        (marj-redraw)
-        (list (marj-comment-id comment))))))
+    (when (and comment marj--unread (gethash (marj-comment-id comment) marj--unread))
+      (remhash (marj-comment-id comment) marj--unread)
+      (puthash (marj-comment-id comment) t marj--hidden)
+      (marj-redraw)
+      (list (marj-comment-id comment)))))
 
 ;;; Anchors
 
@@ -339,7 +345,7 @@ Ask for threads again, once, for one that isn't."
   "Drop the buffer's threads and what draws them."
   (remove-overlays nil nil 'marj t)
   (setq marj--threads nil marj--received nil marj--markers nil
-        marj--unread nil marj--read nil)
+        marj--unread nil marj--listed nil marj--hidden nil marj--arrived-resolvers nil)
   (when marj--margin-before
     (setq-local left-margin-width (car marj--margin-before))
     (setq marj--margin-before nil)
@@ -348,36 +354,45 @@ Ask for threads again, once, for one that isn't."
   (remove-hook 'after-change-functions #'marj--recheck-markers t)
   (remove-hook 'window-size-change-functions #'marj--resized t))
 
-(defun marj-set-threads (raw-threads unread-ids)
+(defun marj-set-threads (raw-threads unread-ids &optional unread-resolutions)
   "Install RAW-THREADS, from a notification, in the current buffer.
-UNREAD-IDS are the comments the file's inbox row says you haven't read,
-so a reply written while the file was closed is unread when it opens.
-Returns the comments newly unread, for announcing."
+UNREAD-IDS are the comments the server says you haven't read, and
+UNREAD-RESOLUTIONS the unread resolutions among them, each a plist
+\(:resolves :author :by).  Returns the comments unread now that it didn't
+list before, for announcing; `marj-arrival-resolver' says which of them
+arrived as a resolution.  A comment the buffer didn't have before arrives
+as a reply."
   (let* ((threads (mapcar #'marj--thread-from raw-threads))
          (previous marj--received)
          (known (make-hash-table :test #'equal))
-         (from-inbox (make-hash-table :test #'equal))
+         (resolver (make-hash-table :test #'equal))
+         (resolvers (make-hash-table :test #'equal))
+         (listed (make-hash-table :test #'equal))
+         (listed-before (or marj--listed (make-hash-table :test #'equal)))
+         (hidden (make-hash-table :test #'equal))
          (unread (make-hash-table :test #'equal))
-         (read (or marj--read (make-hash-table :test #'equal)))
          (arrived nil))
+    (mapc (lambda (id) (puthash id t listed)) unread-ids)
     (dolist (thread marj--threads)
       (dolist (comment (marj-thread-comments thread))
         (puthash (marj-comment-id comment) t known)))
-    (mapc (lambda (id) (puthash id t from-inbox)) unread-ids)
+    (dolist (resolution unread-resolutions)
+      (unless (gethash (plist-get resolution :resolves) resolver)
+        (puthash (plist-get resolution :resolves) (plist-get resolution :author) resolver)))
+    (when marj--hidden
+      (maphash (lambda (id _) (when (gethash id listed) (puthash id t hidden))) marj--hidden))
     (dolist (thread threads)
       (dolist (comment (marj-thread-comments thread))
-        (let* ((id (marj-comment-id comment))
-               (new-reply (and previous (not (gethash id known))
-                               (equal (marj-comment-by comment) "lemon")
-                               (not (marj-comment-resolved comment)))))
-          (cond ((and previous marj--unread (gethash id marj--unread))
-                 (puthash id t unread))
-                ((and (not (gethash id read))
-                      (or new-reply (and (gethash id from-inbox) (not (gethash id known)))))
-                 (puthash id t unread)
-                 (push comment arrived))))))
+        (let ((id (marj-comment-id comment)))
+          (when (and (gethash id listed) (not (gethash id hidden)))
+            (puthash id t unread)
+            (unless (gethash id listed-before)
+              (push comment arrived)
+              (when (and (gethash id resolver) (or (not previous) (gethash id known)))
+                (puthash id (gethash id resolver) resolvers)))))))
     (remove-overlays nil nil 'marj t)
-    (setq marj--threads threads marj--received t marj--unread unread marj--read read
+    (setq marj--threads threads marj--received t marj--unread unread marj--listed listed
+          marj--hidden hidden marj--arrived-resolvers resolvers
           marj--markers nil)
     (save-restriction
       (widen)
@@ -457,6 +472,12 @@ by where its anchor is now, wrapping around; nil when none is."
           (cdr (or (cl-find-if (lambda (x) (> (car x) point)) found) (car found)))
         (cdr (or (cl-find-if (lambda (x) (< (car x) point)) found :from-end t)
                  (car (last found))))))))
+
+(defun marj-arrival-resolver (id &optional buffer)
+  "Who resolved comment ID in BUFFER, when the latest notification
+brought it as a resolution."
+  (with-current-buffer (or buffer (current-buffer))
+    (and marj--arrived-resolvers (gethash id marj--arrived-resolvers))))
 
 (defun marj-find-comment (id)
   "The thread holding comment ID, and the comment, as (THREAD . COMMENT)."

@@ -85,8 +85,8 @@ def test_a_lemon_s_identity_is_never_mine_even_when_one_is_stored_and_listed() -
     assert identity.signing(settings) == identity.Identity("config", "Caleb G")
 
 
-def test_a_stored_relay_login_makes_a_colleague_s_reply_in_my_thread_worth_telling() -> None:
-    from marj.comments import parse, threads
+def test_a_stored_relay_login_makes_a_colleague_s_reply_in_my_thread_unread(tmp_path) -> None:
+    from marj.comments import notifications, parse
 
     identity.remember(identity.from_client(_RELAY))
     settings = config.Config(identity_prefer=("relay", "config", "system"))
@@ -98,9 +98,11 @@ def test_a_stored_relay_login_makes_a_colleague_s_reply_in_my_thread_worth_telli
         '# {"kind": "comment", "id": "Ans", "re": "Root", "author": "Peter", "who": "relay:u9", "at": "2026-12-22T10:01:00Z", "body": "a"}\n'
     )
 
-    result = threads.worth_telling(parse.parse(note, "python"), {"Ans"}, identity.mine(settings))
+    result = notifications.observe(
+        tmp_path / "note.py", parse.parse(note, "python"), identity.mine(settings)
+    )
 
-    assert [c.id for c in result] == ["Ans"]
+    assert result.comment_ids == ["Ans"]
 
 
 def test_relay_signs_only_in_the_folders_whose_root_lists_it(tmp_path) -> None:

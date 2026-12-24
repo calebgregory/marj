@@ -2,6 +2,12 @@ version = 1
 revision = 5
 requires-python = ">=3.11"
 
+[manifest]
+members = [
+    "kint",
+    "marj",
+]
+
 [[package]]
 name = "attrs"
 version = "26.1.0"
@@ -88,6 +94,24 @@ wheels = [
 ]
 
 [[package]]
+name = "kint"
+source = { editable = "kint" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[[package]]
 name = "lemonaid-inbox"
 version = "0.168.0"
 source = { registry = "https://pypi.org/simple" }
@@ -128,6 +152,7 @@ wheels = [
 name = "marj"
 source = { editable = "." }
 dependencies = [
+    { name = "kint" },
     { name = "lsprotocol" },
     { name = "markdown-it-py" },
     { name = "pygls" },
@@ -145,6 +170,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "kint", editable = "kint" },
     { name = "lsprotocol", specifier = ">=2025.0.0" },
     { name = "markdown-it-py", specifier = ">=3" },
     { name = "pygls", specifier = ">=2.1" },

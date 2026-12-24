@@ -238,3 +238,30 @@ def test_answers_only_for_the_messages_given(tmp_path: pathlib.Path) -> None:
     result = kint.list_unread(store, "plan.md", [calebs_comment()], CALEB)
 
     assert result == []
+
+
+def test_a_reply_after_the_thread_was_resolved_notifies(tmp_path: pathlib.Path) -> None:
+    store = kint.open_local_store(tmp_path / "kint.db", turned_on=TURNED_ON)
+    resolution = message(
+        comment_id="c01", thread="c01", kind="resolution", name="Caleb", identity="relay:caleb",
+        resolved=True,
+    )  # fmt: skip
+    kint.list_unread(store, "plan.md", [calebs_comment(), resolution], CALEB)
+    late_reply = message(comment_id="p02", thread="c01", resolved=True, at="2026-12-23T02:00:00Z")
+
+    result = kint.list_unread(store, "plan.md", [calebs_comment(), resolution, late_reply], CALEB)
+
+    assert result == [late_reply["key"]]
+
+
+def test_a_comment_resolved_before_the_store_saw_it_notifies(tmp_path: pathlib.Path) -> None:
+    """Written and resolved at once, or synced in after the reader resolved the thread."""
+    store = kint.open_local_store(tmp_path / "kint.db", turned_on=TURNED_ON)
+    reply = message(thread="c01", resolved=True)
+    resolution = message(
+        comment_id="p01", thread="c01", kind="resolution", resolved=True, at="2026-12-23T01:01:00Z"
+    )
+
+    result = kint.list_unread(store, "plan.md", [calebs_comment(), reply, resolution], CALEB)
+
+    assert result == [reply["key"], resolution["key"]]

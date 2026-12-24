@@ -13,6 +13,8 @@ import pytest
 
 from marj.lsp import cli
 
+from ..conftest import turn_kint_on_early
+
 _SCRIPT = Path(__file__).parent / "nvim" / "client.lua"
 
 
@@ -31,6 +33,7 @@ def test_the_nvim_client(tmp_path) -> None:
     config = tmp_path / "config.toml"
     config.write_text('author = "Caleb Gregory"\n')
     with tempfile.TemporaryDirectory(prefix="lma-nv-", dir="/tmp") as state:
+        turn_kint_on_early(Path(state))
         environ = {
             **os.environ,
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",

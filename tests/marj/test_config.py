@@ -84,6 +84,28 @@ def test_whether_editors_save_after_a_comment_comes_from_marjs_config(
 
 
 @pytest.mark.parametrize(
+    ("toml", "notifications", "warned"),
+    [
+        ("notifications = false\n", False, False),
+        ("notifications = true\n", True, False),
+        ("", True, False),
+        ('notifications = "no"\n', True, True),
+    ],
+)
+def test_whether_marj_notifies_comes_from_marjs_config(
+    tmp_path, monkeypatch, capsys, toml, notifications, warned
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(toml)
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    loaded = config.load()
+
+    assert loaded == config.Config(notifications=notifications)
+    assert ("notifications in" in capsys.readouterr().err) == warned
+
+
+@pytest.mark.parametrize(
     ("toml", "prefer", "warned"),
     [
         ("", ("config", "system"), False),

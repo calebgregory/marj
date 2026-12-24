@@ -41,13 +41,12 @@ def reasons(
     is_my_lemon: IsMyLemon = no_lemon_is_mine,
 ) -> list[Reason]:
     """Why *message* concerns *reader*; none when it doesn't. The reader's own message never
-    does. In a thread the reader takes part in, a comment outside a resolved branch does, and
-    a resolution, whoever wrote it, a lemon included. The reader's own lemon's message does in
-    any thread."""
+    does. In a thread the reader takes part in, any other message does, whoever wrote it, a
+    lemon included, and resolved or not: a reply after a resolution reopens the talk. The
+    reader's own lemon's message does in any thread."""
     if is_readers(message["author"], reader):
         return []
-    in_resolved_branch = message["kind"] == "comment" and message["resolved"]
-    takes_part = message["thread"] in threads_reader_takes_part_in and not in_resolved_branch
+    takes_part = message["thread"] in threads_reader_takes_part_in
     by_my_lemon = message["by_lemon"] and is_my_lemon(message["author"])
     return [
         *(["takes_part"] if takes_part else []),

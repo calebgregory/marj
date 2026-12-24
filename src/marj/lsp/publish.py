@@ -9,7 +9,7 @@ from collections import abc
 from lsprotocol import types
 
 from .. import config
-from ..comments import model, threads
+from ..comments import model, notifications, threads
 from . import positions
 
 SOURCE: ty.Final = "marj"
@@ -61,6 +61,7 @@ def threads_params(
     codec: positions.Codec,
     unread: abc.Sequence[str] = (),
     settings: config.Config = _DEFAULT_SETTINGS,
+    unread_resolutions: abc.Sequence[notifications.UnreadResolution] = (),
 ) -> dict[str, ty.Any]:
     """The `marj/threads` parameters. Each thread's comments come in tree order, each
     with its `depth` below the root, so the tree needs no nesting (a long chain of replies
@@ -73,7 +74,9 @@ def threads_params(
     return {
         "uri": uri,
         "version": version,
-        "unread": list(unread),  # comments the person hasn't seen, from the file's inbox row
+        "unread": list(unread),  # comments to show unread, from kint
+        # who resolved each comment `unread` lists for an unread resolution
+        "unread_resolutions": list(unread_resolutions),
         # what marj's config says of how clients behave; a client's own settings win
         "config": {
             "reply_to": settings.reply_to,

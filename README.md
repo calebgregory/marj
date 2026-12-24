@@ -29,6 +29,7 @@ marj reads `~/.config/marj/config.toml` (`MARJ_CONFIG` names another file):
 author = "Caleb Gregory"   # what your own comments are signed with; else your login name
 reply_to = "branch"        # what a reply in an editor's thread panel answers (the default)
 autosave_on_comment = false  # whether an editor saves the file after each comment (the default)
+notifications = true       # whether comments show unread and new ones tell you (the default)
 
 [identity]
 prefer = ["config", "system"]  # who signs your comments, first known wins (the default)
@@ -41,6 +42,8 @@ prefer = ["relay", "config", "system"]
 `[identity] prefer` lists identity providers in order, and marj signs a comment you write in an editor with the first one it has; `[[identity.roots]]` gives the files under a folder an order of their own (its `path` absolute, or starting with `~`), and the most specific root that holds a file wins. Scope an identity that carries an email to the folders where you want it, such as a shared vault, so it never signs a comment in, say, a public repository: `config` is `author` above, `system` your login name, and any other name is an identity an editor gave marj, such as `relay`, the Relay login the Obsidian plugin gives each time Obsidian starts. marj keeps such an identity for the whole machine, so every editor on it signs the same way, with Obsidian closed too; list `"relay"` first to sign with it. A comment or resolution signed with an identity that has an id also names it, beside its `author`, so a changed name breaks nothing, and the file keeps a record of that identity: its source, its id, its name and, when the provider gave one, its email. When Relay wins the provider order and the stored login includes an email, marj writes that email into the file's identity record when you comment, reply or resolve a thread from an editor, in source files as well as in synced notes; resolving alone is enough. The identity is what an editor gave marj, not proof of an account: any editor that starts marj may give one, and the latest kept for a source applies on that machine. The command line signs as a lemon (`--as`, `--self`), whatever this says.
 
 `reply_to = "branch"` answers the latest comment in the cursor's branch, so a back-and-forth stays one conversation, asking which when several branches are open below the cursor, and `"cursor"` answers the comment under the cursor. Each editor has a second key for the other one, and a setting of its own that wins over this one.
+
+`notifications = true` keeps track, with [kint](kint/README.md), of the comments you haven't read: in a thread you started or wrote in, anyone else's comment or resolution shows unread in your editor, and lemonaid's inbox shows a row for each file that has any, including a lemon's reply in a file you don't have open. With `false`, nothing shows unread and no row tells you of a comment.
 
 `autosave_on_comment = true` has your editor save the file once a comment, reply, resolve, delete or move is confirmed, so a lemon hears of it at once. With `false`, a batch of comments goes out when you save. Each editor has a key that turns this on and off until you quit the editor, and a setting of its own that wins over this one.
 

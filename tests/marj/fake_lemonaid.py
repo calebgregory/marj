@@ -3,7 +3,8 @@ nothing from lemonaid. Its inbox is a JSON file, `FAKE_LEMONAID_STATE`; `FAKE_SI
 `FAKE_CHANNEL` are what `watch doc --signature` and `brief id --self --json` answer, the
 latter with `FAKE_LEMON_ID` too, and fails with `FAKE_BRIEF_DOWN` set; with
 `FAKE_INBOX_DOWN` set every inbox command fails, and `FAKE_INBOX_SLOW` makes each one
-take that many seconds first. `FAKE_LEMONS` holds what `lemon where` answers for each channel,
+take that many seconds first. Each `inbox add` is recorded, as its channel and message in JSON, in
+`FAKE_LEMONAID_STATE` with `.adds` after it. `FAKE_LEMONS` holds what `lemon where` answers for each channel,
 as JSON, and both `lemon where` and `lemon open-beside` fail for a channel not in it, as for a
 lemon that has ended; else `lemon open-beside` and `go` succeed, unless `FAKE_TERMINAL_REFUSES`
 is set, and each is recorded as a line of JSON in `FAKE_LEMONAID_STATE` with `.terminal` after it."""
@@ -70,6 +71,8 @@ def main() -> int:
         print("lemonaid: the inbox is down", file=sys.stderr)
         return 1
     if args[:2] == ["inbox", "add"]:
+        with open(os.environ["FAKE_LEMONAID_STATE"] + ".adds", "a") as added:
+            added.write(json.dumps(args[2:4]) + "\n")
         parser = argparse.ArgumentParser()
         parser.add_argument("channel")
         parser.add_argument("message")

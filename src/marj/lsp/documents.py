@@ -5,6 +5,7 @@ same way. Outgoing messages use the uri the editor sent, `document.uri`.
 """
 
 import asyncio
+import threading
 import typing as ty
 from pathlib import Path
 from urllib.parse import unquote
@@ -13,7 +14,7 @@ from lsprotocol import types
 from pygls.lsp.server import LanguageServer
 from pygls.workspace import TextDocument
 
-from ..comments import model
+from ..comments import model, notifications
 from . import positions, publish
 
 RefusalReason = ty.Literal["diverged", "moved"]
@@ -42,22 +43,23 @@ class CommentsServer(LanguageServer):
         # didn't exist). See `sync`.
         self.in_sync: dict[str, str] = {}
         self.disk_baseline: dict[str, str | None] = {}
-        # Every comment the file has held since the editor last saved it, by its text each
-        # time it matched the buffer; None once one of those texts couldn't be read whole.
-        # A save that leaves one out removed it. See `sync.note` and `server.did_save`.
-        self.held_since_save: dict[str, set[str] | None] = {}
         self.bridge: asyncio.Server | None = None
         # The repair under way of each document with shared comment ids, with the open
         # document it is for, and its text when it last had no shared ids
         # (`server._repair_shared_ids`). The task is kept so it lives until it ends.
         self.repairing: dict[str, tuple[TextDocument, asyncio.Task[None]]] = {}
         self.unshared_text: dict[str, str] = {}
-        # The comments (by `notice.identity`) each document held when we last checked it for comments that
-        # arrived by sync (`comments.notice.arrived`), so a keystroke doesn't check again.
-        self.arrival_ids: dict[str, frozenset[str]] = {}
-        # The unread comments each document's last `marj/threads` carried, so a check that
-        # finds others unread (another editor's server may have recorded them) sends again.
-        self.sent_unread: dict[str, list[str]] = {}
+        # The messages (by key) each document held when we last reported it to kint
+        # (`comments.notifications.observe`), so a keystroke doesn't report it again.
+        self.observed_keys: dict[str, frozenset[str]] = {}
+        # The text of each document waiting to be reported to kint, the newest only, and the
+        # lock around them, since the reports run on the inbox's thread
+        # (`server._report_to_kint`).
+        self.waiting_reports: dict[str, tuple[Path, model.Document]] = {}
+        self.reports_lock = threading.Lock()
+        # What each document's last `marj/threads` carried as unread, so an answer from kint
+        # that differs sends them again.
+        self.sent_unread: dict[str, notifications.Unread] = {}
 
     def forget(self, uri: str) -> None:
         """Drop what we remember about a document the editor opened afresh or closed."""
@@ -65,9 +67,8 @@ class CommentsServer(LanguageServer):
             self.sent_keys,
             self.in_sync,
             self.disk_baseline,
-            self.held_since_save,
             self.unshared_text,
-            self.arrival_ids,
+            self.observed_keys,
             self.sent_unread,
         ):
             remembered.pop(key(uri), None)

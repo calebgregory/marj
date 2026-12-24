@@ -27,7 +27,7 @@ A `Reader` is the reader's identity keys, and their names for messages written b
 
 A message by the reader never does. Whose a message is: when it names an identity from a source the reader has a key from, the keys decide; otherwise the name does.
 
-- **The reader takes part in its thread:** they wrote a comment in it. Any comment outside a resolved branch, and any resolution, then concerns them, whoever wrote it, a lemon included.
+- **The reader takes part in its thread:** they wrote a comment in it. Any other message in it then concerns them, whoever wrote it, a lemon included, and resolved or not, since a reply after a resolution reopens the talk.
 - **The reader's own lemon wrote it,** in any thread. The caller says which authors are the reader's lemons (`open_local_store(is_my_lemon=...)`).
 
 ## The calls

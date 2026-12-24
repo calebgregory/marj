@@ -1,3 +1,4 @@
+import kint
 import pytest
 
 from marj.comments import messages
@@ -16,9 +17,9 @@ _NOTE = (
 def test_comments_and_resolutions_become_messages_with_their_authors_identity_and_email() -> None:
     result = messages.read(_NOTE, "markdown")
 
-    sam = messages.Author(name="Sam", identity="relay:u1", email="sam@example.com")
+    sam = kint.Author(name="Sam", identity="relay:u1", email="sam@example.com")
     assert result["messages"] == [
-        messages.Message(
+        kint.Message(
             key="k7q@2026-12-22T10:00:00Z",
             kind="comment",
             thread="k7q",
@@ -28,17 +29,17 @@ def test_comments_and_resolutions_become_messages_with_their_authors_identity_an
             body="why?",
             resolved=True,
         ),
-        messages.Message(
+        kint.Message(
             key="a1b@2026-12-22T10:01:00Z",
             kind="comment",
             thread="k7q",
-            author=messages.Author(name="Pip (Author)"),
+            author=kint.Author(name="Pip (Author)"),
             by_lemon=True,
             at="2026-12-22T10:01:00Z",
             body="because",
             resolved=True,
         ),
-        messages.Message(
+        kint.Message(
             key="resolution:k7q@2026-12-22T10:02:00Z:relay:u1",
             kind="resolution",
             thread="k7q",

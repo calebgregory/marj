@@ -90,11 +90,14 @@ end
 -- haven't read, with "marj" yellow while any are.  Shown when a reply arrives and again as
 -- you read; the next message nvim shows replaces it.  It keeps to one screen line, so
 -- nvim never stops to ask for Enter, and only an arrival goes into :messages.
-local function show_unread_line(buf, arrived)
+local function show_unread_line(buf, arrived, resolved_by)
+  resolved_by = resolved_by or {}
   local name = vim.fn.fnamemodify(path_of(buf), ":t")
   local count = state.unread_count(buf)
   local first = arrived[1]
-  local news = #arrived > 1 and ("%d new replies · "):format(#arrived) or ""
+  -- several say how many, and call none a reply when a resolution is among them
+  local a_resolution = vim.iter(arrived):any(function(c) return resolved_by[c.id] ~= nil end)
+  local news = #arrived > 1 and (a_resolution and "%d new · " or "%d new comments · "):format(#arrived) or ""
   local left = count > 0 and ("%d unread in %s"):format(count, name) or ("nothing unread in %s"):format(name)
   -- a key only where it reaches this file: the panel showing it, or this file in front
   local in_front = vim.api.nvim_get_current_buf() == buf
@@ -109,16 +112,19 @@ local function show_unread_line(buf, arrived)
   local function width(...) return vim.fn.strdisplaywidth(table.concat({ "marj: ", ... })) end
   if #arrived == 1 then
     local said = first.body:match("^[^\n]*")
-    news = ("%s replied: %s · "):format(first.author, said)
+    -- a resolution says who resolved it and what, from the comment it resolves
+    local who = resolved_by[first.id] or first.author
+    local did = resolved_by[first.id] and "resolved" or "replied"
+    news = ("%s %s: %s · "):format(who, did, said)
     if width(news, left, hint) > room then hint = "" end
-    local spare = room - width(("%s replied:  · "):format(first.author), left, hint)
+    local spare = room - width(("%s %s:  · "):format(who, did), left, hint)
     if vim.fn.strdisplaywidth(said) > spare then
       -- by display width, so a wide character counts as the two cells it takes
       local cut = vim.fn.strcharpart(said, 0, math.max(spare - 1, 0))
       while cut ~= "" and vim.fn.strdisplaywidth(cut) > spare - 1 do
         cut = vim.fn.strcharpart(cut, 0, vim.fn.strchars(cut) - 1)
       end
-      news = cut ~= "" and ("%s replied: %s… · "):format(first.author, cut) or ("%s replied · "):format(first.author)
+      news = cut ~= "" and ("%s %s: %s… · "):format(who, did, cut) or ("%s %s · "):format(who, did)
     end
   end
   if width(news, left, hint) > room then hint = "" end
@@ -127,8 +133,8 @@ local function show_unread_line(buf, arrived)
   vim.api.nvim_echo({ { "marj", count > 0 and "MarjUnread" or "Normal" }, { rest } }, #arrived > 0, {})
 end
 
-local function announce(buf, arrived)
-  if #arrived > 0 then show_unread_line(buf, arrived) end
+local function announce(buf, arrived, resolved_by)
+  if #arrived > 0 then show_unread_line(buf, arrived, resolved_by) end
 end
 
 function M.on_threads(_, params, ctx)
@@ -148,7 +154,8 @@ function M.on_threads(_, params, ctx)
   end
   local client = vim.lsp.get_client_by_id(ctx.client_id)
   local unread = params.unread ~= vim.NIL and params.unread or nil
-  announce(buf, state.set(buf, params.threads, client and client.offset_encoding or "utf-16", unread))
+  local resolutions = params.unread_resolutions ~= vim.NIL and params.unread_resolutions or nil
+  announce(buf, state.set(buf, params.threads, client and client.offset_encoding or "utf-16", unread, resolutions))
   -- the panel follows you, not the server: a file updated in the background stays there
   if vim.api.nvim_get_current_buf() == buf then panel.follow(buf) end
   redraw_views(buf)

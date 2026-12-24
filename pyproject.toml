@@ -6,6 +6,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
+    "kint>=0.1.0",
     "lsprotocol>=2025.0.0",
     "markdown-it-py>=3",
     "pygls>=2.1",
@@ -28,6 +29,13 @@ dev = [
     "pyyaml",
     "ruff",
 ]
+
+# kint, marj's notification store, is a project of its own in kint/.
+[tool.uv.workspace]
+members = ["kint"]
+
+[tool.uv.sources]
+kint = { workspace = true }
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]

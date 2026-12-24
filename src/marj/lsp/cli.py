@@ -15,11 +15,12 @@ import os
 import pathlib
 import shlex
 import shutil
+import sqlite3
 import sys
 import typing as ty
 
-from .. import host, location
-from ..comments import listing, model, notice
+from .. import config, host, identity, location
+from ..comments import listing, model, notifications, parse
 from . import registry
 
 _PROBE_SECONDS: ty.Final = 0.5
@@ -51,24 +52,22 @@ def _open(a: argparse.Namespace) -> None:
         raise _NoEditor("--line counts from 1")
     servers = registry.live()
 
-    # each lemon's latest unread reply (only the named lemon's, if one is), the newest first
-    latest_replies = notice.latest_replies(target, a.lemon)
-
-    # With no line asked for, it opens at the newest of those replies, which an editor finds in
-    # its buffer, where an unsaved reply is too. A lemon that has ended still counts here: you
-    # haven't read its reply, though there is nothing to open an editor beside.
-    reply = latest_replies[0].comment if latest_replies and a.line is None else None
-    show = functools.partial(_show_in_one_of, a, target, reply)
-
     # First the editors that already have it open, wherever they are, since a second nvim on the
     # file would stop at the swap-file prompt, and two buffers on one file can overwrite each
     # other. They come before any question to lemonaid, so a slow one can't hold them up.
     holding, silent = _probe(servers, target) if servers else ([], set())
+
+    # With no line asked for, it opens at the newest reply by a lemon that you haven't read,
+    # which an editor finds in its buffer, where an unsaved reply is too. Which lemon wrote it
+    # is unknown until lemons sign with identities, so `--lemon` doesn't choose among them.
+    reply = _newest_unread_by_a_lemon(target, holding) if a.line is None else None
+    show = functools.partial(_show_in_one_of, a, target, reply)
     unreachable: list[str] = []
     if show(holding, unreachable):
         return
     line = a.line or (_line_on_disk(target, reply) if reply else None)
-    for lemon in _yield_lemons(a.lemon, latest_replies):
+    failed = _NoEditor("no lemon to open an editor beside")
+    for lemon in _yield_lemons(a.lemon):
         if not lemon:
             others = _without_a_lemon(servers, target, silent)
             if show([record for record in others if record not in holding], unreachable):
@@ -81,16 +80,10 @@ def _open(a: argparse.Namespace) -> None:
     raise failed
 
 
-def _yield_lemons(named: str, latest_replies: list[notice.Reply]) -> ty.Iterator[str]:
-    """The lemons to open beside, in the order to try them: the *named* one alone, else each
-    replier still running, then the caller ("" when no lemon runs the command)."""
-    if named:
-        yield named
-        return
-    for reply in latest_replies:
-        if not host.has_ended(reply.lemon):
-            yield reply.lemon
-    yield host.own_channel()
+def _yield_lemons(named: str) -> ty.Iterator[str]:
+    """The lemons to open beside, in the order to try them: the *named* one alone, else the
+    caller ("" when no lemon runs the command)."""
+    yield named or host.own_channel()
 
 
 def _show_in_one_of(
@@ -163,18 +156,41 @@ def _unique(records: list[registry.Record]) -> list[registry.Record]:
     return unique
 
 
+def _newest_unread_by_a_lemon(target: pathlib.Path, holding: list[registry.Record]) -> str | None:
+    """From the buffer of an editor that has *target* open, where an unsaved reply is too, else
+    from the file."""
+    kind = model.file_kind(str(target))
+    in_a_buffer = next(
+        (found for record in holding if (found := _buffer_text(record, target)) is not None),
+        None,
+    )
+    text = in_a_buffer if in_a_buffer is not None else _text_on_disk(target)
+    if kind is None or text is None:
+        return None
+    mine = identity.mine(config.load())
+    try:
+        return notifications.newest_unread_by_a_lemon(target, parse.parse(text, kind), mine)
+    except (OSError, sqlite3.Error) as error:  # it opens without a line to go to
+        print(f"marj: couldn't ask kint for an unread reply: {error}", file=sys.stderr)
+        return None
+
+
 def _line_on_disk(target: pathlib.Path, reply: str) -> int | None:
     """The line of the anchor whose thread holds *reply* in the file as saved: for a new
     editor, which has no buffer of it yet."""
     kind = model.file_kind(str(target))
-    if kind is None:
-        return None
-    try:
-        with open(target, encoding="utf-8", newline="") as file:  # offsets need its line endings
-            text = file.read()
-    except (OSError, UnicodeDecodeError):
+    text = _text_on_disk(target)
+    if kind is None or text is None:
         return None
     return listing.reply_line(text, kind, reply)
+
+
+def _text_on_disk(target: pathlib.Path) -> str | None:
+    try:
+        with open(target, encoding="utf-8", newline="") as file:  # offsets need its line endings
+            return file.read()
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _near(servers: list[registry.Record], where: location.Location | None) -> list[registry.Record]:
@@ -251,6 +267,17 @@ def _ask(
             raise _NoEditor(answer["error"])
         return server, answer
     raise _Unreachable("; ".join(unreachable))
+
+
+def _buffer_text(server: registry.Record, path: pathlib.Path) -> str | None:
+    try:
+        answer = registry.request(
+            server, {"op": "buffer", "path": str(path)}, timeout=_PROBE_SECONDS
+        )
+    except registry.Unreachable:
+        return None
+    text = answer.get("text")
+    return text if answer.get("open") and isinstance(text, str) else None
 
 
 def _has_open(server: registry.Record, path: pathlib.Path) -> bool | None:
