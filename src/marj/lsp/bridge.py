@@ -132,11 +132,13 @@ async def _editor_holds(ls: CommentsServer, path: Path) -> bool | None:
 
 
 async def _comment(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, ty.Any]:
-    """A person's comment from `marj doc-plugin`'s `write-comment`, added to the open buffer of
-    the file only while it holds the text the comment was placed in (`observed`), as one
-    versioned edit, never tried again on other text."""
+    """A person's comment, or their resolving a thread, from `marj doc-plugin`'s `write-comment`,
+    added to the open buffer of the file only while it holds the text the comment was placed in
+    (`observed`), as one versioned edit, never tried again on other text."""
     path, observed = Path(message["path"]), message["observed"]
     fields = [(str(name), str(value)) for name, value in message["fields"]]
+    asked = dict(fields)
+    resolves = "resolves" in asked
     document = documents.open_by_path(ls, path)
     if document is None:
         return {"open": False}
@@ -145,11 +147,17 @@ async def _comment(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, 
 
     def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
         added = doc_plugin_comment.added(str(path), text, fields, comment_id)
-        return editing.Change(
-            added.edits, added.comment_id, editing.has_comment(kind, added.comment_id or "")
-        )
+        landed = editing.has_resolution if resolves else editing.has_comment
+        return editing.Change(added.edits, added.comment_id, landed(kind, added.comment_id))
 
+    snapshot = (
+        editing.resolving_snapshot(document, asked.get("author", "").strip(), None)
+        if resolves
+        else None
+    )
     result = await editing.apply(ls, document, change, retry=False, observed=str(observed))
+    if result is not None:
+        editing.read_resolved(ls, document, snapshot, result)
     return {"open": True, "result": result}
 
 

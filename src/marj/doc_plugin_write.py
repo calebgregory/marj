@@ -11,10 +11,13 @@ never writes the file, whatever the editor answers.
 import errno
 import os
 import pathlib
+import sqlite3
+import sys
 import typing as ty
 from collections import abc
 
-from . import doc_plugin_comment, file, location
+from . import config, doc_plugin_comment, file, identity, location
+from .comments import edits, model, notifications, parse
 from .lsp import registry
 
 WRITTEN = "written"  # the answer once the comment is in the file, or in the editor's buffer of it
@@ -119,13 +122,29 @@ def _through_editor(
         raise ValueError(_CLOSED)
 
 
+def _read_what_was_resolved(
+    target: pathlib.Path, before: str, after: str, resolved_id: str, author: str
+) -> None:
+    """Tell kint the reader read the thread they resolved, as `marj comments resolve` does."""
+    try:
+        mine = identity.mine(config.load())
+        kind = ty.cast(model.FileKind, model.file_kind(str(target.resolve())))
+        if notifications.is_the_readers(author, None, mine):
+            notifications.read_branch(target, parse.parse(before, kind), resolved_id, mine)
+        notifications.observe(target, after, parse.parse(after, kind), mine)
+    except (OSError, ValueError, sqlite3.Error) as error:
+        # the thread is resolved, so the request succeeds
+        print(f"{target} is written, but kint wasn't told: {error}", file=sys.stderr)
+
+
 def written(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> str:
     """Writes the comment *fields* ask for (see `doc_plugin_comment.commented`) into the file
     at *path*, only while it holds exactly *text*. *fields* may also name the file's `device`
     and `inode`, and a folder it must be `within`, as the caller checked them."""
     asked = dict(fields)
     target = _target(path, asked)
-    after = doc_plugin_comment.commented(str(target), text, fields)
+    added = doc_plugin_comment.added(str(target), text, fields)
+    after = edits.apply(text, added.edits)
     with file.locked(target):
         _check_file(target, text, asked)
         held = _held(target)
@@ -144,4 +163,6 @@ def written(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> str:
             within=pathlib.Path(asked["within"]) if asked.get("within") else None,
         ):
             raise ValueError(_CHANGED)
+        elif "resolves" in asked:
+            _read_what_was_resolved(target, text, after, added.comment_id, asked["author"].strip())
     return WRITTEN

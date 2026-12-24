@@ -20,8 +20,8 @@ from pygls.exceptions import JsonRpcException
 from pygls.lsp.client import LanguageClient
 from pygls.workspace import TextDocument
 
-from marj import doc_plugin_write
-from marj.comments import cli, messages, model, notifications, operations, parse
+from marj import doc_plugin_keys, doc_plugin_write
+from marj.comments import cli, messages, model, notifications, operations, parse, threads
 from marj.lsp import documents, positions, registry, reveal_later, server
 from marj.lsp.server import _KINT_POLL_SECONDS
 
@@ -1738,6 +1738,53 @@ def test_a_person_s_comment_goes_into_a_saved_buffer_that_holds_the_file(
         [comment] = parse.parse(editor.texts[uri], "markdown").comments
         assert (comment.author, comment.body) == ("Ada", "Which Friday?")
         assert notes.read_text() == text  # the editor saves it, with the rest of the buffer
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_person_resolving_a_thread_reaches_a_buffer_that_holds_the_file(
+    env, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    notes = tmp_path / "plan.md"
+    notes.write_text("# Plan\n\nShip it on Friday.\n")
+    _person_comment(notes, notes.read_text())
+    text = notes.read_text()
+    [thread] = threads.threads(parse.parse(text, "markdown"))
+    fields = [("author", "Bo"), ("resolves", doc_plugin_keys.key(thread))]
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(notes)
+        await _until(lambda: bool(editor.diagnostics))
+
+        written = await asyncio.to_thread(doc_plugin_write.written, str(notes), text, fields)
+        assert written == "written"
+        [resolution] = parse.parse(editor.texts[uri], "markdown").resolutions
+        assert (resolution.author, resolution.resolves) == ("Bo", thread.root.comment.id)
+        assert notes.read_text() == text
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_resolving_a_thread_from_lemonaid_in_an_open_file_reads_its_replies(
+    env, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    text = note.read_text()
+    [thread] = threads.threads(parse.parse(text, "markdown"))
+    fields = [("author", "Caleb Gregory"), ("resolves", doc_plugin_keys.key(thread))]
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        await _until(lambda: _unread_file_lists(env, note))
+
+        await asyncio.to_thread(doc_plugin_write.written, str(note), text, fields)
+
+        await _until(lambda: _latest_unread(editor) == [])
+        await _until(lambda: not _unread_file_lists(env, note))
 
     _drive(env, tmp_path, scenario)
 

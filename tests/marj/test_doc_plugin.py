@@ -31,6 +31,7 @@ def test_a_comment_waiting_on_the_reader_is_a_waiting_thread_with_how_to_answer(
         "text Caleb Gregory [Root, new thread]:",
         "text why?",
         "span 27 33",
+        "resolvable",
         "comment Caleb Gregory",
         f"at {_AT}",
         "body why?",
@@ -181,7 +182,8 @@ def test_an_author_on_several_lines_stays_on_one_line_and_a_path_is_quoted() -> 
 
     said = doc_plugin.answer("threads", "/notes/My Guide.md", text, {"Me (Author)"})
 
-    fields = {"thread", "last", "waiting", "gist", "text", "note", "span", "comment", "at", "body"}
+    fields = {"thread", "last", "waiting", "gist", "text", "note", "span", "resolvable"}
+    fields |= {"comment", "at", "body"}
     assert all(line.split(" ", 1)[0] in fields for line in said.splitlines()), said
     assert "marj comments reply '/notes/My Guide.md'" in said
 
