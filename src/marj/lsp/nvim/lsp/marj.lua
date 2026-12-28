@@ -13,6 +13,7 @@ return {
     -- nvim's own handler loads a file it isn't asked to focus without showing it
     ["window/showDocument"] = marj.show_document,
     ["marj/holds"] = marj.holds,
+    ["marj/reveal"] = marj.on_reveal,
   },
   on_attach = marj.on_attach,
 }

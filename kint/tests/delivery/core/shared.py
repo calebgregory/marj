@@ -11,7 +11,7 @@ def listed(document_key: str, *comment_ids: str) -> core._Listed:
         document_key,
         pathlib.Path(f"/notes/{document_key}"),
         [
-            core._Unread(message=message(comment_id=each), line=1, about=None)
+            core._Unread(message=message(comment_id=each), link=None, about=None)
             for each in comment_ids
         ],
     )

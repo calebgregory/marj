@@ -15,8 +15,8 @@ from pygls import uris
 from pygls.exceptions import JsonRpcException
 
 from .. import doc_plugin_comment, location
-from ..comments import edits, listing, model, operations
-from . import documents, editing, registry, sync
+from ..comments import edits, listing, model, operations, parse
+from . import documents, editing, following, registry, sync
 from .documents import CommentsServer, Refused
 
 _LOG: ty.Final = logging.getLogger(__name__)
@@ -87,19 +87,28 @@ async def _serve(
 def _reply_line(ls: CommentsServer, path: Path, reply: str) -> int | None:
     """The line of the anchor whose thread holds *reply*, in the buffer when one is open
     (an unsaved reply, or an edit that moved the anchor, is only there), else on disk."""
-    kind = model.file_kind(str(path))
-    document = documents.open_by_path(ls, path)
-    if kind is None:
+    kind, text = model.file_kind(str(path)), _text(ls, path)
+    return None if kind is None or text is None else listing.reply_line(text, kind, reply)
+
+
+def _landing(ls: CommentsServer, path: Path, comment_id: str) -> following.Landing | None:
+    """Where following a link to *comment_id* in *path* lands (`following`), from the buffer
+    when one is open, else from disk."""
+    kind, text = model.file_kind(str(path)), _text(ls, path)
+    if kind is None or text is None:
         return None
+    return following.landing(parse.parse(text, kind), comment_id)
+
+
+def _text(ls: CommentsServer, path: Path) -> str | None:
+    document = documents.open_by_path(ls, path)
     if document is not None:
-        text = document.source
-    else:
-        try:
-            with open(path, encoding="utf-8", newline="") as file:
-                text = file.read()
-        except (OSError, UnicodeDecodeError):
-            return None
-    return listing.reply_line(text, kind, reply)
+        return document.source
+    try:
+        with open(path, encoding="utf-8", newline="") as file:
+            return file.read()
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 async def _editor_holds(ls: CommentsServer, path: Path) -> bool | None:
@@ -193,6 +202,7 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
         case "show":
             line = message.get("line")
             reply = message.get("reply")
+            reveal = message.get("reveal")
             if not isinstance(line, int) and isinstance(reply, str):
                 line = _reply_line(ls, Path(message["path"]), reply)
             selection = (
@@ -203,11 +213,23 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                 if isinstance(line, int) and line >= 1
                 else None
             )
+            uri = uris.from_fs_path(str(Path(message["path"]))) or ""
+            landed = (
+                _landing(ls, Path(message["path"]), reveal) if isinstance(reveal, str) else None
+            )
+            if landed is not None:  # before the document shows, as "go to definition" does
+                ls.protocol.notify(
+                    following.REVEAL,
+                    {
+                        "uri": uri,
+                        "thread": landed.thread_id,
+                        "comment": landed.parent_id,
+                        "focus": bool(message.get("focus")),
+                    },
+                )
             shown = await ls.window_show_document_async(
                 types.ShowDocumentParams(
-                    uri=uris.from_fs_path(str(Path(message["path"]))) or "",
-                    take_focus=bool(message.get("focus")),
-                    selection=selection,
+                    uri=uri, take_focus=bool(message.get("focus")), selection=selection
                 )
             )
             return {"shown": shown.success}

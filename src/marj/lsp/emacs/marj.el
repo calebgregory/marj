@@ -33,6 +33,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'autorevert)
+(require 'xref)
 (require 'marj-connection)
 (require 'marj-buffer)
 (require 'marj-drafts)
@@ -101,6 +102,7 @@ buffer."
   "p" #'marj-toggle-panel
   "t" #'marj-show-thread
   "u" #'marj-toggle-unread
+  "U" #'marj-open-unread-file
   "n" #'marj-next-unread
   "N" #'marj-previous-unread
   "w" #'marj-toggle-autosave
@@ -231,7 +233,123 @@ an arrival goes into *Messages*."
               (when arrived (marj--show-unread-line buffer arrived)))
             ;; the panel follows you, not the server
             (when (eq (window-buffer (selected-window)) buffer) (marj-panel-follow buffer))
-            (when (eq (marj-panel-source) buffer) (marj-panel-draw))))))))
+            (when (eq (marj-panel-source) buffer) (marj-panel-draw))
+            (marj--try-reveal)))))))
+
+(defun marj-open-unread-file ()
+  "Open the unread file marj's config names, where it is shown, else in a new tab.
+kint rewrites it while it is open, and marj's buffers revert by themselves
+\(`marj-auto-revert'), so it stays current.  \[xref-find-definitions] on a
+line there opens the panel at that comment, reading nothing.  A file that
+doesn't exist yet isn't visited, so no empty buffer stands at its path."
+  (interactive)
+  (let* ((connection (or (cl-find-if #'jsonrpc-running-p
+                                     (hash-table-values marj--connections))
+                         (marj-connection default-directory)))
+         (answer (jsonrpc-request connection :workspace/executeCommand
+                                  (list :command "marj.unread_file" :arguments [])
+                                  :timeout 10))
+         (path (plist-get answer :path))
+         (buffer (and (stringp path) (find-buffer-visiting path)))
+         (tab (and buffer (fboundp 'tab-bar-get-buffer-tab)
+                   (tab-bar-get-buffer-tab buffer t))))
+    (cond
+     ((not (stringp path)) (marj--say "no unread file: %s" (plist-get answer :why)))
+     ((not (file-exists-p path)) (marj--say "nothing is unread"))
+     ((and buffer (get-buffer-window buffer)) (select-window (get-buffer-window buffer)))
+     (tab
+      (tab-bar-select-tab (1+ (alist-get 'index tab)))
+      (when-let* ((window (get-buffer-window buffer))) (select-window window)))
+     (t
+      (when (fboundp 'tab-bar-new-tab) (tab-bar-new-tab))
+      ;; a buffer visiting it already reverts by itself; visiting it again would ask
+      ;; about a change on disk
+      (if buffer (switch-to-buffer buffer) (find-file path))))))
+
+;;; Following a link to a comment
+
+(defvar marj--pending-reveal nil
+  "The server's last `marj/reveal': (PATH THREAD-ID COMMENT-ID FOCUS DEADLINE).
+It comes with the answer to `xref-find-definitions' on a link to a comment,
+before emacs has visited the file or had its threads, so we hold it until the
+selected window shows the file with its threads, for a few seconds.")
+
+(defvar marj--reveal-timer nil "Tries `marj--pending-reveal' until it is done.")
+
+(defun marj--on-reveal (params)
+  (let ((comment (plist-get params :comment)))
+    (setq marj--pending-reveal
+          (list (marj--path-of-uri (plist-get params :uri)) (plist-get params :thread)
+                (and (stringp comment) comment) (eq (plist-get params :focus) t)
+                (+ (float-time) 5))))
+  ;; it comes before the jump that goes with it, which needn't change any window's buffer
+  ;; (the file may be shown already), so we try until it is done or too old
+  (when (timerp marj--reveal-timer) (cancel-timer marj--reveal-timer))
+  (setq marj--reveal-timer (run-at-time 0 0.1 #'marj--try-reveal)))
+
+(defun marj--try-reveal ()
+  (pcase-let ((`(,path ,thread-id ,comment-id ,focus ,deadline) marj--pending-reveal))
+    (cond
+     ((null marj--pending-reveal))
+     ((> (float-time) deadline) (setq marj--pending-reveal nil))
+     (t
+      (when-let* ((buffer (find-buffer-visiting path))
+                  ;; with focus, once the jump has taken you there; without, once it shows
+                  ((if focus (eq (window-buffer (selected-window)) buffer)
+                     (get-buffer-window buffer)))
+                  ((buffer-local-value 'marj--received buffer))
+                  (thread (cl-find-if (lambda (each)
+                                        (equal (marj-comment-id (marj-thread-root each)) thread-id))
+                                      (buffer-local-value 'marj--threads buffer))))
+        (setq marj--pending-reveal nil)
+        (marj-panel-reveal buffer thread comment-id focus))))
+    (when (and (null marj--pending-reveal) (timerp marj--reveal-timer))
+      (cancel-timer marj--reveal-timer)
+      (setq marj--reveal-timer nil))))
+
+(defconst marj--markdown-link
+  "\\[\\(?:\\\\.\\|[^]\\\\]\\)*\\](\\(?:<\\(\\(?:\\\\.\\|[^>\\\\\n]\\)*\\)>\\|\\([^)[:space:]]+\\)\\))"
+  "A whole Markdown link: its label, then its target in angle brackets (group 1)
+or bare (group 2), as `marj.comments.links' reads one.")
+
+(defun marj--on-comment-link-p ()
+  "Whether point is in a Markdown link to a comment: a file's absolute path, then
+`#marj:' and the comment's id."
+  (let ((here (point)) (found nil))
+    (save-excursion
+      (goto-char (line-beginning-position))
+      (while (and (not found) (re-search-forward marj--markdown-link (line-end-position) t))
+        (when (and (<= (match-beginning 0) here) (< here (match-end 0))
+                   (string-match-p "\\`/.*#marj:[^[:space:]#]+\\'"
+                                   (or (match-string 1) (match-string 2))))
+          (setq found t))))
+    found))
+
+(defun marj--xref-backend ()
+  "marj answers `xref-find-definitions' on a link to a comment in Markdown.
+It leaves everything else to the other backends."
+  (when (and marj-mode marj--connection buffer-file-name
+             (equal (marj-kind buffer-file-name) "markdown")
+             (marj--on-comment-link-p))
+    'marj))
+
+(cl-defmethod xref-backend-identifier-at-point ((_backend (eql marj)))
+  (propertize "the comment linked here" 'marj-position (marj--position-at (point))))
+
+(cl-defmethod xref-backend-definitions ((_backend (eql marj)) identifier)
+  (marj--flush)
+  (let ((locations (jsonrpc-request
+                    marj--connection :textDocument/definition
+                    (list :textDocument (list :uri marj--uri)
+                          :position (get-text-property 0 'marj-position identifier))
+                    :timeout 10)))
+    (mapcar (lambda (location)
+              (let ((start (plist-get (plist-get location :range) :start)))
+                (xref-make "comment"
+                           (xref-make-file-location
+                            (marj--path-of-uri (plist-get location :uri))
+                            (1+ (plist-get start :line)) (plist-get start :character)))))
+            (and (sequencep locations) (append locations nil)))))
 
 (defun marj--usable-frame-p (frame)
   (and (frame-live-p frame) (frame-visible-p frame)
@@ -298,7 +416,8 @@ lemon asked for focus."
 (defun marj--follow-selected (&optional _frame)
   (let ((buffer (window-buffer (selected-window))))
     (when (buffer-local-value 'marj--received buffer)
-      (marj-panel-follow buffer))))
+      (marj-panel-follow buffer)
+      (marj--try-reveal))))
 
 ;;; Writing
 
@@ -660,12 +779,14 @@ Asks which thread when the file has several."
       (progn
         (add-hook 'window-selection-change-functions #'marj--follow-selected)
         (add-hook 'window-buffer-change-functions #'marj--follow-selected)
+        (add-hook 'xref-backend-functions #'marj--xref-backend -90 t)
         (when (and marj-auto-revert (not global-auto-revert-mode) (not auto-revert-mode))
           (auto-revert-mode 1))
         (condition-case oops
             (marj-open-document)
           (error (marj--say "couldn't start the server: %s" (error-message-string oops))
                  (setq marj-mode nil))))
+    (remove-hook 'xref-backend-functions #'marj--xref-backend t)
     (marj-close-document)
     (marj-forget)))
 

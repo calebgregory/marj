@@ -521,6 +521,44 @@ opening the panel if it is closed.  The filter, if on, takes the thread in."
       (marj-panel--land line)
       (recenter))))
 
+(defun marj-panel-reveal (source thread comment-id &optional focus)
+  "Open the panel at THREAD, from following a link to a comment.
+With COMMENT-ID, put the panel's point on that comment, and with FOCUS,
+select the panel; otherwise leave point where it is.  Nothing is read: point
+is placed, not moved, so the comment under it is no visit, even when it is
+unread."
+  (unless (marj-panel-open-p) (marj-panel--open source))
+  (unless (eq marj-panel--source source)
+    (marj-panel--clear-focus)
+    (setq marj-panel--source source))
+  (when marj-panel--unread-only
+    (puthash (marj-comment-id (marj-thread-root thread)) t
+             (or (gethash source marj-panel--shown)
+                 (puthash source (make-hash-table :test #'equal) marj-panel--shown))))
+  (marj-panel-draw)
+  (let* ((root-id (marj-comment-id (marj-thread-root thread)))
+         (line (with-current-buffer (marj-panel-buffer)
+                 (save-excursion
+                   (goto-char (point-min))
+                   (catch 'found
+                     (while (not (eobp))
+                       (let* ((row (marj-panel--row))
+                              (comment (plist-get row :comment)))
+                         (when (and row
+                                    (equal (marj-comment-id (marj-thread-root (plist-get row :thread)))
+                                           root-id)
+                                    (or (null comment-id)
+                                        (and comment (equal (marj-comment-id comment) comment-id))))
+                           (throw 'found (point))))
+                       (forward-line 1)))))))
+    (when line
+      (with-current-buffer (marj-panel-buffer)
+        (goto-char line)
+        (setq marj-panel--at line))
+      (set-window-point (marj-panel-window) line)
+      (with-selected-window (marj-panel-window) (recenter))
+      (when (and comment-id focus) (select-window (marj-panel-window))))))
+
 (defun marj-panel-span (start end)
   "The comment the panel's region START..END lies in, and the span of its body
 it covers, as (COMMENT (S E)); nil when it leaves the comment's body."

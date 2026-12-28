@@ -33,7 +33,7 @@ def _document(tmp_path: pathlib.Path, name: str = "plan.md") -> pathlib.Path:
 
 
 def _places(*messages: kint.Message, line: int = 3) -> dict[str, delivery.Place]:
-    return {m["key"]: delivery.Place(line=line) for m in messages}
+    return {m["key"]: delivery.Place(link=f"L{line}") for m in messages}
 
 
 def _runs(recorder: pathlib.Path) -> list[dict[str, ty.Any]]:
@@ -57,7 +57,7 @@ def test_the_unread_file_lists_what_the_store_has_unread_as_comments_come_and_go
     places = {
         **_places(first, line=3),
         **_places(second, line=7),
-        resolution["key"]: delivery.Place(line=3, resolves=calebs_comment()["key"]),
+        resolution["key"]: delivery.Place(link="L3", resolves=calebs_comment()["key"]),
     }
     unread_md = tmp_path / "unread.md"
 
@@ -74,18 +74,12 @@ def test_the_unread_file_lists_what_the_store_has_unread_as_comments_come_and_go
     resolved = observe(first, second, resolution)
     after_deleting = observe(first, resolution)
 
-    assert arrived == (
-        "## plan.md\n\n"
-        f"- [plan.md:3](<{path}:3>) Peter: a reply\n"
-        f"- [plan.md:7](<{path}:7>) Peter: a reply\n"
-    )
-    assert after_reading == f"## plan.md\n\n- [plan.md:7](<{path}:7>) Peter: a reply\n"
+    assert arrived == "## plan.md\n\n- [Peter](<L3>): a reply\n- [Peter](<L7>): a reply\n"
+    assert after_reading == "## plan.md\n\n- [Peter](<L7>): a reply\n"
     assert resolved == (
-        "## plan.md\n\n"
-        f"- [plan.md:3](<{path}:3>) Peter resolved: a reply\n"
-        f"- [plan.md:7](<{path}:7>) Peter: a reply\n"
+        "## plan.md\n\n- [Peter](<L7>): a reply\n- [Peter](<L3>) resolved: a reply\n"
     )
-    assert after_deleting == f"## plan.md\n\n- [plan.md:3](<{path}:3>) Peter resolved: a reply\n"
+    assert after_deleting == "## plan.md\n\n- [Peter](<L3>) resolved: a reply\n"
 
 
 def test_the_unread_file_is_empty_once_everything_is_read(tmp_path: pathlib.Path) -> None:

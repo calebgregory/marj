@@ -307,6 +307,39 @@ function M.show_thread(source, thread)
   vim.api.nvim_win_call(panel.win, function() vim.cmd("normal! zz") end)
 end
 
+-- Where following a link to a comment lands (the server's `marj/reveal`): the panel open at
+-- `thread` in this tab, and with `comment_id`, the panel's cursor on that comment, which
+-- `focus` takes you to; otherwise the cursor stays where it is.  Nothing is read: the
+-- cursor is placed, not moved, so the comment under it is no visit, even when it is unread.
+function M.reveal(source, thread, comment_id, focus)
+  -- a panel left open in another tab isn't beside this file
+  if M.is_open() and vim.api.nvim_win_get_tabpage(panel.win) ~= vim.api.nvim_get_current_tabpage() then
+    M.close()
+  end
+  if not M.is_open() then open(source) end
+  if panel.source ~= source then
+    clear_focus()
+    panel.source = source
+  end
+  if filter.unread_only then
+    filter.shown[source] = filter.shown[source] or {}
+    filter.shown[source][thread.root.id] = true
+  end
+  M.draw()
+  local row
+  for each = 1, vim.api.nvim_buf_line_count(panel.buf) do
+    local info = panel.rows[each]
+    local here = info and info.thread.root.id == thread.root.id
+      and (comment_id == nil or (info.comment and info.comment.id == comment_id))
+    if here then row = each break end
+  end
+  if not row then return end
+  panel.at = { row, 0 }
+  vim.api.nvim_win_set_cursor(panel.win, { row, 0 })
+  vim.api.nvim_win_call(panel.win, function() vim.cmd("normal! zz") end)
+  if comment_id and focus then vim.api.nvim_set_current_win(panel.win) end
+end
+
 -- Moves to the next (`step` 1) or previous (-1) unread comment from the cursor, wrapping
 -- around, and reads it.  False when the panel shows none.
 function M.visit_unread(step)

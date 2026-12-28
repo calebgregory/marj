@@ -1519,6 +1519,187 @@ local function announced()
   vim.api.nvim_buf_delete(ab, { force = true })
 end
 announced()
+
+-- 62. go to definition on a link to a comment lands one step before it, reading nothing
+local function followed()
+  local plan_path = work .. "/followed.md"
+  vim.fn.writefile({
+    "# Plan",
+    "",
+    "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.",
+    "",
+    "<!-- [marj:threads]",
+    '{"id": "k7q", "author": "Caleb Gregory", "at": "2026-12-16T10:00:00Z", "body": "grams?"}',
+    '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}',
+    '{"id": "p1b", "re": "p1a", "author": "Peter", "at": "2026-12-16T10:02:00Z", "body": "and more"}',
+    "-->",
+  }, plan_path)
+  local resolved_plan = vim.uv.fs_realpath(plan_path)
+  local listing = work .. "/unread-links.md"
+  vim.fn.writefile({
+    "## followed.md",
+    "",
+    "- [Peter](<" .. resolved_plan .. ":3#marj:p1b>): and more",
+    "- [Caleb](<" .. resolved_plan .. ":3#marj:k7q>): grams?",
+  }, listing)
+  local function follow(row)
+    if panel.is_open() then panel.close() end
+    vim.cmd("edit " .. listing)
+    local lbuf = vim.api.nvim_get_current_buf()
+    wait(8000, function() return #vim.lsp.get_clients({ bufnr = lbuf, name = "marj" }) > 0 end)
+    vim.api.nvim_win_set_cursor(0, { row, 4 })
+    vim.lsp.buf.definition()
+    return wait(8000, function()
+      local pbuf = vim.fn.bufnr(resolved_plan)
+      return pbuf ~= -1 and state.get(pbuf) ~= nil and panel.is_open()
+        and vim.api.nvim_get_current_buf() ~= lbuf
+    end)
+  end
+
+  local arrived = follow(3)
+  local pbuf = vim.fn.bufnr(resolved_plan)
+  local info = panel.info_at_cursor()
+  check("following a reply's link opens the panel in its file", arrived, vim.api.nvim_buf_get_name(0))
+  check("with the cursor in the panel, on the comment it replies to",
+    vim.bo.filetype == "marjpanel" and info and info.comment and info.comment.id == "p1a", info and info.comment)
+  local panel_buf = vim.api.nvim_get_current_buf()
+  -- the event nvim sends for the placed cursor: placing it isn't a visit
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = panel_buf })
+  check("which stays unread, though the cursor is on it", state.comment_unread(pbuf, "p1a"))
+  check("as does the comment the link names", state.comment_unread(pbuf, "p1b"))
+  for _ = 1, 10 do
+    local here = panel.info_at_cursor()
+    if here and here.comment and here.comment.id == "p1b" then break end
+    vim.cmd("normal! j")
+  end
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = panel_buf })
+  check("moving down onto it reads it", not state.comment_unread(pbuf, "p1b"))
+
+  vim.cmd("wincmd p")
+  arrived = follow(4)
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  check("following a first comment's link leaves the cursor in the file, at the anchor",
+    arrived and vim.bo.filetype == "markdown" and cursor[1] == 3, { vim.bo.filetype, cursor })
+  check("with the panel open", panel.is_open())
+  if panel.is_open() then panel.close() end
+end
+followed()
+
+-- 63. <leader>cU opens the unread file in a tab of its own, once, and it stays current
+local function unread_file_key()
+  local path = vim.env.MARJ_STATE_DIR .. "/kint/unread.md"
+  local resolved
+  local function press()
+    local before = #notes
+    vim.api.nvim_feedkeys(vim.keycode(" cU"), "x", false)
+    wait(8000, function() return #notes > before or (resolved and vim.api.nvim_buf_get_name(0) == resolved) end)
+    return table.concat(vim.list_slice(notes, before + 1), "\n")
+  end
+  vim.cmd("tabonly")
+  -- nvim's default; someone who turns it off still gets a current list
+  local autoread = vim.o.autoread
+  vim.o.autoread = false
+  -- a report still running from an earlier step can write the file again after we delete it,
+  -- and the key then opens it; so delete and press until the file stays gone
+  local said
+  for _ = 1, 5 do
+    vim.fn.delete(path)
+    said = press()
+    if said:find("nothing is unread", 1, true) then break end
+    vim.cmd("tabonly")
+    local opened = vim.fn.bufnr(path)
+    if opened ~= -1 then vim.api.nvim_buf_delete(opened, { force = true }) end
+  end
+  check("with no unread file yet, the key says nothing is unread", said:find("nothing is unread", 1, true) ~= nil, said)
+  check("and opens nothing", vim.fn.bufnr(path) == -1)
+
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  vim.fn.writefile({ "## old.md" }, path)
+  resolved = vim.uv.fs_realpath(path)
+  press()
+  check("the key opens the unread file", vim.api.nvim_buf_get_name(0) == resolved, vim.api.nvim_buf_get_name(0))
+  check("in a new tab", #vim.api.nvim_list_tabpages() == 2, #vim.api.nvim_list_tabpages())
+  vim.cmd("tabprevious")
+  press()
+  check("pressed again, it goes back to that tab and opens no other",
+    vim.api.nvim_buf_get_name(0) == resolved and #vim.api.nvim_list_tabpages() == 2)
+  local ubuf = vim.api.nvim_get_current_buf()
+  -- kint replaces the file whole
+  vim.fn.writefile({ "## new.md" }, path .. ".tmp")
+  vim.uv.fs_rename(path .. ".tmp", path)
+  -- kint may write it again meanwhile, so the buffer is checked against the file, whatever
+  -- it says, and must no longer say what the tab opened with
+  local function on_disk() return table.concat(vim.fn.readfile(path), "\n") end
+  check("kint's rewrite reaches the open buffer by itself",
+    wait(8000, function() return text(ubuf) ~= "## old.md" and text(ubuf) == on_disk() end), text(ubuf))
+  vim.o.autoread = autoread
+  vim.cmd("tabonly")
+end
+unread_file_key()
+
+-- 64. a reveal opens the panel in this tab, and takes the cursor only when asked to
+local function revealed_here()
+  local plan_path = work .. "/revealed.md"
+  vim.fn.writefile({
+    "# Plan",
+    "",
+    "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.",
+    "",
+    "<!-- [marj:threads]",
+    '{"id": "k7q", "author": "Caleb Gregory", "at": "2026-12-16T10:00:00Z", "body": "grams?"}',
+    '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}',
+    '{"id": "p1b", "re": "p1a", "author": "Peter", "at": "2026-12-16T10:02:00Z", "body": "and more"}',
+    "-->",
+  }, plan_path)
+  local resolved_plan = vim.uv.fs_realpath(plan_path)
+  local listing = work .. "/unread-here.md"
+  vim.fn.writefile({ "- [Peter](<" .. resolved_plan .. ":3#marj:p1b>): and more" }, listing)
+
+  -- a panel left open in another tab
+  vim.cmd("tabonly")
+  vim.cmd("edit " .. plan_path)
+  wait(8000, function() return state.get(vim.api.nvim_get_current_buf()) ~= nil end)
+  panel.toggle(vim.api.nvim_get_current_buf())
+  vim.cmd("tabnew " .. listing)
+  local followed_from = vim.api.nvim_get_current_tabpage()
+  local lbuf = vim.api.nvim_get_current_buf()
+  wait(8000, function() return #vim.lsp.get_clients({ bufnr = lbuf, name = "marj" }) > 0 end)
+  vim.api.nvim_win_set_cursor(0, { 1, 4 })
+  vim.lsp.buf.definition()
+  wait(8000, function() return vim.bo.filetype == "marjpanel" end)
+  check("following a link opens the panel in this tab, not the one left open in another",
+    vim.bo.filetype == "marjpanel"
+      and vim.api.nvim_get_current_tabpage() == followed_from
+      and #vim.api.nvim_list_tabpages() == 2,
+    { vim.bo.filetype, vim.api.nvim_buf_get_name(0), #vim.api.nvim_list_tabpages() })
+
+  -- editor open --comment, with the file in a split you aren't in
+  local function open_at_comment(...)
+    vim.cmd("tabonly")
+    if panel.is_open() then panel.close() end
+    vim.cmd("edit " .. listing)
+    vim.cmd("vsplit " .. plan_path)
+    vim.cmd("wincmd p")
+    local here = vim.api.nvim_get_current_win()
+    local done
+    vim.system({ "marj", "editor", "open", plan_path, "--comment", "p1b", ... }, as_shell,
+      function(o) done = o end)
+    wait(8000, function() return done ~= nil end)
+    wait(8000, function() return panel.is_open() and panel.info_at_cursor() ~= nil end)
+    return here, done
+  end
+  local here, done = open_at_comment()
+  local info = panel.info_at_cursor()
+  check("editor open --comment exits 0", done and done.code == 0, done)
+  check("without --focus it opens the panel on the comment it replies to",
+    info and info.comment and info.comment.id == "p1a", info and info.comment)
+  check("and leaves the cursor where it was", vim.api.nvim_get_current_win() == here)
+  here = open_at_comment("--focus")
+  check("with --focus it takes the cursor into the panel", vim.bo.filetype == "marjpanel")
+  vim.cmd("tabonly")
+  if panel.is_open() then panel.close() end
+end
+revealed_here()
 end
 
 -- a script error must still write the results and quit, or nvim waits for input

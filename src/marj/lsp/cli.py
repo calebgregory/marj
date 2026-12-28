@@ -50,6 +50,8 @@ def _open(a: argparse.Namespace) -> None:
     target = a.path.resolve()
     if a.line is not None and a.line < 1:
         raise _NoEditor("--line counts from 1")
+    if a.line is not None and a.comment is not None:
+        raise _NoEditor("--line or --comment, not both")
     servers = registry.live()
 
     # First the editors that already have it open, wherever they are, since a second nvim on the
@@ -60,7 +62,13 @@ def _open(a: argparse.Namespace) -> None:
     # With no line asked for, it opens at the newest reply by a lemon that you haven't read,
     # which an editor finds in its buffer, where an unsaved reply is too. Which lemon wrote it
     # is unknown until lemons sign with identities, so `--lemon` doesn't choose among them.
-    reply = _newest_unread_by_a_lemon(target, holding) if a.line is None else None
+    reply = (
+        a.comment
+        if a.comment is not None
+        else _newest_unread_by_a_lemon(target, holding)
+        if a.line is None
+        else None
+    )
     show = functools.partial(_show_in_one_of, a, target, reply)
     unreachable: list[str] = []
     if show(holding, unreachable):
@@ -102,6 +110,8 @@ def _show_in_one_of(
         "reply": reply,
         "focus": a.focus,
     }
+    if a.comment is not None:
+        message["reveal"] = a.comment
     for server in servers:
         try:
             answer = registry.request(server, message)
@@ -331,6 +341,12 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     opening.add_argument("path", type=pathlib.Path)
     opening.add_argument("--line", type=int, help="the line to show, from 1")
+    opening.add_argument(
+        "--comment",
+        help="the id of a comment to show, as following a link to it does: at its thread, the"
+        " panel open with the cursor on the comment it replies to, reading nothing. A new"
+        " editor opens at its thread's line only",
+    )
     opening.add_argument(
         "--lemon",
         default="",

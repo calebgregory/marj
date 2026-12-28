@@ -30,7 +30,7 @@ from kint import delivery
 from kint.store import local
 
 from .. import config, identity
-from . import listing, messages, model, threads
+from . import links, listing, messages, model, threads
 
 _EARLIEST: ty.Final = dt.datetime.min.replace(tzinfo=dt.UTC)
 
@@ -83,7 +83,7 @@ def observe(
         document_key=document_key,
         path=resolved,
         messages=found,
-        places=_places(text, doc),
+        places=_places(resolved, text, doc),
         reader=the_reader,
     )
     return _unread(doc, unread)
@@ -176,12 +176,25 @@ def _open_store() -> kint.LocalStore:
     return local.open_local_store(_state_dir() / "kint.db")
 
 
+def unread_file(settings: config.Config) -> pathlib.Path | None:
+    """The unread file an editor opens for the reader: the first configured, else the default,
+    or None when deliveries are configured without one, or notifications are off."""
+    if not settings.notifications:
+        return None
+    return next(
+        (each.path for each in _configs(settings) if isinstance(each, delivery.UnreadFile)), None
+    )
+
+
+def _configs(settings: config.Config) -> tuple[delivery.Delivery, ...]:
+    default = (delivery.UnreadFile(_state_dir() / "unread.md"),)
+    return default if settings.deliveries is None else settings.deliveries
+
+
 def _open_deliveries(settings: config.Config) -> delivery.Deliveries:
     """Opening them waits on their lock, which a slow command can hold for a while, so only
     the calls that tell the reader open them."""
-    default = (delivery.UnreadFile(_state_dir() / "unread.md"),)
-    configs = default if settings.deliveries is None else settings.deliveries
-    return delivery.open_deliveries(_state_dir(), configs)
+    return delivery.open_deliveries(_state_dir(), _configs(settings))
 
 
 def _read_what_was_answered(
@@ -233,26 +246,26 @@ def _branch_ids(doc: model.Document, comment_id: str) -> set[str]:
     return found
 
 
-def _places(text: str, doc: model.Document) -> dict[str, delivery.Place]:
-    """For each message, the line its thread's anchor starts on (None for an orphan), and for
-    a resolution the key of the comment it resolves."""
+def _places(path: pathlib.Path, text: str, doc: model.Document) -> dict[str, delivery.Place]:
+    """For each message, a link to it (`links`): to its thread's first line, and to its own
+    id, or for a resolution, to the comment it resolves, whose key it also gives."""
     starts = listing.line_starts(text)
     found: dict[str, delivery.Place] = {}
-    comment_key_by_id: dict[str, str] = {}
+    comment_by_id: dict[str, tuple[str, int | None]] = {}  # its key, and its thread's line
     for thread in threads.threads(doc):
         line = None if thread.anchor is None else listing.anchor_lines(starts, thread.anchor)[0]
         waiting = [thread.root]
         while waiting:
             node = waiting.pop()
             key = messages.key(node.comment.id, node.comment.at)
-            found[key] = delivery.Place(line=line)
-            comment_key_by_id[node.comment.id] = key
+            found[key] = delivery.Place(link=links.link(path, line, node.comment.id))
+            comment_by_id[node.comment.id] = (key, line)
             waiting += node.replies
     for resolution in doc.resolutions:
-        resolved_key = comment_key_by_id.get(resolution.resolves)
-        if resolved_key is not None:
+        if (resolved := comment_by_id.get(resolution.resolves)) is not None:
+            resolved_key, line = resolved
             found[messages.resolution_key(resolution)] = delivery.Place(
-                line=found[resolved_key]["line"], resolves=resolved_key
+                link=links.link(path, line, resolution.resolves), resolves=resolved_key
             )
     return found
 

@@ -28,8 +28,8 @@ from pygls import uris
 from pygls.exceptions import JsonRpcException
 
 from .. import config, identity
-from ..comments import edits, messages, model, notifications, operations, parse
-from . import bridge, documents, editing, positions, publish, sync
+from ..comments import edits, links, messages, model, notifications, operations, parse
+from . import bridge, documents, editing, following, positions, publish, sync
 from .documents import CommentsServer, Refused
 
 _LOG: ty.Final = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ REANCHOR: ty.Final = "marj.reanchor"  # the editor's alone, like delete
 REFRESH: ty.Final = "marj.refresh"
 SEEN: ty.Final = "marj.seen"
 SCAN: ty.Final = "marj.scan"
+UNREAD_FILE: ty.Final = "marj.unread_file"
 # LSP's RequestFailed: the request was well formed, and the server declined it.
 _REQUEST_FAILED: ty.Final = -32803
 
@@ -78,6 +79,19 @@ def build() -> CommentsServer:
     @server.feature(types.SHUTDOWN)
     def shutdown(ls: CommentsServer, _: None) -> None:
         bridge.stop(ls)
+
+    @server.feature(types.TEXT_DOCUMENT_DEFINITION)
+    def definition(
+        ls: CommentsServer, params: types.DefinitionParams
+    ) -> list[types.Location] | None:
+        """On a link to a comment (`comments.links`) in a Markdown document, where its thread
+        is now (`following`), and a `marj/reveal` for the panel; on anything else nothing, so
+        an editor's other servers answer."""
+        try:
+            return _definition(ls, params)
+        except Exception as error:  # a failure here must not break the editor's other answers
+            _LOG.warning("couldn't follow the link: %s", error, exc_info=error)
+            return None
 
     @server.feature(types.TEXT_DOCUMENT_DID_OPEN)
     def did_open(ls: CommentsServer, params: types.DidOpenTextDocumentParams) -> None:
@@ -278,6 +292,22 @@ def build() -> CommentsServer:
             _send_again_if_unread_changed(ls, document)
             _report_to_kint(ls, document, text, doc)
         return {}
+
+    @server.command(UNREAD_FILE)
+    async def unread_file(ls: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
+        """No arguments. `{path}`, the unread file an editor opens for the reader
+        (`comments.notifications.unread_file`), or `{path: null, why}`, which says the setting
+        to change, when there is none."""
+        settings = config.load()
+        found = notifications.unread_file(settings)
+        if found is not None:
+            return {"path": str(found)}
+        why = (
+            "notifications are off: [notifications] enabled = false in marj's config"
+            if not settings.notifications
+            else "[[notifications.deliveries]] in marj's config lists no unread_file"
+        )
+        return {"path": None, "why": why}
 
     @server.command(SCAN)
     @_refusals_as_errors
@@ -530,6 +560,46 @@ def _reconcile(ls: CommentsServer, document: documents.TextDocument) -> None:
     _send_again_if_unread_changed(ls, document)
     text = document.source
     _report_to_kint(ls, document, text, parse.parse(text, kind))
+
+
+def _definition(ls: CommentsServer, params: types.DefinitionParams) -> list[types.Location] | None:
+    document = documents.managed(ls, params.text_document.uri)
+    if document is None or documents.kind(document) != "markdown":
+        return None
+    source = document.source
+    offset = documents.codec(ls, source).offset(
+        positions.Position(params.position.line, params.position.character)
+    )
+    line_start = source.rfind("\n", 0, offset) + 1
+    line_end = len(source) if (end := source.find("\n", offset)) == -1 else end
+    link = links.link_at(source[line_start:line_end].rstrip("\r"), offset - line_start)
+    if link is None or (kind := model.file_kind(str(link.path))) is None:
+        return None
+    holding = documents.open_by_path(ls, link.path)
+    try:
+        text = holding.source if holding is not None else link.path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        _show(ls, f"marj: couldn't read {link.path}: {error}")
+        return None
+    uri = holding.uri if holding is not None else uris.from_fs_path(str(link.path)) or ""
+    landed = following.landing(parse.parse(text, kind), link.comment_id)
+    if landed is not None and landed.anchor_offset is not None:
+        at = documents.codec(ls, text).position(landed.anchor_offset)
+    else:
+        at = positions.Position(max((link.line or 1) - 1, 0), 0)
+    if landed is None:
+        _show(ls, f"marj: the comment {link.comment_id} is gone from {link.path.name}")
+    else:
+        ls.protocol.notify(
+            following.REVEAL,
+            {"uri": uri, "thread": landed.thread_id, "comment": landed.parent_id, "focus": True},
+        )
+    point = types.Position(line=at.line, character=at.character)
+    return [types.Location(uri=uri, range=types.Range(start=point, end=point))]
+
+
+def _show(ls: CommentsServer, message: str) -> None:
+    ls.window_show_message(types.ShowMessageParams(type=types.MessageType.Info, message=message))
 
 
 def _send_again_if_unread_changed(ls: CommentsServer, document: documents.TextDocument) -> None:

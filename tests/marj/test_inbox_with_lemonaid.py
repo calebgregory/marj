@@ -72,7 +72,7 @@ def test_a_lemon_s_reply_shows_a_row_and_the_unread_file_lists_it(
     unread_file = os.path.join(os.environ["MARJ_STATE_DIR"], "kint", "unread.md")
     with open(unread_file) as listed:
         assert listed.read() == (
-            f"## guide.md\n\n- [guide.md:1](<{path.resolve()}:1>) A (Author): one\n"
+            f"## guide.md\n\n- [A (Author)](<{path.resolve()}:1#marj:First>): one\n"
         )
 
 

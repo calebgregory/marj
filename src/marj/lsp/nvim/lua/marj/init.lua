@@ -28,6 +28,8 @@
 -- read it in the panel, which takes it off kint's deliveries, such as the unread file.
 -- <leader>cu shows only threads with unread comments in the panel; ]u and [u jump to the
 -- next or previous unread comment in the panel, or thread with one in the file.
+-- <leader>cU opens the unread file (marj's config says which) in a new tab; "go to
+-- definition" on a line there opens the panel at that comment, reading nothing.
 
 local compose = require("marj.compose")
 local drafts = require("marj.drafts")
@@ -43,7 +45,7 @@ local config = {
   keys = {
     comment = "<leader>cc", resolve = "<leader>cr", thread = "<leader>ct", panel = "<leader>cp",
     delete = "<leader>cx", move = "<leader>cm", autosave = "<leader>cw", unread = "<leader>cu",
-    next_unread = "]u", prev_unread = "[u", reply_other = "<leader>cC",
+    next_unread = "]u", prev_unread = "[u", reply_other = "<leader>cC", unread_file = "<leader>cU",
   },
   -- what the comment key answers in the panel: "branch", the latest comment in the
   -- cursor's branch, or "cursor", the comment under it; keys.reply_other answers the other.
@@ -137,6 +139,49 @@ local function announce(buf, arrived, resolved_by)
   if #arrived > 0 then show_unread_line(buf, arrived, resolved_by) end
 end
 
+-- The server's `marj/reveal`, sent with its answer to "go to definition" on a link to a
+-- comment, which can come before nvim has opened the file or had its threads: held until
+-- the buffer has threads, and dropped after a few seconds.
+local pending_reveal
+
+local function try_reveal()
+  local want = pending_reveal
+  if not want then return end
+  if vim.uv.now() > want.until_ms then
+    pending_reveal = nil
+    return
+  end
+  local buf = vim.fn.bufnr(want.fname)
+  local held = buf ~= -1 and vim.api.nvim_buf_is_loaded(buf) and state.get(buf)
+  if not held then return end
+  -- with focus, once the jump has taken you there; without, once a window of this tab shows it
+  local here = vim.api.nvim_get_current_tabpage()
+  local shown = want.focus and vim.api.nvim_get_current_buf() == buf
+    or (not want.focus and vim.iter(vim.fn.win_findbuf(buf)):any(function(win)
+      return vim.api.nvim_win_get_tabpage(win) == here
+    end))
+  if not shown then return end
+  for _, thread in ipairs(held.threads) do
+    if thread.root.id == want.thread then
+      pending_reveal = nil
+      panel.reveal(buf, thread, want.comment, want.focus)
+      return
+    end
+  end
+end
+
+function M.on_reveal(_, params)
+  pending_reveal = {
+    fname = vim.uri_to_fname(params.uri),
+    thread = params.thread,
+    comment = params.comment ~= vim.NIL and params.comment or nil,
+    focus = params.focus == true,
+    until_ms = vim.uv.now() + 5000,
+  }
+  -- the jump that comes with it opens the file after this; try once it has
+  vim.schedule(try_reveal)
+end
+
 function M.on_threads(_, params, ctx)
   shared_reply_to = params.config and params.config.reply_to or shared_reply_to
   if params.config and params.config.autosave_on_comment ~= nil then
@@ -159,6 +204,7 @@ function M.on_threads(_, params, ctx)
   -- the panel follows you, not the server: a file updated in the background stays there
   if vim.api.nvim_get_current_buf() == buf then panel.follow(buf) end
   redraw_views(buf)
+  try_reveal()
 end
 
 local function usable_window()
@@ -606,7 +652,14 @@ function M.on_attach(_, buf)
 
   watch(buf)
   local group = vim.api.nvim_create_augroup("marj_buf_" .. buf, { clear = true })
-  vim.api.nvim_create_autocmd("BufEnter", { group = group, buffer = buf, callback = function() panel.follow(buf) end })
+  vim.api.nvim_create_autocmd("BufEnter", {
+    group = group, buffer = buf,
+    callback = function()
+      panel.follow(buf)
+      -- after the jump that entered it, which still has the window to finish with
+      vim.schedule(try_reveal)
+    end,
+  })
   -- A reload (:edit, :checktime after a lemon writes the file) sets the filetype again, and
   -- its ftplugin maps its own keys over ours; the client stays attached, so map ours again.
   vim.api.nvim_create_autocmd("FileType", { group = group, buffer = buf, callback = function() map_shared_keys(buf) end })
@@ -624,6 +677,27 @@ function M.on_attach(_, buf)
 end
 
 -- ── Setup ────────────────────────────────────────────────────────────
+
+-- The unread file the server names (`marj.unread_file`): the window that shows it, else a
+-- new tab.  kint rewrites it while it is open, so the buffer reloads by itself ('autoread',
+-- with the watch every buffer of ours has).  One that doesn't exist yet isn't opened, so no
+-- empty buffer stands at its path for someone to save.
+local function open_unread_file()
+  local client = vim.lsp.get_clients({ name = "marj" })[1]
+  if not client then return notify("marj lsp isn't running") end
+  client:request("workspace/executeCommand", { command = "marj.unread_file", arguments = {} },
+    function(err, result)
+      if err then return notify("couldn't ask for the unread file: " .. err.message, vim.log.levels.WARN) end
+      local path = result and result.path
+      if path == nil or path == vim.NIL then return notify("no unread file: " .. tostring(result and result.why)) end
+      if not vim.uv.fs_stat(path) then return notify("nothing is unread") end
+      local buf = vim.fn.bufnr(path)
+      local win = buf ~= -1 and vim.fn.win_findbuf(buf)[1]
+      if win then return vim.api.nvim_set_current_win(win) end
+      vim.cmd.tabnew(vim.fn.fnameescape(path))
+      vim.bo.autoread = true
+    end)
+end
 
 local function list_drafts()
   local items = vim.tbl_map(function(draft)
@@ -681,6 +755,8 @@ function M.setup(opts)
   elseif opts.reply_to ~= nil then
     notify(('reply_to is "branch" or "cursor", not %s'):format(vim.inspect(opts.reply_to)), vim.log.levels.WARN)
   end
+  vim.keymap.set("n", config.keys.unread_file, open_unread_file,
+    { desc = "marj: open the unread file in a new tab" })
   vim.keymap.set("n", config.keys.autosave, function()
     config.autosave = not autosave()
     notify("saving after each comment is " .. (config.autosave and "on" or "off"))

@@ -1,5 +1,6 @@
 import os
 import pathlib
+import re
 
 from marj import config, identity
 from marj.comments import notifications, parse
@@ -22,7 +23,7 @@ def test_by_default_the_unread_file_in_marj_s_state_links_each_unread_comment_to
     result = _observe(path, note(CALEBS_ROOT, peters_reply("p1")))
 
     assert result == notifications.Unread(["p1"], [])
-    assert unread_file() == f"## plan.md\n\n- [plan.md:3](<{path.resolve()}:3>) Peter: yes\n"
+    assert unread_file() == f"## plan.md\n\n- [Peter](<{path.resolve()}:3#marj:p1>): yes\n"
 
 
 def test_a_resolution_is_listed_on_its_comment_s_line_with_its_first_line(tmp_path) -> None:
@@ -32,7 +33,7 @@ def test_a_resolution_is_listed_on_its_comment_s_line_with_its_first_line(tmp_pa
     _observe(path, note(CALEBS_ROOT, resolution))
 
     assert unread_file() == (
-        f"## plan.md\n\n- [plan.md:3](<{path.resolve()}:3>) Peter resolved: grams?\n"
+        f"## plan.md\n\n- [Peter](<{path.resolve()}:3#marj:k7q>) resolved: grams?\n"
     )
 
 
@@ -48,7 +49,7 @@ def test_replying_reads_the_comments_above_the_reply_in_its_branch_and_no_others
     result = _observe(path, note(CALEBS_ROOT, above, above_that, other_branch, calebs_answer))
 
     assert result == notifications.Unread(["p3"], [])
-    assert "p3" not in unread_file() and unread_file().count("Peter: yes") == 1
+    assert re.findall(r"#marj:(\w+)", unread_file()) == ["p3"]
 
 
 def test_with_notifications_off_nothing_is_unread_and_nothing_delivered(
@@ -74,5 +75,5 @@ def test_configured_deliveries_replace_the_unread_file(tmp_path, monkeypatch) ->
 
     _observe(tmp_path / "plan.md", note(CALEBS_ROOT, peters_reply("p1")))
 
-    assert "Peter: yes" in elsewhere.read_text()
+    assert "[Peter](" in elsewhere.read_text()
     assert not (pathlib.Path(os.environ["MARJ_STATE_DIR"]) / "kint" / "unread.md").exists()

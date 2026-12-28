@@ -20,6 +20,7 @@
 (require 'url-util)
 
 (declare-function marj--on-threads "marj" (params))
+(declare-function marj--on-reveal "marj" (params))
 (declare-function marj--show-document "marj" (params))
 
 (defgroup marj nil
@@ -212,6 +213,7 @@ frame `emacsclient -t' made carries its client's environment."
   (condition-case-unless-debug oops
       (pcase method
         ('marj/threads (marj--on-threads params))
+        ('marj/reveal (marj--on-reveal params))
         ('window/showMessage (message "marj: %s" (plist-get params :message)))
         (_ nil))
     (error (message "marj: couldn't handle %s: %s" method (error-message-string oops)))))

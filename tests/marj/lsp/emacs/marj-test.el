@@ -1488,3 +1488,129 @@ RESOLUTIONS as the server lists them; what the echo area says of it."
 
 (provide 'marj-test)
 ;;; marj-test.el ends here
+
+(ert-deftest marj-test-following-a-link-to-a-comment-lands-one-step-before-it ()
+  (marj-test--with-work
+    (let* ((plan (marj-test--file
+                  "followed.md"
+                  '("# Plan" "" "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->." ""
+                    "<!-- [marj:threads]"
+                    "{\"id\": \"k7q\", \"author\": \"Caleb Gregory\", \"at\": \"2026-12-16T10:00:00Z\", \"body\": \"grams?\"}"
+                    "{\"id\": \"p1a\", \"re\": \"k7q\", \"author\": \"Peter\", \"at\": \"2026-12-16T10:01:00Z\", \"body\": \"yes\"}"
+                    "{\"id\": \"p1b\", \"re\": \"p1a\", \"author\": \"Peter\", \"at\": \"2026-12-16T10:02:00Z\", \"body\": \"and more\"}"
+                    "-->")))
+           (true-plan (file-truename plan))
+           (listing (marj-test--file
+                     "unread-links.md"
+                     (list "## followed.md" ""
+                           (format "- [Peter](<%s:3#marj:p1b>): and more" true-plan)
+                           (format "- [Caleb](<%s:3#marj:k7q>): grams?" true-plan)))))
+      (cl-flet ((follow (line)
+                  (when (marj-panel-open-p) (marj-panel-close))
+                  (marj-test--visit listing)
+                  (marj-test--goto-line line 4)
+                  (xref-find-definitions (xref-backend-identifier-at-point 'marj))
+                  (prog1 (marj-test--wait 10 (lambda ()
+                                               (and (marj-panel-open-p)
+                                                    (null marj--pending-reveal))))
+                    ;; as the command loop does between commands
+                    (set-buffer (window-buffer (selected-window))))))
+        (should (follow 3))
+        (let ((plan-buffer (find-buffer-visiting plan)))
+          ;; the cursor in the panel, on the comment the linked one replies to
+          (should (eq (selected-window) (marj-panel-window)))
+          (should (equal (marj-comment-id (plist-get (marj-panel--row) :comment)) "p1a"))
+          ;; a command that doesn't move point: placing it was no visit
+          (marj-test--keys "C-l")
+          (should (marj-comment-unread-p "p1a" plan-buffer))
+          (should (marj-comment-unread-p "p1b" plan-buffer))
+          (while (not (equal (marj-comment-id (plist-get (marj-panel--row) :comment)) "p1b"))
+            (marj-test--keys "C-n"))
+          (should-not (marj-comment-unread-p "p1b" plan-buffer))
+          ;; a thread's first comment: point stays in the file, at the anchor
+          (select-window (get-buffer-window plan-buffer))
+          (should (follow 4))
+          (should (eq (window-buffer (selected-window)) plan-buffer))
+          (should (= (line-number-at-pos) 3)))))))
+
+(ert-deftest marj-test-the-unread-file-key-opens-it-once-and-it-stays-current ()
+  (marj-test--with-work
+    (let* ((path (expand-file-name "kint/unread.md" (getenv "MARJ_STATE_DIR")))
+           (tabs (lambda () (length (funcall tab-bar-tabs-function)))))
+      (marj-test--visit (marj-test--commented-file "anywhere.md"))
+      (when (file-exists-p path) (delete-file path))
+      (marj-test--keys "C-c ; U")
+      (should (marj-test--said "nothing is unread"))
+      (should-not (find-buffer-visiting path))
+      (make-directory (file-name-directory path) t)
+      (with-temp-file path (insert "## old.md\n"))
+      (let ((before (funcall tabs)))
+        (marj-test--keys "C-c ; U")
+        (should (equal (file-truename (buffer-file-name)) (file-truename path)))
+        (should (= (funcall tabs) (1+ before)))
+        (tab-bar-switch-to-prev-tab)
+        (marj-test--keys "C-c ; U")
+        (should (equal (file-truename (buffer-file-name)) (file-truename path)))
+        (should (= (funcall tabs) (1+ before))))
+      (let ((buffer (current-buffer)))
+        ;; kint replaces the file whole
+        (with-temp-file (concat path ".tmp") (insert "## new.md\n"))
+        (rename-file (concat path ".tmp") path t)
+        ;; kint may write it again meanwhile, so the buffer is checked against the file
+        (should (marj-test--wait
+                 10 (lambda ()
+                      (let ((shown (marj-test--text buffer)))
+                        (and (not (equal shown "## old.md\n"))
+                             (equal shown (with-temp-buffer (insert-file-contents path)
+                                                            (buffer-string))))))))
+        (tab-bar-close-other-tabs)))))
+
+(ert-deftest marj-test-go-to-definition-is-marjs-only-on-a-link-to-a-comment-in-markdown ()
+  (marj-test--with-work
+    (let* ((comment-link "[Peter](</n/plan.md:3#marj:p1a>)")
+           (line (concat "see [a page](<https://example.com/>) and " comment-link "\n"))
+           (fallback (lambda () 'fallback)))
+      (marj-test--visit (marj-test--file "links.md" (list "# Links" "" (string-trim-right line))))
+      (add-hook 'xref-backend-functions fallback -50 t)
+      (marj-test--goto-line 3 (string-search "a page" line))
+      (should (eq (xref-find-backend) 'fallback))
+      (marj-test--goto-line 3 (+ (string-search "Peter" line)))
+      (should (eq (xref-find-backend) 'marj))
+      (marj-test--goto-line 3 0)
+      (should (eq (xref-find-backend) 'fallback))
+      ;; the same text in a Python buffer is a string, not a link
+      (marj-test--visit (marj-test--file "links.py" (list (concat "# " comment-link))))
+      (add-hook 'xref-backend-functions fallback -50 t)
+      (marj-test--goto-line 1 (string-search "Peter" comment-link))
+      (should (eq (xref-find-backend) 'fallback)))))
+
+(ert-deftest marj-test-editor-open-at-a-comment-reveals-and-takes-point-only-with-focus ()
+  (marj-test--with-work
+    (let* ((plan (marj-test--file
+                  "revealed.md"
+                  '("# Plan" "" "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->." ""
+                    "<!-- [marj:threads]"
+                    "{\"id\": \"k7q\", \"author\": \"Caleb Gregory\", \"at\": \"2026-12-16T10:00:00Z\", \"body\": \"grams?\"}"
+                    "{\"id\": \"p1a\", \"re\": \"k7q\", \"author\": \"Peter\", \"at\": \"2026-12-16T10:01:00Z\", \"body\": \"yes\"}"
+                    "{\"id\": \"p1b\", \"re\": \"p1a\", \"author\": \"Peter\", \"at\": \"2026-12-16T10:02:00Z\", \"body\": \"and more\"}"
+                    "-->")))
+           (here nil))
+      (cl-flet ((open-at-comment (&rest flags)
+                  (when (marj-panel-open-p) (marj-panel-close))
+                  (delete-other-windows)
+                  (marj-test--visit (marj-test--python-file))
+                  (setq here (selected-window))
+                  ;; the file shown in a window you aren't in
+                  (with-selected-window (split-window-right) (marj-test--visit plan))
+                  (should (= (apply #'marj-test--editor-open plan "--comment" "p1b" flags) 0))
+                  (marj-test--wait 10 (lambda () (and (marj-panel-open-p) (null marj--pending-reveal))))
+                  (set-buffer (window-buffer (selected-window)))))
+        (open-at-comment)
+        (should (marj-panel-open-p))
+        (should (eq (selected-window) here))
+        (should (equal (with-current-buffer (marj-panel-buffer)
+                         (goto-char (window-point (marj-panel-window)))
+                         (marj-comment-id (plist-get (marj-panel--row) :comment)))
+                       "p1a"))
+        (open-at-comment "--focus")
+        (should (eq (selected-window) (marj-panel-window)))))))

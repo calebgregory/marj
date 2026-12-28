@@ -38,6 +38,7 @@ Under `C-c ;` (`marj-command-map`), in a buffer and in the thread panel:
 | `p` | `marj-toggle-panel` | the thread panel |
 | `t` | `marj-show-thread` | move to the thread here in the panel |
 | `u` | `marj-toggle-unread` | show only threads with unread comments |
+| `U` | `marj-open-unread-file` | open kint's unread file in a new tab; `M-.` on a line there opens the panel at that comment, reading nothing |
 | `n`, `N` | `marj-next-unread`, `marj-previous-unread` | in the panel, the next unread comment, which reads it; in the file, the next thread with one. `n` and `N` repeat under `repeat-mode` |
 | `w` | `marj-toggle-autosave` | turn saving the file after each comment on or off, in every buffer until you quit emacs |
 | `h` | `marj-toggle-markers` | show the hidden markers |

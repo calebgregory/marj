@@ -43,6 +43,7 @@ class _Editor:
         self.diagnostics: list[types.PublishDiagnosticsParams] = []
         self.shown: list[types.ShowDocumentParams] = []
         self.messages: list[str] = []
+        self.reveals: list[dict[str, ty.Any]] = []
         self.notified = asyncio.Event()
 
         @self.client.feature("marj/threads")
@@ -75,6 +76,10 @@ class _Editor:
         def show_document(params: types.ShowDocumentParams) -> types.ShowDocumentResult:
             self.shown.append(params)
             return types.ShowDocumentResult(success=True)
+
+        @self.client.feature("marj/reveal")
+        def reveal(params: ty.Any) -> None:
+            self.reveals.append(_plain(params))
 
         @self.client.feature(types.WINDOW_SHOW_MESSAGE)
         def show_message(params: types.ShowMessageParams) -> None:
@@ -160,6 +165,14 @@ class _Editor:
     async def command(self, name: str, argument: dict[str, ty.Any]) -> ty.Any:
         return await self.client.workspace_execute_command_async(
             types.ExecuteCommandParams(command=name, arguments=[argument])
+        )
+
+    async def definition(self, uri: str, line: int, character: int) -> ty.Any:
+        return await self.client.text_document_definition_async(
+            types.DefinitionParams(
+                text_document=types.TextDocumentIdentifier(uri=uri),
+                position=types.Position(line=line, character=character),
+            )
         )
 
     async def lemonaid(self, *argv: str) -> tuple[int, str, str]:
@@ -1414,8 +1427,8 @@ def test_resolving_through_an_unsaved_buffer_reads_the_replies_only_for_the_read
             await _until(lambda: _latest_unread(editor) == ["p1z"])
         else:  # once the resolved text is reported, Don's resolution is new to the reader
             await _until(lambda: _latest_unread(editor) == ["p1a", "k7q"])
-            await _until(lambda: "Don resolved" in _unread_file_text(env))
-            assert "Peter: yes" in _unread_file_text(env)
+            await _until(lambda: "[Don](" in _unread_file_text(env))
+            assert "#marj:p1a>): yes" in _unread_file_text(env)
 
     _drive(env, tmp_path, scenario)
 
@@ -1717,3 +1730,142 @@ def test_the_relay_identity_signs_in_a_root_that_lists_it_and_nowhere_else(env, 
     _drive(env, tmp_path, scenario, given)
 
     assert signed == {"vault": "Caleb Gregory", "repo": "caleb"}
+
+
+def _unread_line(note: Path, comment_id: str, line: int = 1) -> str:
+    return f"- [Peter](<{note.resolve()}:{line}#marj:{comment_id}>): yes\n"
+
+
+@pytest.mark.parametrize(
+    ("comment_id", "reveal"),
+    [
+        ("p1b", {"thread": "k7q", "comment": "k7q"}),  # a reply: the cursor on its parent
+        ("k7q", {"thread": "k7q", "comment": None}),  # a first comment: stay in the file
+    ],
+)
+def test_go_to_definition_on_a_link_lands_at_the_thread_and_reveals_the_panel(
+    env, tmp_path, comment_id, reveal
+) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text("Edited above.\n" + _talk("p1a", "p1b"))
+    listing = tmp_path / "unread.md"
+    listing.write_text("## plan.md\n\n" + _unread_line(note, comment_id))
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(listing)
+
+        result = await editor.definition(uri, 2, 4)
+
+        assert [(r.uri, r.range.start.line, r.range.start.character) for r in result] == [
+            (uris.from_fs_path(str(note.resolve())), 1, len("Scale <!--[marj:k7q]-->"))
+        ]
+        await _until(lambda: bool(editor.reveals))
+        assert editor.reveals == [
+            {"uri": uris.from_fs_path(str(note.resolve())), **reveal, "focus": True}
+        ]
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_link_to_a_comment_that_is_gone_goes_to_its_line_and_says_so(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    listing = tmp_path / "unread.md"
+    listing.write_text(_unread_line(note, "gone", line=3))
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(listing)
+
+        result = await editor.definition(uri, 0, 4)
+
+        assert [r.range.start.line for r in result] == [2]
+        await _until(lambda: bool(editor.messages))
+        assert "the comment gone is gone from plan.md" in editor.messages[-1]
+        assert editor.reveals == []
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_go_to_definition_on_anything_else_answers_nothing(env, tmp_path) -> None:
+    listing = tmp_path / "notes.md"
+    listing.write_text("- [a page](<https://example.com/>)\n")
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(listing)
+
+        result = await editor.definition(uri, 0, 4)
+
+        assert result is None
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_editor_open_at_a_comment_shows_its_thread_and_reveals_the_panel(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text("Edited above.\n" + _talk("p1a"))
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+        await _until(lambda: bool(editor.threads))
+
+        status, _, err = await editor.lemonaid("editor", "open", str(note), "--comment", "p1a")
+
+        assert (status, err) == (0, "")
+        [shown] = editor.shown
+        assert shown.selection is not None and shown.selection.start.line == 1
+        assert editor.reveals == [
+            {"uri": uris.from_fs_path(str(note)), "thread": "k7q", "comment": "k7q", "focus": False}
+        ]
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_editor_open_takes_a_line_or_a_comment_not_both(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+
+        status, _, err = await editor.lemonaid(
+            "editor", "open", str(note), "--line", "1", "--comment", "p1a"
+        )
+
+        assert status != 0 and "--line or --comment, not both" in err
+
+    _drive(env, tmp_path, scenario)
+
+
+@pytest.mark.parametrize(
+    ("toml", "answer"),
+    [
+        ("", "default"),
+        (
+            '[[notifications.deliveries]]\nname = "x"\nshow = "true"\n',
+            {
+                "path": None,
+                "why": "[[notifications.deliveries]] in marj's config lists no unread_file",
+            },
+        ),
+        (
+            "[notifications]\nenabled = false\n",
+            {
+                "path": None,
+                "why": "notifications are off: [notifications] enabled = false in marj's config",
+            },
+        ),
+    ],
+)
+def test_the_unread_file_an_editor_opens_is_the_configured_one_or_none(
+    env, tmp_path, toml, answer
+) -> None:
+    config = Path(env["MARJ_CONFIG"])
+    config.write_text(config.read_text() + toml)
+
+    async def scenario(editor: _Editor) -> None:
+        result = await editor.command("marj.unread_file", {})
+
+        default = {"path": str(Path(env["MARJ_STATE_DIR"]) / "kint" / "unread.md")}
+        assert _plain(result) == (default if answer == "default" else answer)
+
+    _drive(env, tmp_path, scenario)

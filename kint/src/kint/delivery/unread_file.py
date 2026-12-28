@@ -1,10 +1,10 @@
 """The unread file: a Markdown list of what the reader hasn't read, a heading for each
-document and a link to the line of each message:
+document and a link to each message, which the caller gives:
 
     ## plan.md
 
-    - [plan.md:31](</Users/you/notes/plan.md:31>) Peter: is this still true?
-    - [plan.md:44](</Users/you/notes/plan.md:44>) Peter resolved: grams?
+    - [Peter](</Users/you/notes/plan.md:31#marj:p1a>): is this still true?
+    - [Peter](</Users/you/notes/plan.md:44#marj:k7q>) resolved: grams?
 
 A message takes one line, cut to a readable length, and everything taken from a message or a
 path is escaped, so nothing in a comment can become a link, a heading or a marker.
@@ -25,8 +25,10 @@ _IN_ANGLE_BRACKETS: ty.Final = re.compile(r"([\\<>])")
 
 
 class Line(ty.NamedTuple):
-    line: int | None  # in the document's text, 1-based; None when its place is gone
-    said: str  # `Peter: is this still true?`, unescaped
+    link: str | None  # where the message is; None for the document itself
+    author: str
+    resolution: bool
+    text: str  # the message's first line, or for a resolution, that of what it resolves
 
 
 class Listed(ty.NamedTuple):
@@ -44,20 +46,25 @@ def _section(document: Listed) -> str:
     return "".join(
         [
             f"## {name}\n\n",
-            *(
-                f"- {_link(document.path, name, each.line)} {escape(cut(each.said))}\n"
-                for each in document.lines
-            ),
+            *(f"- {_line(document.path, each)}\n" for each in document.lines),
         ]
     )
 
 
-def _link(path: pathlib.Path, name: str, line: int | None) -> str:
-    """A link to *line* of *path*, the path in angle brackets so a space doesn't end it."""
-    target = str(path) if line is None else f"{path}:{line}"
-    shown = name if line is None else f"{name}:{line}"
-    escaped_target = _IN_ANGLE_BRACKETS.sub(r"\\\1", one_line(target))
-    return f"[{shown}](<{escaped_target}>)"
+def _line(path: pathlib.Path, each: Line) -> str:
+    """`[Peter](<link>): text`, the link in angle brackets so a space doesn't end it."""
+    target = _IN_ANGLE_BRACKETS.sub(r"\\\1", _printable(each.link or str(path)))
+    linked = f"[{escape(one_line(each.author))}](<{target}>)"
+    text = escape(cut(each.text))
+    if not each.resolution:
+        return f"{linked}: {text}"
+    return f"{linked} resolved: {text}" if text else f"{linked} resolved a thread"
+
+
+def _printable(text: str) -> str:
+    """*text* with each control character a space, and its other spaces kept, so a link
+    stays one line and still names the file it did."""
+    return "".join(c if c.isprintable() else " " for c in text)
 
 
 def one_line(text: str) -> str:

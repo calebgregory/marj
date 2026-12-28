@@ -56,10 +56,11 @@ Delivery = UnreadFile | Commands
 
 
 class Place(ty.TypedDict, total=False):
-    """Where a message is, which the caller knows and a message doesn't say: the line its
-    thread starts on, and for a resolution, the key of the message it resolves."""
+    """Where a message is, which the caller knows and a message doesn't say: a link to it,
+    which kint writes without reading, and for a resolution, the key of the message it
+    resolves."""
 
-    line: ty.Required[int | None]
+    link: ty.Required[str | None]
     resolves: str
 
 
@@ -74,7 +75,7 @@ class _Unread(ty.TypedDict):
     """An unread message as a delivery shows it."""
 
     message: Message
-    line: int | None
+    link: str | None
     about: str | None  # for a resolution, the first line of what it resolves
 
 
@@ -169,14 +170,17 @@ def _connected(deliveries: Deliveries) -> abc.Iterator[sqlite3.Connection]:
 def _unread_of(
     messages: abc.Sequence[Message], places: abc.Mapping[str, Place], unread: abc.Sequence[str]
 ) -> list[_Unread]:
+    """The unread ones of *messages*, in the order the caller gave them."""
     by_key = {m["key"]: m for m in messages}
+    unread_keys = set(unread)
     found: list[_Unread] = []
-    for key in unread:
-        message = by_key[key]
-        place = places.get(key, Place(line=None))
+    for message in messages:
+        if message["key"] not in unread_keys:
+            continue
+        place = places.get(message["key"], Place(link=None))
         resolved = by_key.get(place.get("resolves", ""))
         about = _first_line(resolved["body"]) if resolved is not None else None
-        found.append(_Unread(message=message, line=place["line"], about=about))
+        found.append(_Unread(message=message, link=place["link"], about=about))
     return found
 
 
@@ -342,13 +346,15 @@ def _written(unread: _Unread) -> dt.datetime:
 
 
 def _as_lines(listed: _Listed) -> unread_file.Listed:
-    in_file_order = sorted(
-        listed.unread,
-        key=lambda u: (u["line"] is None, u["line"] or 0, _written(u)),
-    )
-    return unread_file.Listed(
-        listed.path, [unread_file.Line(u["line"], _said(u)) for u in in_file_order]
-    )
+    return unread_file.Listed(listed.path, [_as_line(u) for u in listed.unread])
+
+
+def _as_line(unread: _Unread) -> unread_file.Line:
+    message = unread["message"]
+    resolution = message["kind"] == "resolution"
+    text = (unread["about"] or "") if resolution else _first_line(message["body"])
+    # an entry 2b's kint stored has no link
+    return unread_file.Line(unread.get("link"), message["author"]["name"], resolution, text)
 
 
 def _said(unread: _Unread) -> str:
