@@ -11,6 +11,9 @@ reads the file. A resolution reads the comments in its branch that the text held
 reader resolved it (`read_branch`), at that moment, since a reply that arrives later was
 never seen.
 
+A comment by one of the reader's own lemons concerns them in any thread. Those are the lemons
+that have signed on this machine (`identity.my_lemons`), read each time the store is opened.
+
 A resolution is a message of its own in kint. Editors report only comment ids as seen, so
 an unread resolution shows as its comment's id, and seeing that id reads both.
 
@@ -141,21 +144,20 @@ def mark_seen(
     local.mark_as_read(store, local.get_document_key(store, resolved), read_keys, reader(mine))
 
 
-def newest_unread_by_a_lemon(
+def unread_by_lemons(
     path: pathlib.Path, doc: model.Document, mine: identity.Mine
-) -> str | None:
-    """The id of the newest comment a lemon wrote in *doc*, a text of *path*, that the reader
-    hasn't read. Which lemon wrote it is unknown until lemons sign with identities."""
+) -> list[model.Comment]:
+    """The comments lemons wrote in *doc*, a text of *path*, that the reader hasn't read, the
+    newest first."""
     if not config.load().notifications or not _readable_whole(doc):
-        return None
+        return []
     store = _open_store()
     document_key = local.get_document_key(store, path.resolve())
     unread = set(
         _read_what_was_answered(store, document_key, doc, messages.messages(doc), reader(mine))
     )
     by_a_lemon = [c for c in doc.comments if c.by_lemon and messages.key(c.id, c.at) in unread]
-    newest = max(by_a_lemon, key=lambda c: model.instant(c.at) or _EARLIEST, default=None)
-    return newest.id if newest is not None else None
+    return sorted(by_a_lemon, key=lambda c: model.instant(c.at) or _EARLIEST, reverse=True)
 
 
 def _state_dir() -> pathlib.Path:
@@ -173,7 +175,18 @@ def is_the_readers(author: str, who: model.IdentityKey | None, mine: identity.Mi
 
 
 def _open_store() -> kint.LocalStore:
-    return local.open_local_store(_state_dir() / "kint.db")
+    return local.open_local_store(
+        _state_dir() / "kint.db", is_my_lemon=_is_one_of(identity.my_lemons())
+    )
+
+
+def _is_one_of(lemons: abc.Set[model.IdentityKey]) -> kint.IsMyLemon:
+    keys = frozenset(lemon.text() for lemon in lemons)
+
+    def is_my_lemon(author: kint.Author) -> bool:
+        return author.get("identity") in keys
+
+    return is_my_lemon
 
 
 def unread_file(settings: config.Config) -> pathlib.Path | None:

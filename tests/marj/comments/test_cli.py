@@ -322,6 +322,89 @@ def test_a_lemon_that_signs_is_not_remembered_among_the_person_s_identities(
     assert identity.mine(settings) == before
 
 
+@pytest.mark.parametrize("command", ["add", "reply", "resolve"])
+def test_self_remembers_the_lemon_as_yours_before_it_writes(
+    code, monkeypatch, capsys, command
+) -> None:
+    _run("add", str(code), "--lines", "4", "--as", "Caleb", "why?")
+    root = capsys.readouterr().out.strip()
+    _be_hilly(monkeypatch)
+    written = getattr(cli, f"_{command}")
+    remembered_when_written = []
+
+    def write(a: argparse.Namespace) -> int:
+        remembered_when_written.append(identity.my_lemons())
+        return written(a)
+
+    monkeypatch.setattr(cli, f"_{command}", write)
+    argv = {
+        "add": ("add", str(code), "--lines", "4", "--self", "a note"),
+        "reply": ("reply", str(code), "--re", root, "--self", "more"),
+        "resolve": ("resolve", str(code), root, "--self"),
+    }[command]
+
+    assert _run(*argv) == 0
+
+    assert remembered_when_written == [{_HILLY}]
+
+
+def test_as_remembers_no_lemon(code, monkeypatch) -> None:
+    _be_hilly(monkeypatch)
+
+    _run("add", str(code), "--lines", "4", "--as", "HillyHad (Author)", "a note")
+
+    assert identity.my_lemons() == frozenset()
+
+
+def _a_directory_where_the_file_goes(monkeypatch) -> None:
+    identity._my_lemons_path().mkdir(parents=True)
+
+
+def _a_write_cut_short(monkeypatch) -> None:
+    write = os.write
+    monkeypatch.setattr(identity.os, "write", lambda fd, data: write(fd, data[:4]))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [_a_directory_where_the_file_goes, _a_write_cut_short],
+    ids=["unreadable", "cut short"],
+)
+def test_a_lemon_that_can_t_be_remembered_still_writes_and_says_so(
+    code, monkeypatch, capsys, failure
+) -> None:
+    _be_hilly(monkeypatch)
+    failure(monkeypatch)
+
+    status = _run("add", str(code), "--lines", "4", "--self", "a note")
+
+    said = capsys.readouterr()
+    assert status == 0
+    assert parse.parse(code.read_bytes().decode(), "python").comment(said.out.strip()).who == _HILLY
+    assert f"couldn't keep {_HILLY.text()} among your own lemons" in said.err
+
+
+@pytest.mark.parametrize("command", ["add", "reply", "resolve"])
+def test_a_remembered_lemons_file_that_isn_t_utf_8_doesn_t_stop_a_signed_write(
+    code, monkeypatch, capsys, command
+) -> None:
+    _run("add", str(code), "--lines", "4", "--as", "Caleb", "why?")
+    root = capsys.readouterr().out.strip()
+    _be_hilly(monkeypatch)
+    identity._my_lemons_path().parent.mkdir(parents=True, exist_ok=True)
+    identity._my_lemons_path().write_bytes(b"\xff\n")
+    argv = {
+        "add": ("add", str(code), "--lines", "4", "--self", "a note"),
+        "reply": ("reply", str(code), "--re", root, "--self", "more"),
+        "resolve": ("resolve", str(code), root, "--self"),
+    }[command]
+
+    status = _run(*argv)
+
+    assert (status, capsys.readouterr().err) == (0, "")
+    assert _HILLY in identity.my_lemons()
+
+
 def test_a_second_reply_must_name_the_newest_reply_it_read(code, capsys) -> None:
     _run("add", str(code), "--lines", "4", "--as", "caleb.gregory", "why?")
     root = capsys.readouterr().out.strip()

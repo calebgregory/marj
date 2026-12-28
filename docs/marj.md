@@ -383,9 +383,11 @@ marj comments strip <path>
   drift from the name its own waiter matches.
 - `add`, `reply` and `resolve --self` also record which lemon wrote it: `who` is
   `lemonaid:<Lemon-ID>`, the id `lemonaid brief id --self --json` gives, and the file gets
-  an identity record for it, named by the signature. marj asks lemonaid on each call and
-  keeps nothing, so a lemon's identity is never one of yours, and an editor can't give marj
-  an identity from `lemonaid`. A lemon with no Lemon-ID signs with its name alone, as `--as`
+  an identity record for it, named by the signature. marj asks lemonaid on each call, and
+  a lemon's identity is never one of yours: an editor can't give marj an identity from
+  `lemonaid`. Before it writes, marj adds the Lemon-ID to the lemons that have signed on
+  this machine (`my-lemons` in marj's state directory), which are your own lemons (see
+  kint's rule below). A lemon with no Lemon-ID signs with its name alone, as `--as`
   always does, and so does one whose Lemon-ID lemonaid can't give at that moment: the
   comment is written either way. An editor server that an older marj started ignores the
   Lemon-ID, so a comment it writes to an unsaved buffer has the name alone until you restart
@@ -406,7 +408,8 @@ marj comments strip <path>
 - kint records each comment it is shown once, by its id and time (so a new comment that
   reuses a stripped one's id is new), and decides then whether it concerns you: any comment
   by someone else, a lemon included, in a thread you started or wrote in, resolved or not,
-  and any resolution of such a thread. A comment written before kint was turned on never
+  and any resolution of such a thread; and any comment by one of your own lemons, in any
+  thread. A comment written before kint was turned on never
   concerns you. A comment is yours when it records an `identity` from a provider you have one
   from (`[identity] prefer`, and the identities editors gave) and the ids match, so two
   people with one name stay apart and a rename keeps a thread yours; otherwise, as for
@@ -531,7 +534,7 @@ marj editor notify <message>
 
 `open` shows a file in an editor with `window/showDocument`: in an editor that already has the file open, in any buffer, wherever it is, else in a new editor beside the lemon. A second nvim on the file would stop at the swap-file prompt, and two buffers on one file can overwrite each other's changes. The server knows only the Python, Markdown and HTML files the editor gave it, so for any other file it asks the editor (`marj/holds`, a request with `{uri}` answered `{holds}`). Every editor is asked at once, so a stalled one holds up the rest for at most a second; one that doesn't say in time, or whose server can't get an answer from it, is asked last. When several have the file open, the one in the caller's terminal workspace comes first, then the newest.
 
-The lemon is the one `--lemon` names, as the inbox opener does with the row's lemon (`{under}`); without it, or with an empty `--lemon` (a row drawn under no lemon), the caller when a lemon runs the command. With no line asked for, it opens at the newest reply by a lemon that you haven't read, in an editor's buffer when one has the file open. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI. With no lemon at all, as when you run the command in a shell, `open` asks the servers whose workspace holds the path, then the one in your own terminal workspace; with none answering, it prints why and exits 1.
+The lemon is the one `--lemon` names, as the inbox opener does with the row's lemon (`{under}`); without it, or with an empty `--lemon` (a row drawn under no lemon), the lemon still running whose reply in the file you haven't read is newest, found by the Lemon-ID the reply is signed with, else the caller when a lemon runs the command. With no line asked for, it opens at the newest reply by a lemon that you haven't read, in an editor's buffer when one has the file open. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI. With no lemon at all, as when you run the command in a shell, `open` asks the servers whose workspace holds the path, then the one in your own terminal workspace; with none answering, it prints why and exits 1.
 
 A new editor is `$EDITOR` (else nvim), started with `+<line>` before the file, as vi and emacs take it, in a new window or tab beside the lemon (`lemonaid lemon open-beside`; see [open-beside.md](https://github.com/petergaultney/lemonaid/blob/main/docs/open-beside.md)). It closes when you quit the editor. Only nvim and emacs (`emacs` or `emacsclient`) have a marj client, so marj warns that any other editor opens the file without its comments. The program is found on `PATH` first, so a missing one fails here and the inbox falls back to the row's URI.
 

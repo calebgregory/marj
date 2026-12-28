@@ -72,7 +72,8 @@ def signature(doc: pathlib.Path) -> str:
 
 
 def lemon_location(lemon: str) -> location.Location | None:
-    """Where lemonaid recorded that *lemon* (its channel) runs, or None when it can't say."""
+    """Where lemonaid recorded that *lemon* (its Lemon-ID or channel) runs, or None when it
+    can't say."""
     try:
         found = json.loads(_lemonaid("lemon", "where", lemon, "--json"))
     except (Unavailable, json.JSONDecodeError):
@@ -94,8 +95,8 @@ def lemon_location(lemon: str) -> location.Location | None:
 
 
 def has_ended(lemon: str) -> bool:
-    """Whether lemonaid says no lemon runs on the channel *lemon*. False when it can't say, so
-    that failure isn't mistaken for a lemon that ended."""
+    """Whether lemonaid says *lemon*, a Lemon-ID or channel, no longer runs. False when it
+    can't say, so that failure isn't mistaken for a lemon that ended."""
     try:
         _ask_about(lemon, "where")
     except NoLemon:

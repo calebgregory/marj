@@ -423,6 +423,17 @@ def setup_migrate_parser(subparsers: argparse._SubParsersAction) -> None:
     ap.set_defaults(func=_run_migrate)
 
 
+def _remember_my_lemon(lemon: model.IdentityKey) -> None:
+    """Before the comment is written, since kint decides whose lemon wrote a comment once, when
+    it first sees it, and an editor may see it before this command reports it. A lemon that
+    can't be remembered still writes, and its comment tells the reader only in threads they
+    take part in."""
+    try:
+        identity.remember_my_lemon(lemon)
+    except OSError as error:
+        print(f"couldn't keep {lemon.text()} among your own lemons: {error}", file=sys.stderr)
+
+
 def _run(a: argparse.Namespace) -> ty.NoReturn:
     if a.comments_func is _list and a.path == pathlib.Path("-"):
         if not a.json:
@@ -439,6 +450,8 @@ def _run(a: argparse.Namespace) -> ty.NoReturn:
             else:
                 a.author = signed
                 a.who = identity.calling_lemon()
+                if a.who is not None:
+                    _remember_my_lemon(a.who)
         code = a.comments_func(a)
     except (_Refused, ValueError, registry.Unreachable) as refusal:
         print(f"{a.path}: {refusal}", file=sys.stderr)

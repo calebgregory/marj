@@ -16,7 +16,8 @@ and the file holds an identity record for it, so a changed display name breaks n
 
 lemonaid is the provider for lemons (`calling_lemon`). A lemon's identity says who wrote a
 comment and is never one of the person's own, so no client may give one from `lemonaid`, and
-we never remember one.
+we never remember one as the person's. We do remember, apart, each lemon that signs on this
+machine (`remember_my_lemon`): those are the person's own lemons (`my_lemons`).
 """
 
 import dataclasses
@@ -34,8 +35,8 @@ from .comments import model
 # word, so no client can name a path outside the directory.
 _SOURCE: ty.Final = model.SOURCE
 _BUILT_IN: ty.Final = frozenset({"config", "system"})
-_LEMONS: ty.Final = "lemonaid"
-_NOT_A_CLIENT_S: ty.Final = _BUILT_IN | {_LEMONS}
+LEMONS: ty.Final = "lemonaid"
+_NOT_A_CLIENT_S: ty.Final = _BUILT_IN | {LEMONS}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -127,7 +128,53 @@ def calling_lemon() -> model.IdentityKey | None:
     """The key of the lemon that runs this command, asked of lemonaid on each call, or None
     when it has no Lemon-ID or lemonaid can't say."""
     lemon_id = host.own_lemon_id()
-    return model.IdentityKey(_LEMONS, lemon_id) if lemon_id else None
+    return model.IdentityKey(LEMONS, lemon_id) if lemon_id else None
+
+
+def remember_my_lemon(lemon: model.IdentityKey) -> None:
+    """Keep *lemon*, which signs a comment on this machine, among the person's own lemons. A
+    line, a JSON record, is appended in one write, so lemons signing at the same time keep
+    each other's. It starts with a line break too, so it never joins a line a failed write
+    left unfinished, and a record cut short doesn't parse, so it never names another lemon.
+    OSError when it isn't all written, so the next comment the lemon writes tries again."""
+    if lemon in my_lemons():
+        return
+    path = _my_lemons_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = f"\n{json.dumps({'lemon_id': lemon.id})}\n".encode()
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        written = os.write(fd, line)
+    finally:
+        os.close(fd)
+    if written < len(line):
+        raise OSError(f"wrote {written} of {len(line)} bytes to {path}")
+
+
+def my_lemons() -> frozenset[model.IdentityKey]:
+    """The lemons that have signed a comment on this machine. Kept from their first comment
+    on, so a lemon that has since ended is still the person's. A line that isn't a whole
+    record names no lemon, and costs the others nothing."""
+    try:
+        text = _my_lemons_path().read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return frozenset()
+    lemon_ids = (_lemon_id(line) for line in text.splitlines())
+    return frozenset(model.IdentityKey(LEMONS, each) for each in lemon_ids if each)
+
+
+def _lemon_id(line: str) -> str | None:
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    lemon_id = record.get("lemon_id") if isinstance(record, dict) else None
+    return lemon_id if isinstance(lemon_id, str) and lemon_id else None
+
+
+def _my_lemons_path() -> pathlib.Path:
+    state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
+    return pathlib.Path(state).expanduser() / "my-lemons"
 
 
 Mine = frozenset[str | model.IdentityKey]

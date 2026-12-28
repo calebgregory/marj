@@ -59,14 +59,16 @@ def _open(a: argparse.Namespace) -> None:
     # other. They come before any question to lemonaid, so a slow one can't hold them up.
     holding, silent = _probe(servers, target) if servers else ([], set())
 
-    # With no line asked for, it opens at the newest reply by a lemon that you haven't read,
-    # which an editor finds in its buffer, where an unsaved reply is too. Which lemon wrote it
-    # is unknown until lemons sign with identities, so `--lemon` doesn't choose among them.
+    # The lemons' replies you haven't read, the newest first, which an editor finds in its
+    # buffer, where an unsaved reply is too. With no line asked for, it opens at the newest. A
+    # lemon that has ended still counts here: you haven't read its reply, though there is
+    # nothing to open an editor beside. `--lemon` doesn't choose among them.
+    by_lemons = _unread_by_lemons(target, holding)
     reply = (
         a.comment
         if a.comment is not None
-        else _newest_unread_by_a_lemon(target, holding)
-        if a.line is None
+        else by_lemons[0].id
+        if by_lemons and a.line is None
         else None
     )
     show = functools.partial(_show_in_one_of, a, target, reply)
@@ -75,7 +77,7 @@ def _open(a: argparse.Namespace) -> None:
         return
     line = a.line or (_line_on_disk(target, reply) if reply else None)
     failed = _NoEditor("no lemon to open an editor beside")
-    for lemon in _yield_lemons(a.lemon):
+    for lemon in _yield_lemons(a.lemon, _repliers(by_lemons)):
         if not lemon:
             others = _without_a_lemon(servers, target, silent)
             if show([record for record in others if record not in holding], unreachable):
@@ -88,10 +90,26 @@ def _open(a: argparse.Namespace) -> None:
     raise failed
 
 
-def _yield_lemons(named: str) -> ty.Iterator[str]:
-    """The lemons to open beside, in the order to try them: the *named* one alone, else the
-    caller ("" when no lemon runs the command)."""
-    yield named or host.own_channel()
+def _repliers(by_lemons: list[model.Comment]) -> list[str]:
+    """The Lemon-IDs of the lemons that wrote *by_lemons*, in their order, each once. A lemon
+    without one can't be found."""
+    lemon_ids = [
+        c.who.id for c in by_lemons if c.who is not None and c.who.source == identity.LEMONS
+    ]
+    return list(dict.fromkeys(lemon_ids))
+
+
+def _yield_lemons(named: str, repliers: list[str]) -> ty.Iterator[str]:
+    """The lemons to open beside, in the order to try them: the *named* one alone, else each
+    of *repliers* still running, then the caller ("" when no lemon runs the command).
+    lemonaid takes a Lemon-ID where it takes a channel."""
+    if named:
+        yield named
+        return
+    for lemon_id in repliers:
+        if not host.has_ended(lemon_id):
+            yield lemon_id
+    yield host.own_channel()
 
 
 def _show_in_one_of(
@@ -166,7 +184,7 @@ def _unique(records: list[registry.Record]) -> list[registry.Record]:
     return unique
 
 
-def _newest_unread_by_a_lemon(target: pathlib.Path, holding: list[registry.Record]) -> str | None:
+def _unread_by_lemons(target: pathlib.Path, holding: list[registry.Record]) -> list[model.Comment]:
     """From the buffer of an editor that has *target* open, where an unsaved reply is too, else
     from the file."""
     kind = model.file_kind(str(target))
@@ -176,13 +194,13 @@ def _newest_unread_by_a_lemon(target: pathlib.Path, holding: list[registry.Recor
     )
     text = in_a_buffer if in_a_buffer is not None else _text_on_disk(target)
     if kind is None or text is None:
-        return None
+        return []
     mine = identity.mine(config.load())
     try:
-        return notifications.newest_unread_by_a_lemon(target, parse.parse(text, kind), mine)
+        return notifications.unread_by_lemons(target, parse.parse(text, kind), mine)
     except (OSError, sqlite3.Error) as error:  # it opens without a line to go to
         print(f"marj: couldn't ask kint for an unread reply: {error}", file=sys.stderr)
-        return None
+        return []
 
 
 def _line_on_disk(target: pathlib.Path, reply: str) -> int | None:
@@ -352,7 +370,7 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
         default="",
         help="the lemon (its channel) the file is about, as an inbox opener's {under} gives it."
         " A new editor opens beside it. Without it, or empty, the lemon is the one still"
-        " running whose reply in the file you haven't read, else the caller",
+        " running whose reply in the file you haven't read is newest, else the caller",
     )
     opening.add_argument(
         "--focus",

@@ -9,7 +9,7 @@ import typing as ty
 import pytest
 
 from marj import config, identity, location
-from marj.comments import edits, listing, notifications, parse
+from marj.comments import edits, listing, model, notifications, parse
 from marj.lsp import cli, registry
 
 from ..conftest import terminal_commands
@@ -192,8 +192,8 @@ def _with_a_lemon_s_reply(text: str, kind: str, *, anchor: tuple[int, int]) -> s
 
 def _lemon_wrote_in(monkeypatch, note: pathlib.Path, *, session: str) -> None:
     """An unread reply in *note* from a lemon, and claude:abc, which runs in tmux session
-    *session*, runs the command. Until lemons sign with identities, kint can't say which
-    lemon replied, so the open goes beside the caller."""
+    *session*, runs the command. The reply names no Lemon-ID, so the open goes beside the
+    caller."""
     lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": session}}
     monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
     monkeypatch.setenv("FAKE_CHANNEL", "claude:abc")
@@ -541,6 +541,147 @@ def test_a_file_whose_replier_has_ended_opens_beside_the_caller_at_that_reply(
 def _ends_after_we_ask(monkeypatch) -> None:
     """Every replier still runs when marj asks, and may have ended when it opens beside it."""
     monkeypatch.setattr(cli.host, "has_ended", lambda lemon: False)
+
+
+def _lemons_replied(note: pathlib.Path, *lemon_ids: str) -> None:
+    """*note* holds a thread caleb.gregory started, with an unread reply from each lemon of
+    *lemon_ids*, signed with its Lemon-ID, each a minute after the one before."""
+    kind, text = "markdown", "# Guide\n\nSome text.\n"
+    added = edits.add_comment(
+        text, kind, 9, 19, author="caleb.gregory", body="why?",
+        at="2026-12-01T00:00:00Z", comment_id="Root",
+    )  # fmt: skip
+    text = edits.apply(text, added.edits)
+    for minute, lemon_id in enumerate(lemon_ids, start=1):
+        signer = model.Signer(model.IdentityKey("lemonaid", lemon_id), f"{lemon_id} (Author)")
+        replied = edits.reply(
+            text, kind, "Root", author=signer.name, body="because",
+            at=f"2026-12-01T00:0{minute}:00Z", comment_id=f"By{minute}", by_lemon=True,
+            signer=signer,
+        )  # fmt: skip
+        text = edits.apply(text, replied.edits)
+    _report(note, text)
+
+
+def test_lemon_names_whom_to_open_beside_over_the_latest_replier(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editors(tmp_path, "a-session", "b-session")
+    lemons = {
+        "claude:a": {"front_end": "tmux", "instance": _SERVER, "workspace": "a-session"},
+        "B.work": {"front_end": "tmux", "instance": _SERVER, "workspace": "b-session"},
+    }
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    _lemons_replied(note, "A.work", "B.work")
+
+    _editor_open(str(note), "--lemon", "claude:a")
+
+    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:a"])
+
+
+@pytest.mark.parametrize("line", [(), ("--line", "2")], ids=["at the reply", "--line"])
+def test_a_remembered_lemons_file_that_isn_t_utf_8_doesn_t_stop_an_open(
+    monkeypatch, shown, tmp_path, line
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps({"A.work": {"front_end": "plain"}}))
+    _lemons_replied(note, "A.work")
+    identity._my_lemons_path().write_bytes(b"\xff\n")
+
+    exit_code = _editor_open(str(note), *line)
+
+    assert (exit_code, terminal_commands()[0][:3]) == (0, ["lemon", "open-beside", "A.work"])
+
+
+def test_without_lemon_the_open_goes_beside_the_newest_replier(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    monkeypatch.setenv("FAKE_CHANNEL", "codex:self")
+    lemons = {name: {"front_end": "plain"} for name in ("A.work", "B.work", "codex:self")}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    _lemons_replied(note, "A.work", "B.work")
+
+    _editor_open(str(note))
+
+    assert terminal_commands()[0][:3] == ["lemon", "open-beside", "B.work"]
+
+
+def test_a_replier_that_has_ended_gives_way_to_the_latest_one_still_running(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    monkeypatch.setenv("FAKE_CHANNEL", "codex:self")
+    lemons = {"A.work": {"front_end": "plain"}, "codex:self": {"front_end": "plain"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    _lemons_replied(note, "A.work", "Ended.work")
+
+    _editor_open(str(note))
+
+    assert terminal_commands()[0][:3] == ["lemon", "open-beside", "A.work"]
+
+
+def test_from_a_shell_a_file_whose_replier_has_ended_opens_in_your_editor(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editors(tmp_path, "work", "lma")
+    _lemons_replied(note, "Ended.work")
+
+    exit_code = _editor_open(str(note))
+
+    assert (exit_code, shown, terminal_commands()) == (0, ["lma"], [])
+
+
+def test_from_a_shell_a_replier_that_ends_while_we_open_gives_way_to_your_editor(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editors(tmp_path, "work", "lma")
+    _lemons_replied(note, "Ended.work")
+    _ends_after_we_ask(monkeypatch)
+
+    exit_code = _editor_open(str(note))
+
+    assert (exit_code, shown, terminal_commands()) == (0, ["lma"], [])
+
+
+def test_a_read_newer_reply_leaves_the_open_to_the_older_replier_s(
+    monkeypatch, shown, tmp_path
+) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editors(tmp_path, "a-session", "b-session")
+    lemons = {
+        "A.work": {"front_end": "tmux", "instance": _SERVER, "workspace": "a-session"},
+        "B.work": {"front_end": "tmux", "instance": _SERVER, "workspace": "b-session"},
+    }
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    _lemons_replied(note, "A.work", "B.work")
+    doc, mine = parse.parse(note.read_text(), "markdown"), identity.mine(config.load())
+    notifications.mark_seen(note, doc, ["By2"], mine)
+
+    _editor_open(str(note))
+
+    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "A.work"])
+
+
+def test_with_every_reply_read_an_open_goes_beside_the_caller(monkeypatch, shown, tmp_path) -> None:
+    note = tmp_path / "notes" / "guide.md"
+    _editors(tmp_path, "alpha", "beta")
+    lemons = {
+        "Alpha.work": {"front_end": "tmux", "instance": _SERVER, "workspace": "alpha"},
+        "claude:beta": {"front_end": "tmux", "instance": _SERVER, "workspace": "beta"},
+    }
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    monkeypatch.setenv("FAKE_CHANNEL", "claude:beta")  # the calling lemon
+    _lemons_replied(note, "Alpha.work")
+    doc, mine = parse.parse(note.read_text(), "markdown"), identity.mine(config.load())
+    notifications.mark_seen(note, doc, ["By1"], mine)
+
+    _editor_open(str(note))
+
+    assert (shown, terminal_commands()[0][:3]) == ([], ["lemon", "open-beside", "claude:beta"])
 
 
 def test_a_replier_that_ends_while_we_open_gives_way_to_the_caller_at_its_reply(

@@ -1,9 +1,12 @@
 import os
 import pathlib
 import re
+import typing as ty
+
+import pytest
 
 from marj import config, identity
-from marj.comments import notifications, parse
+from marj.comments import model, notifications, parse
 
 from .shared import CALEBS_ROOT, note, peters_reply, record, unread_file
 
@@ -77,3 +80,50 @@ def test_configured_deliveries_replace_the_unread_file(tmp_path, monkeypatch) ->
 
     assert "[Peter](" in elsewhere.read_text()
     assert not (pathlib.Path(os.environ["MARJ_STATE_DIR"]) / "kint" / "unread.md").exists()
+
+
+_HILLY: ty.Final = "lemonaid:HillyHad.review-comments"
+
+
+def _hilly_s_thread(who: str = _HILLY) -> str:
+    """A thread a lemon started, with an identity, which Caleb hasn't written in."""
+    return note(
+        record(kind="identity", key=who, name="HillyHad (Author)", at="2026-12-16T10:00:00Z"),
+        record(
+            id="k7q",
+            author="HillyHad (Author)",
+            who=who,
+            by="lemon",
+            at="2026-12-16T10:00:00Z",
+            body="a note",
+        ),
+    )
+
+
+@pytest.mark.parametrize("first_to_see_it", ["an editor", "a report"])
+def test_your_own_lemon_s_comment_is_unread_in_any_thread_whoever_sees_it_first(
+    tmp_path, first_to_see_it
+) -> None:
+    identity.remember_my_lemon(model.IdentityKey("lemonaid", "HillyHad.review-comments"))
+    path, text = tmp_path / "plan.md", _hilly_s_thread()
+    path.write_text(text)
+    doc, mine = parse.parse(text, "markdown"), identity.mine(config.load())
+    if first_to_see_it == "an editor":
+        notifications.unread(path, doc, mine)
+
+    result = notifications.observe(path, text, doc, mine)
+
+    assert result == notifications.Unread(["k7q"], [])
+    assert re.findall(r"#marj:(\w+)", unread_file()) == ["k7q"]
+
+
+@pytest.mark.parametrize(
+    "who", [_HILLY, "lemonaid:ShadyLamp.other-work"], ids=["unremembered", "another lemon"]
+)
+def test_a_lemon_not_remembered_as_yours_is_silent_outside_your_threads(tmp_path, who) -> None:
+    if who != _HILLY:
+        identity.remember_my_lemon(model.IdentityKey("lemonaid", "HillyHad.review-comments"))
+
+    result = _observe(tmp_path / "plan.md", _hilly_s_thread(who))
+
+    assert result == notifications.NOTHING_UNREAD

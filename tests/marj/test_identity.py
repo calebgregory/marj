@@ -1,5 +1,8 @@
+import concurrent.futures
 import getpass
+import os
 import pathlib
+import typing as ty
 
 import pytest
 
@@ -128,3 +131,66 @@ def test_my_relay_comments_are_mine_from_any_folder() -> None:
     result = identity.mine(settings)
 
     assert model.IdentityKey("relay", "u123") in result
+
+
+_HILLY: ty.Final = model.IdentityKey("lemonaid", "HillyHad.review-comments")
+_SHADY: ty.Final = model.IdentityKey("lemonaid", "ShadyLamp.other-work")
+
+
+def test_with_no_lemon_remembered_none_is_mine() -> None:
+    assert identity.my_lemons() == frozenset()
+
+
+def test_every_lemon_that_signs_is_remembered_once() -> None:
+    identity.remember_my_lemon(_HILLY)
+    identity.remember_my_lemon(_SHADY)
+    identity.remember_my_lemon(_HILLY)
+
+    assert identity.my_lemons() == {_HILLY, _SHADY}
+    lines = identity._my_lemons_path().read_text().splitlines()
+    assert [line for line in lines if line] == [
+        f'{{"lemon_id": "{_HILLY.id}"}}',
+        f'{{"lemon_id": "{_SHADY.id}"}}',
+    ]
+
+
+def test_a_line_that_isn_t_utf_8_costs_the_other_lemons_nothing() -> None:
+    path = identity._my_lemons_path()
+    path.write_bytes(b'\xff\n{"lemon_id": "' + _HILLY.id.encode() + b'"}\n')
+
+    identity.remember_my_lemon(_SHADY)
+
+    assert identity.my_lemons() == {_HILLY, _SHADY}
+
+
+@pytest.mark.parametrize(
+    "cut_after", [4, len('\n{"lemon_id": "Alpha.work')], ids=["mid-record", "at another lemon's id"]
+)
+def test_a_write_cut_short_fails_and_names_no_lemon_even_after_the_next(
+    monkeypatch, cut_after
+) -> None:
+    longer, its_prefix = (
+        model.IdentityKey("lemonaid", n) for n in ("Alpha.work-more", "Alpha.work")
+    )
+    write = os.write
+    with monkeypatch.context() as cut_short:
+        cut_short.setattr(identity.os, "write", lambda fd, data: write(fd, data[:cut_after]))
+        with pytest.raises(OSError, match=f"wrote {cut_after} of"):
+            identity.remember_my_lemon(longer)
+    right_after = identity.my_lemons()
+
+    identity.remember_my_lemon(_SHADY)
+    after_the_next = identity.my_lemons()
+    identity.remember_my_lemon(longer)
+
+    assert (right_after, after_the_next) == (frozenset(), {_SHADY})
+    assert identity.my_lemons() == {_SHADY, longer}
+    assert its_prefix not in identity.my_lemons()
+
+
+def test_lemons_remembered_at_once_keep_each_other_s() -> None:
+    lemons = [model.IdentityKey("lemonaid", f"Lemon{n}.work") for n in range(40)]
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        list(pool.map(identity.remember_my_lemon, lemons))
+
+    assert identity.my_lemons() == set(lemons)
