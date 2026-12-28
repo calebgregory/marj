@@ -172,7 +172,7 @@ def _report(path: pathlib.Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     kind = "python" if path.suffix == ".py" else "markdown"
-    notifications.observe(path, parse.parse(text, kind), identity.mine(config.load()))
+    notifications.observe(path, text, parse.parse(text, kind), identity.mine(config.load()))
 
 
 def _with_a_lemon_s_reply(text: str, kind: str, *, anchor: tuple[int, int]) -> str:

@@ -165,6 +165,15 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                 return {"open": True, "state": state}
             operation = operations.from_json(message["operation"])
             observed, who = message.get("observed"), message.get("who")
+            snapshot = (
+                editing.resolving_snapshot(
+                    document,
+                    operation.author,
+                    model.identity_key(who) if isinstance(who, str) else None,
+                )
+                if isinstance(operation, operations.Resolve)
+                else None
+            )
             result = await editing.apply(
                 ls,
                 document,
@@ -176,6 +185,8 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                 retry=not isinstance(operation, operations.Add),
                 observed=observed if isinstance(observed, str) else None,
             )
+            if isinstance(operation, operations.Resolve):
+                editing.read_resolved(ls, document, snapshot, operation.id)
             return {"open": True, "state": state, "result": result}
         case "comment":
             return await _comment(ls, message)

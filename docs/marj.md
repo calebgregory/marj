@@ -14,15 +14,72 @@ for lemons: it imports nothing from lemonaid, and asks it for what it needs with
 own commands (`lemonaid brief id --self --json`, `lemonaid watch doc --signature`), and
 lemonaid runs it as a [document
 plugin](https://github.com/petergaultney/lemonaid/blob/main/docs/doc-plugins.md). What you
-have read, and the inbox rows that tell you of new comments, are kept by
-[kint](../kint/README.md), a package beside marj that marj depends on.
+have read, and how you hear of new comments, are kept by [kint](../kint/README.md), a
+package beside marj that marj depends on.
 
 ## Setting it up
 
 The [README](../README.md) says how to install marj, configure it, and add it to lemonaid's
 config. marj keeps its own state (the editor servers' sockets, file locks, and kint's state,
-in `kint/`) in `MARJ_STATE_DIR`, else `~/.local/state/marj`. `notifications = false` in marj's
-config turns kint off: nothing shows unread, and no row tells you of a comment.
+in `kint/`) in `MARJ_STATE_DIR`, else `~/.local/state/marj`.
+
+## Notifications
+
+kint tells you of comments you haven't read through deliveries. The default is one: the
+unread file, `kint/unread.md` in marj's state directory, a Markdown list with a heading
+for each file and a link to the line of each comment you haven't read, newest file first:
+
+```markdown
+## plan.md
+
+- [plan.md:31](</Users/you/notes/plan.md:31>) Peter: is this still true?
+- [plan.md:44](</Users/you/notes/plan.md:44>) Peter resolved: grams?
+```
+
+kint rewrites it whenever a file is reported and what is unread changes, and it is empty
+when you have read everything. Each comment takes one line, cut short, with its text
+escaped so it can't become a link, a heading or a marker. The line is where its thread's
+anchor starts when the file was last reported, so it can be a little off after an edit. A
+file that is gone leaves the list, but its comments stay unread, so they come back with
+it, as after a branch switch.
+
+`[[notifications.deliveries]]` in marj's config lists the deliveries, and replaces the
+default, so to keep the unread file beside another delivery, list it too. A delivery is
+an `unread_file`, an absolute path (`~` is expanded), or commands: `show` runs when a
+file's unread comments change, and `clear`, which is optional, once none is left. These
+rows in lemonaid's inbox, one per file, are what marj showed before it had deliveries:
+
+```toml
+[[notifications.deliveries]]
+unread_file = "~/.local/state/marj/kint/unread.md"
+
+[[notifications.deliveries]]
+name = "lemonaid"
+show = "lemonaid inbox add {channel} {summary} -n {title} --under '' --hide-when-read --metadata {metadata}"
+clear = "lemonaid inbox read --channel {channel}"
+```
+
+- kint splits a command into words as a shell would, then fills in each word's values,
+  and runs it with no shell, so a comment's text can't become part of a command. The
+  first word, the program, can't be a value. A command's output is ignored. The
+  values are `{channel}` (`marj:|<path>`), `{summary}` (the newest unread comment,
+  `Peter: is this still true?`), `{title}` (`↳ 💬 plan.md · 2 unread`), `{metadata}`
+  (`{"opener": "editor", "path", "open_uri"}` as JSON, which lemonaid's `editor` opener
+  reads), `{path}`, `{document_key}` (kint's key for the file) and `{count}`. A command also
+  gets the file's unread comments on stdin, as a JSON list of messages.
+- Each delivery needs a `name` of its own, since kint records per name what it showed. A
+  command that fails, or runs longer than 30 seconds and is stopped, is logged, and kint
+  runs it again the next time any file is reported. Commands run in the editor server's
+  background, so a slow one never holds up the editor; a CLI command waits for them.
+- kint never asks a delivery what you dismissed. Dismissing a row in lemonaid's inbox
+  doesn't read the comments: reading them in an editor does. A dismissed row comes back
+  when the file's unread comments change, and counts all of them.
+- You read a comment when you move onto it in an editor's comments panel, when you reply
+  below it (which reads the comments above your reply in its branch), or when you resolve
+  it (which reads it and the replies below it that the file held when you resolved it, so a
+  reply that arrives later is still unread).
+- `[notifications] enabled = false` turns kint off: nothing shows unread, and no delivery
+  runs. A delivery marj can't read is reported, and the rest are kept.
 
 ## Anchors
 
@@ -343,20 +400,18 @@ marj comments strip <path>
   from (`[identity] prefer`, and the identities editors gave) and the ids match, so two
   people with one name stay apart and a rename keeps a thread yours; otherwise, as for
   comments written before identities, when its `author` is one of your names.
-- kint keeps one row in lemonaid's inbox per file, `marj:|<path>`, named `↳ 💬 <file> · N
-  unread` and showing the latest comment you haven't read, with `--hide-when-read`
-  ([inbox-items.md](https://github.com/petergaultney/lemonaid/blob/main/docs/inbox-items.md)); Enter on it runs the
-  `[inbox.openers]` `editor` command. Until lemons sign with identities, a lemon's reply
-  goes in that row too, not under the lemon. kint counts from the text it is given, so a
-  comment stripped or deleted leaves the count when the file is next reported, and comes
-  back with it if it comes back; the row is marked read (`lemonaid inbox read --channel`)
-  once nothing in it is unread, and marking it read in the inbox reads what it showed.
+- kint counts from the text it is given, so a comment stripped or deleted leaves its
+  deliveries ([Notifications](#notifications)) when the file is next reported, and comes
+  back with it if it comes back. With lemonaid's rows configured, Enter on a row runs the
+  `[inbox.openers]` `editor` command
+  ([inbox-items.md](https://github.com/petergaultney/lemonaid/blob/main/docs/inbox-items.md)).
+  Until lemons sign with identities, a lemon's reply goes in the file's row too, not under
+  the lemon.
 - The editor server reports an open document whenever its comments change, and
   `marj.scan` reports a file no editor has open, for a client that sees files change on
   disk, as the Obsidian plugin does for its vault. A file whose threads can't be read whole
-  is left for later. Reports wait their turn behind inbox updates, which can be slow, and a
-  later report of a file replaces one still waiting. A row the inbox couldn't show is shown
-  the next time the file is reported.
+  is left for later. Reports wait their turn behind deliveries, which can be slow, and a
+  later report of a file replaces one still waiting.
 - A write follows a symlink and changes the file it names, whose extension decides its
   kind. If the file changes while a command computes, whether an editor saved it or
   another command wrote it, `reply`, `resolve` and `strip` start again from the new text,
@@ -389,10 +444,10 @@ buffer on every change, so it sees what you type before you save. It sends:
   first comment and its reply count, and an error at each format error.
 - `marj/threads`, a notification with `uri`, `version`, `threads` and `unread`, on open
   and whenever the buffer's comments, resolutions or set of anchors change, when a client
-  asks with `marj.refresh`, and when what is unread changes, as after `marj.seen` or a row
-  dismissed in the inbox. `unread` is the ids of the comments to show unread, which is
+  asks with `marj.refresh`, and when what is unread changes, as after `marj.seen`, a
+  resolve, or a reply you wrote. `unread` is the ids of the comments to show unread, which is
   kint's answer for this text: a resolution shows as the comment it resolves, and with
-  `notifications = false` it is empty. While the text can't be read whole, it is what the
+  `[notifications] enabled = false` it is empty. While the text can't be read whole, it is what the
   last notification carried. A comment is unread exactly when the latest notification
   lists it, except one the client has just reported read, which it keeps unmarked until a
   notification no longer lists it. `unread_resolutions` holds a `{resolves, author, by}`
@@ -427,7 +482,7 @@ and the server answers with `workspace/applyEdit`:
 | `marj.delete` | `{uri, id}` | `{}` |
 | `marj.reanchor` | `{uri, id, range}` | `{}` |
 | `marj.refresh` | `{uri}` | `{}`; sends `marj/threads` again |
-| `marj.seen` | `{uri, ids}` | `{}`; marks these comments, and the resolutions of them, read, then reports the document to kint, which updates its inbox row |
+| `marj.seen` | `{uri, ids}` | `{}`; marks these comments, and the resolutions of them, read, then reports the document to kint, which updates its deliveries |
 | `marj.scan` | `{uri}` | `{}`; checks a file no editor has open for comments that arrived (see above); an open document is checked as it changes |
 
 `delete` removes a comment, every reply below it and their resolutions, and for a
@@ -538,7 +593,7 @@ server to the buffers already open.
   from kint), such as someone else's reply in a thread you wrote in, until you read it
   in the panel: moving the cursor onto it there reads it, and nothing in the file does.
   The client drops its mark at once and keeps it off until the server agrees, and with
-  `notifications = false` nothing is unread. Its thread's sign shows `●` by the anchor, and in the panel the dot is beside
+  `[notifications] enabled = false` nothing is unread. Its thread's sign shows `●` by the anchor, and in the panel the dot is beside
   each unread comment. A line at the bottom says what arrived and how many comments in
   the file you haven't read, with `marj` yellow while any are, and counts down as you
   read. In the panel, `]u` and `[u` jump to the next or previous unread comment and
@@ -547,8 +602,8 @@ server to the buffers already open.
   is closed, for every buffer until you press it again; a thread you read meanwhile
   stays until you turn the filter off. A reply under a resolved comment is unread too:
   the panel shows the resolved comments around it while you read it. A reply written
-  while the file was closed is unread when the file opens; each one you read drops off
-  the file's inbox row, and the row is marked read once nothing in it is unread.
+  while the file was closed is unread when the file opens; each one you read leaves the
+  unread file, and any other delivery, when the file is next reported.
 - **Saving.** The client can save the file once the server confirms a comment, reply,
   resolve, delete or move, so a lemon hears of it at once. It is off by default, so a batch
   of comments goes out on one `:w`. `autosave_on_comment = true` in marj's config turns it on
@@ -655,23 +710,18 @@ Put your preferences for guides in `~/.lemons/skills/review-guide/overlay.md`.
 
 ## Known limits
 
-- Marking a row read in the inbox (`M` in `lma`) reads what it showed, but kint learns
-  of it only the next time the file is reported, when it reads the row back from
-  lemonaid. Until then the editor still shows those comments unread. A snoozed row isn't
-  dismissed.
 - The editor `marj editor open` starts beside a lemon is `$EDITOR`, and only nvim and
   emacs, with the client set up, show comments in it. An editor that doesn't take `+<line>` gets it
   anyway. A lemon in cmux or an OpenClaw session
   gets none, since lemonaid records no workspace to open it beside.
-- When lemonaid can't be reached, a row stays as it was, and kint shows it again the next
-  time the file is reported.
 - A watched link that is pointed at a file of another kind (`notes.md` from a Markdown
   file to a Python one) keeps being read as the old kind until the text changes:
   lemonaid keeps a plugin's answer for the same path and text.
 
-- A row learns a comment is gone only when the file is next reported. One that leaves the
-  file another way (a `git checkout` or `stash` with no editor open, an editor without the
-  server) keeps its row until then, or until the person marks it read.
+- A delivery learns a comment is gone only when a file is next reported. One that leaves
+  the file another way (a `git checkout` or `stash` with no editor open, an editor without
+  the server) stays listed until then, and a file that is deleted stays listed until any
+  file is next reported.
 
 - In Markdown, a code span that runs over several lines, one of which is exactly
   `<!-- [marj:threads]`, is read as the threads section, and `strip` removes it. Write

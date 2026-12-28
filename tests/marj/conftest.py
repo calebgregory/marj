@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import stat
 import sys
 import tempfile
@@ -97,3 +98,33 @@ def terminal_commands() -> list[list[str]]:
     """The fake's `lemon open-beside` and `go` commands, in the order they ran."""
     path = pathlib.Path(os.environ["FAKE_LEMONAID_STATE"] + ".terminal")
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+_DOCS: ty.Final = pathlib.Path(__file__).parents[2] / "docs" / "marj.md"
+
+
+def lemonaid_deliveries_from_the_docs(lemonaid: str, state_dir: str | None = None) -> str:
+    """The `[[notifications.deliveries]]` docs/marj.md gives for lemonaid's rows, as TOML, with
+    *lemonaid* for the `lemonaid` command and the unread file in *state_dir*, else in
+    `MARJ_STATE_DIR`."""
+    block = next(
+        found
+        for found in re.findall(r"```toml\n(.*?)```", _DOCS.read_text(), re.DOTALL)
+        if 'name = "lemonaid"' in found
+    )
+    in_test_state = block.replace("~/.local/state/marj", state_dir or os.environ["MARJ_STATE_DIR"])
+    with_command = in_test_state.replace('= "lemonaid ', f'= "{lemonaid} ')
+    assert "~" not in with_command and with_command.count(lemonaid) == 2
+    return with_command
+
+
+def add_lemonaid_deliveries(environ: ty.Mapping[str, str] = os.environ) -> None:
+    """Have marj's config in *environ*, a test's own, deliver to lemonaid's inbox as the docs
+    say, through its `MARJ_LEMONAID`."""
+    settings = pathlib.Path(environ["MARJ_CONFIG"])
+    assert _LAST_RESORT not in settings.parents, "give the test a config of its own first"
+    deliveries = lemonaid_deliveries_from_the_docs(
+        environ["MARJ_LEMONAID"], environ["MARJ_STATE_DIR"]
+    )
+    with settings.open("a") as appending:
+        appending.write("\n" + deliveries)

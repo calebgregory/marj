@@ -1,4 +1,8 @@
+import pathlib
+import textwrap
+
 import pytest
+from kint import delivery
 
 from marj import config
 
@@ -86,10 +90,11 @@ def test_whether_editors_save_after_a_comment_comes_from_marjs_config(
 @pytest.mark.parametrize(
     ("toml", "notifications", "warned"),
     [
-        ("notifications = false\n", False, False),
-        ("notifications = true\n", True, False),
+        ("[notifications]\nenabled = false\n", False, False),
+        ("[notifications]\nenabled = true\n", True, False),
         ("", True, False),
-        ('notifications = "no"\n', True, True),
+        ('[notifications]\nenabled = "no"\n', True, True),
+        ("notifications = false\n", True, True),
     ],
 )
 def test_whether_marj_notifies_comes_from_marjs_config(
@@ -102,7 +107,92 @@ def test_whether_marj_notifies_comes_from_marjs_config(
     loaded = config.load()
 
     assert loaded == config.Config(notifications=notifications)
-    assert ("notifications in" in capsys.readouterr().err) == warned
+    assert ("notifications" in capsys.readouterr().err) == warned
+
+
+def test_deliveries_come_from_marjs_config(tmp_path, monkeypatch, capsys) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        textwrap.dedent(
+            """
+            [[notifications.deliveries]]
+            unread_file = "~/unread.md"
+
+            [[notifications.deliveries]]
+            name = "lemonaid"
+            show = "lemonaid inbox add {channel} {summary} -n {title} --under '' --metadata {metadata}"
+            clear = "lemonaid inbox read --channel {channel}"
+
+            [[notifications.deliveries]]
+            name = "notify"
+            show = "notify-send {title}"
+            """
+        )
+    )
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    loaded = config.load()
+
+    assert loaded.deliveries == (
+        delivery.UnreadFile(pathlib.Path.home() / "unread.md"),
+        delivery.Commands(
+            "lemonaid",
+            ("lemonaid", "inbox", "add", "{channel}", "{summary}", "-n", "{title}", "--under", "",
+             "--metadata", "{metadata}"),
+            ("lemonaid", "inbox", "read", "--channel", "{channel}"),
+        ),
+        delivery.Commands("notify", ("notify-send", "{title}"), None),
+    )  # fmt: skip
+    assert capsys.readouterr().err == ""
+
+
+def test_no_deliveries_listed_means_the_default(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("[notifications]\nenabled = true\n")
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    loaded = config.load()
+
+    assert loaded.deliveries is None
+
+
+@pytest.mark.parametrize(
+    ("entry", "complaint"),
+    [
+        ('unread_file = "relative.md"', "absolute path"),
+        ('name = "x"\nshow = "echo {nope}"', "names nope"),
+        ('name = "x"', "needs unread_file, or name and show"),
+        ('unread_file = "/a.md"\nname = "x"', "needs unread_file, or name and show"),
+        ('name = "x"\nshow = 3', "needs unread_file, or name and show"),
+    ],
+)
+def test_a_delivery_that_isn_t_one_is_reported_and_left_out(
+    tmp_path, monkeypatch, capsys, entry, complaint
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        f'[[notifications.deliveries]]\n{entry}\n\n[[notifications.deliveries]]\nunread_file = "/kept.md"\n'
+    )
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    loaded = config.load()
+
+    assert loaded.deliveries == (delivery.UnreadFile(pathlib.Path("/kept.md")),)
+    assert complaint in capsys.readouterr().err
+
+
+def test_two_command_deliveries_with_one_name_keep_the_first(tmp_path, monkeypatch, capsys) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[[notifications.deliveries]]\nname = "x"\nshow = "a"\n\n'
+        '[[notifications.deliveries]]\nname = "x"\nshow = "b"\n'
+    )
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    loaded = config.load()
+
+    assert loaded.deliveries == (delivery.Commands("x", ("a",), None),)
+    assert "two named 'x'" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

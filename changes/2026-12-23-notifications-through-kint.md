@@ -2,10 +2,27 @@
 
 #### Added
 
-- **`notifications` in marj's `config.toml` turns unread comments and inbox rows off.** It is `true` by default. With `false`, nothing shows unread and no row tells you of a comment.
+- **The unread file lists every comment you haven't read, with a link to its line.** It is `~/.local/state/marj/kint/unread.md`, a heading for each file and a line for each comment, newest file first, and empty once you have read everything. A file that is deleted leaves the list, and its comments come back with it.
+- **`[[notifications.deliveries]]` in marj's `config.toml` says how you hear of new comments.** A delivery is an unread file, or commands to run when a file's unread comments change and when none is left. The list replaces the default, the unread file. `[notifications] enabled = false` turns unread comments and deliveries off ([docs/marj.md](https://github.com/calebgregory/marj/blob/main/docs/marj.md#notifications)).
+- **Replying to a comment or resolving it reads it.** A reply reads the comments above it in its branch, and a resolution reads the comments in the branch it resolves, as the file held them when you resolved it.
+- **`marj comments add`, `reply` and `resolve --self` record which lemon wrote the comment.** The comment or resolution names the lemon by its Lemon-ID (`"who": "lemonaid:<Lemon-ID>"`) beside its `author`, which stays as it was, so a program can tell whose lemon it is without going by a display name. It is never counted among your own identities. A lemon without a brief, or one that signs with `--as`, still signs with its name alone.
 
 #### Changed
 
+- **Breaking: marj no longer shows rows in lemonaid's inbox by itself.** To keep a row for each file with unread comments, add these lines to marj's config:
+
+  ```toml
+  [[notifications.deliveries]]
+  unread_file = "~/.local/state/marj/kint/unread.md"
+
+  [[notifications.deliveries]]
+  name = "lemonaid"
+  show = "lemonaid inbox add {channel} {summary} -n {title} --under '' --hide-when-read --metadata {metadata}"
+  clear = "lemonaid inbox read --channel {channel}"
+  ```
+
+- **Breaking: dismissing a row in lemonaid's inbox no longer reads its comments.** Reading them in an editor does. A dismissed row comes back when the file's unread comments change.
+- **Breaking: a file a lemon comments in with `--self` needs this marj or later.** The comment names the lemon's identity (above), and the file holds a record of it, whatever your identity order lists. marj 0.4.0 and earlier report that record as an error: they still show the threads, but they stop telling you of new replies in the file, and `strip` refuses it. Update marj for everyone who opens files your lemons comment in, and restart editors that have marj running.
 - **What you have read, and who hears of a new comment, are kept by kint, a package beside marj that marj now depends on.** If you run marj from a checkout (`uv tool install -e`), install it again, so that kint is installed too.
-- **More comments notify you.** In a thread you started or wrote in, a reply from someone else's lemon, a resolution, and a reply in a resolved thread now show unread and in your inbox row, as a person's reply did before.
-- **Every comment command that writes a file tells kint, not only a lemon's `--self`.** A comment removed from a file, by `strip` or in an editor, leaves its inbox row when the file is next reported, saved or not.
+- **More comments notify you.** In a thread you started or wrote in, a reply from someone else's lemon, a resolution, and a reply in a resolved thread now show unread and in your deliveries, as a person's reply did before.
+- **Every comment command that writes a file tells kint, not only a lemon's `--self`.** A comment removed from a file, by `strip` or in an editor, leaves your deliveries when the file is next reported, saved or not.

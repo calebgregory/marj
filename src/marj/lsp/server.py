@@ -6,8 +6,8 @@ change. Editor commands (`marj.comment`, `marj.reply`, `marj.resolve`,
 `marj.delete`, `marj.reanchor`) come back as `workspace/applyEdit`, so only the server edits the
 threads; `marj.refresh` sends the threads again, and `marj.seen` marks comments read.
 Each open document, as its comments change, and (`marj.scan`) each file the editor saw
-change on disk, is reported to kint, which says which comments are unread and keeps the
-file's inbox row (`comments.notifications`).
+change on disk, is reported to kint, which says which comments are unread and keeps its
+deliveries, such as the unread file, in line (`comments.notifications`).
 
     documents   the server and its open documents
     sync        whether a buffer and its file still agree
@@ -33,10 +33,12 @@ from . import bridge, documents, editing, positions, publish, sync
 from .documents import CommentsServer, Refused
 
 _LOG: ty.Final = logging.getLogger(__name__)
-# Changes to the inbox rows wait on lemonaid (`comments.notifications`), which can be slow or down,
-# so they run here, in order, and never hold up the editor or the socket lemons write
-# through.
-_INBOX: ty.Final = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="inbox")
+# Reports to kint wait on its deliveries (`comments.notifications`), whose commands can be slow
+# or fail, so they run here, in order, and never hold up the editor or the socket lemons
+# write through.
+_REPORTS: ty.Final = concurrent.futures.ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="reports"
+)
 THREADS: ty.Final = "marj/threads"
 COMMENT: ty.Final = "marj.comment"
 REPLY: ty.Final = "marj.reply"
@@ -52,6 +54,7 @@ _REQUEST_FAILED: ty.Final = -32803
 
 def build() -> CommentsServer:
     server = CommentsServer()
+    server.reconcile = functools.partial(_reconcile, server)
 
     @server.feature(types.INITIALIZE)
     def initialize(ls: CommentsServer, params: types.InitializeParams) -> None:
@@ -174,7 +177,8 @@ def build() -> CommentsServer:
     @server.command(RESOLVE)
     @_refusals_as_errors
     async def resolve(ls: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
-        """Arguments: `{uri, id}`."""
+        """Arguments: `{uri, id}`. Once it goes out, the person has read the branch they
+        resolved (`editing.read_resolved`)."""
         uri, comment_id = _argument(arguments, "uri", str), _argument(arguments, "id", str)
         document = documents.open_by_uri(ls, uri)
         who = identity.signing(config.load(), _path_of(document))
@@ -200,7 +204,9 @@ def build() -> CommentsServer:
                 ),
             )
 
+        snapshot = editing.resolving_snapshot(document, who.name, who.key())
         await editing.apply(ls, document, change)
+        editing.read_resolved(ls, document, snapshot, comment_id)
         return {}
 
     @server.command(DELETE)
@@ -261,18 +267,16 @@ def build() -> CommentsServer:
         document = documents.managed(ls, uri)
         if document is not None and document.path and (kind := documents.kind(document)):
             read = [i for i in ids if isinstance(i, str)]
-            doc = parse.parse(document.source, kind)
+            text = document.source
+            doc = parse.parse(text, kind)
             try:
                 notifications.mark_seen(pathlib.Path(document.path), doc, read, _mine())
             except Exception as error:  # kint we can't write must not fail the command
                 _LOG.warning("couldn't tell kint what was read: %s", error)
             # at once, not after the report: an editor keeps a comment it reported read unmarked
             # until threads no longer list it, so a resolution of it arriving meanwhile shows
-            key = documents.key(document.uri)
-            if _unread(ls, document, doc) != ls.sent_unread.get(key):
-                ls.sent_keys.pop(key, None)
-                _refresh(ls, uri)
-            _report_to_kint(ls, document, doc)
+            _send_again_if_unread_changed(ls, document)
+            _report_to_kint(ls, document, text, doc)
         return {}
 
     @server.command(SCAN)
@@ -300,9 +304,10 @@ def _refresh(ls: CommentsServer, uri: str) -> None:
         return
     sync.note(ls, document)
     key = documents.key(document.uri)
-    doc = parse.parse(document.source, kind)
+    text = document.source
+    doc = parse.parse(text, kind)
     _repair_shared_ids(ls, document, kind, doc)
-    _check_arrivals(ls, document, doc)
+    _check_arrivals(ls, document, text, doc)
     codec = documents.codec(ls, document.source)
     ls.text_document_publish_diagnostics(
         types.PublishDiagnosticsParams(
@@ -423,14 +428,14 @@ _Result = ty.TypeVar("_Result")
 def _in_background(
     change: abc.Callable[..., _Result], *args: ty.Any
 ) -> concurrent.futures.Future[_Result]:
-    """Run an inbox change on `_INBOX`; a failure is logged, and the row stays pending for the
-    next change to show."""
+    """Run a report to kint on `_REPORTS`; a failure is logged, and kint brings its deliveries
+    in line at the next report."""
 
     def logged(done: concurrent.futures.Future[_Result]) -> None:
         if (error := done.exception()) is not None:
-            _LOG.warning("couldn't update the inbox rows: %s", error, exc_info=error)
+            _LOG.warning("couldn't report to kint: %s", error, exc_info=error)
 
-    running = _INBOX.submit(change, *args)
+    running = _REPORTS.submit(change, *args)
     running.add_done_callback(logged)
     return running
 
@@ -453,11 +458,11 @@ def _check_disk(path: pathlib.Path, kind: model.FileKind, mine: identity.Mine) -
     except (OSError, UnicodeDecodeError) as error:
         _LOG.warning("couldn't check %s for new comments: %s", path, error)
         return
-    notifications.observe(path, parse.parse(text, kind), mine)
+    notifications.observe(path, text, parse.parse(text, kind), mine)
 
 
 def _check_arrivals(
-    ls: CommentsServer, document: documents.TextDocument, doc: model.Document
+    ls: CommentsServer, document: documents.TextDocument, text: str, doc: model.Document
 ) -> None:
     """Report an open document to kint when the comments or resolutions it holds change. A document whose
     threads can't be read whole isn't reported, nor taken as reported, so the same comments
@@ -476,31 +481,32 @@ def _check_arrivals(
     if not document.path or ls.observed_keys.get(key) == keys:
         return
     ls.observed_keys[key] = keys
-    _report_to_kint(ls, document, doc)
+    _report_to_kint(ls, document, text, doc)
 
 
 def _report_to_kint(
-    ls: CommentsServer, document: documents.TextDocument, doc: model.Document
+    ls: CommentsServer, document: documents.TextDocument, text: str, doc: model.Document
 ) -> None:
-    """Report *doc*, the document's text, to kint (`notifications.observe`) in the background,
-    and send its threads again if the unread comments kint answers differ from what they last
-    carried, as after a row the reader dismissed in the inbox. Reports wait their turn behind
-    inbox updates, which can be slow, and a later report replaces one of the same document
-    still waiting: each counts from the whole text, so only the newest matters."""
+    """Report *doc*, parsed from *text*, the document's, to kint (`notifications.observe`) in
+    the background, and send its threads again if the unread comments kint answers differ
+    from what they last carried, as after a reply the reader wrote reads the comment above
+    it. Reports wait their turn behind deliveries, which can be slow, and a later report
+    replaces one of the same document still waiting: each counts from the whole text, so
+    only the newest matters."""
     if not document.path:
         return
     loop = asyncio.get_running_loop()
     uri, key = document.uri, documents.key(document.uri)
     with ls.reports_lock:
         already_waiting = key in ls.waiting_reports
-        ls.waiting_reports[key] = (pathlib.Path(document.path), doc)
+        ls.waiting_reports[key] = (pathlib.Path(document.path), text, doc)
     if already_waiting:
         return
 
     def report_the_newest() -> notifications.Unread | None:
         with ls.reports_lock:
-            path, newest = ls.waiting_reports.pop(key)
-        return notifications.observe(path, newest, _mine())
+            path, newest_text, newest = ls.waiting_reports.pop(key)
+        return notifications.observe(path, newest_text, newest, _mine())
 
     def resend(unread: notifications.Unread | None) -> None:  # on the server's loop
         if unread is None:  # a text that couldn't be read whole says nothing new
@@ -514,6 +520,26 @@ def _report_to_kint(
             loop.call_soon_threadsafe(resend, done.result())
 
     _in_background(report_the_newest).add_done_callback(answered)
+
+
+def _reconcile(ls: CommentsServer, document: documents.TextDocument) -> None:
+    """Send *document*'s threads again if what is unread changed, and report it to kint, as
+    after something read its comments outside an edit to them."""
+    if (kind := documents.kind(document)) is None:
+        return
+    _send_again_if_unread_changed(ls, document)
+    text = document.source
+    _report_to_kint(ls, document, text, parse.parse(text, kind))
+
+
+def _send_again_if_unread_changed(ls: CommentsServer, document: documents.TextDocument) -> None:
+    """Send the threads again if what kint has unread differs from what they last carried."""
+    if (kind := documents.kind(document)) is None:
+        return
+    key = documents.key(document.uri)
+    if _unread(ls, document, parse.parse(document.source, kind)) != ls.sent_unread.get(key):
+        ls.sent_keys.pop(key, None)
+        _refresh(ls, document.uri)
 
 
 def _unread(

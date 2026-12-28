@@ -5,7 +5,16 @@ reply_to = "branch"        # which comment a reply in an editor's thread panel a
                            # the latest in the cursor's branch, or "cursor", the one under it
 autosave_on_comment = false  # whether an editor saves the file after each comment, reply,
                              # resolve, delete or move
-notifications = true  # whether marj shows unread comments and tells you of new ones (kint)
+[notifications]
+enabled = true  # whether marj shows unread comments and tells you of new ones (kint)
+
+[[notifications.deliveries]]   # how kint tells you; the list replaces the default, which is
+unread_file = "~/.local/state/marj/kint/unread.md"   # this file (under MARJ_STATE_DIR)
+
+[[notifications.deliveries]]   # commands run with no shell; see docs/marj.md
+name = "lemonaid"
+show = "lemonaid inbox add {channel} {summary} -n {title} --under '' --hide-when-read --metadata {metadata}"
+clear = "lemonaid inbox read --channel {channel}"
 
 [identity]
 prefer = ["config", "system"]  # the order marj picks who signs your comments from (see
@@ -23,6 +32,8 @@ import sys
 import tomllib
 import typing as ty
 
+from kint import delivery
+
 ReplyTo = ty.Literal["branch", "cursor"]
 
 
@@ -39,7 +50,9 @@ class Config:
     author: str | None = None
     reply_to: ReplyTo = "branch"  # the default for every client; an editor's own setting wins
     autosave_on_comment: bool = False  # likewise
-    notifications: bool = True
+    notifications: bool = True  # `[notifications] enabled`
+    # `[[notifications.deliveries]]`; None for the default, an unread file in marj's state
+    deliveries: tuple[delivery.Delivery, ...] | None = None
     identity_prefer: tuple[str, ...] = ("config", "system")
     identity_roots: tuple[IdentityRoot, ...] = ()
 
@@ -87,10 +100,7 @@ def load() -> Config:
     if not isinstance(autosave_on_comment, bool):
         print(f"Warning: autosave_on_comment in {_path()} must be true or false", file=sys.stderr)
         autosave_on_comment = False
-    notifications = data.get("notifications", True)
-    if not isinstance(notifications, bool):
-        print(f"Warning: notifications in {_path()} must be true or false", file=sys.stderr)
-        notifications = True
+    notifications, deliveries = _notifications(data.get("notifications", {}))
     identity_prefer = _identity_prefer(data.get("identity"))
     identity_roots = _identity_roots(data.get("identity"))
     return Config(
@@ -98,9 +108,69 @@ def load() -> Config:
         reply_to=reply_to,
         autosave_on_comment=autosave_on_comment,
         notifications=notifications,
+        deliveries=deliveries,
         identity_prefer=identity_prefer,
         identity_roots=identity_roots,
     )
+
+
+def _notifications(table: object) -> tuple[bool, tuple[delivery.Delivery, ...] | None]:
+    """`[notifications]`: `enabled`, and `[[notifications.deliveries]]`, each `{unread_file}`
+    or `{name, show, clear?}`. A delivery that isn't one is reported and left out on its own."""
+    if not isinstance(table, dict):
+        print(
+            f"Warning: notifications in {_path()} must be a table, [notifications]", file=sys.stderr
+        )
+        return True, None
+    enabled = table.get("enabled", True)
+    if not isinstance(enabled, bool):
+        print(
+            f"Warning: [notifications] enabled in {_path()} must be true or false", file=sys.stderr
+        )
+        enabled = True
+    if "deliveries" not in table:
+        return enabled, None
+    entries = table["deliveries"]
+    if not isinstance(entries, list):
+        print(
+            f"Warning: [[notifications.deliveries]] in {_path()} must be a list of tables",
+            file=sys.stderr,
+        )
+        return enabled, None
+    found: list[delivery.Delivery] = []
+    for entry in entries:
+        try:
+            each = _delivery(entry)
+        except ValueError as error:
+            print(
+                f"Warning: a [[notifications.deliveries]] entry in {_path()}: {error}",
+                file=sys.stderr,
+            )
+            continue
+        if isinstance(each, delivery.Commands) and any(
+            isinstance(f, delivery.Commands) and f.name == each.name for f in found
+        ):
+            print(
+                f"Warning: [[notifications.deliveries]] in {_path()} has two named {each.name!r}",
+                file=sys.stderr,
+            )
+            continue
+        found.append(each)
+    return enabled, tuple(found)
+
+
+def _delivery(entry: object) -> delivery.Delivery:
+    if not isinstance(entry, dict):
+        raise ValueError("it must be a table")
+    if set(entry) == {"unread_file"} and isinstance(entry["unread_file"], str):
+        path = pathlib.Path(entry["unread_file"]).expanduser()
+        if not path.is_absolute():
+            raise ValueError(f"unread_file {entry['unread_file']!r} must be an absolute path")
+        return delivery.UnreadFile(path)
+    commands_given = {"name", "show"} <= set(entry) <= {"name", "show", "clear"}
+    if not commands_given or not all(isinstance(v, str) for v in entry.values()):
+        raise ValueError("it needs unread_file, or name and show (and clear), each a string")
+    return delivery.from_templates(entry["name"], entry["show"], entry.get("clear"))
 
 
 def _identity_prefer(table: object) -> tuple[str, ...]:

@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import logging
+import pathlib
 import time
 import typing as ty
 from collections import abc
@@ -9,9 +11,12 @@ from collections import abc
 from lsprotocol import types
 from pygls.workspace import TextDocument
 
-from ..comments import model, operations, parse
+from .. import config, identity
+from ..comments import model, notifications, operations, parse
 from . import documents, positions, registry, sync
 from .documents import CommentsServer, Refused
+
+_LOG: ty.Final = logging.getLogger(__name__)
 
 _ATTEMPTS: ty.Final = 3
 # How long we wait for the editor's change notification after it applies our edit. nvim
@@ -117,6 +122,43 @@ def operation_change(
         )
 
     return change
+
+
+def resolving_snapshot(
+    document: TextDocument, author: str, who: model.IdentityKey | None
+) -> model.Document | None:
+    """*document* as it is before a resolution signed *author* (and *who*) goes out, when the
+    resolver is the reader, for `read_resolved` once it has: the text they resolved in, and
+    not one a retry ran against, which may hold a reply that arrived since. None when there
+    is nothing to read."""
+    kind = documents.kind(document)
+    if not document.path or kind is None:
+        return None
+    if not notifications.is_the_readers(author, who, identity.mine(config.load())):
+        return None
+    return parse.parse(document.source, kind)
+
+
+def read_resolved(
+    ls: CommentsServer,
+    document: TextDocument,
+    snapshot: model.Document | None,
+    comment_id: str,
+) -> None:
+    """The resolution of *comment_id* went out: the reader read its branch as *snapshot*
+    held it (`notifications.read_branch`). The report of the resolved text may have run
+    already, so the document's threads and its report to kint go again
+    (`CommentsServer.reconcile`)."""
+    if snapshot is None or not document.path:
+        return
+    try:
+        mine = identity.mine(config.load())
+        notifications.read_branch(pathlib.Path(document.path), snapshot, comment_id, mine)
+    except Exception as error:  # kint we can't write must not fail the resolution
+        _LOG.warning("couldn't tell kint what the resolution read: %s", error)
+        return
+    if documents.managed(ls, document.uri) is document:
+        ls.reconcile(document)
 
 
 def has_comment(kind: model.FileKind, comment_id: str) -> abc.Callable[[str], bool]:

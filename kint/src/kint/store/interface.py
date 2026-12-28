@@ -12,7 +12,7 @@ StoreState = ty.TypeVar("StoreState", contravariant=True)
 
 
 class Untold(ty.NamedTuple):
-    document: str
+    document_key: str
     kind: str
     key: str
     reasons: tuple[Reason, ...]
@@ -24,13 +24,15 @@ class Store(ty.Protocol[StoreState]):
     def get_document_key(self, state: StoreState, path: str | os.PathLike[str]) -> str: ...
 
     def list_unread(
-        self, state: StoreState, document: str, messages: abc.Sequence[Message], reader: Reader
+        self, state: StoreState, document_key: str, messages: abc.Sequence[Message], reader: Reader
     ) -> list[str]: ...
 
     def mark_as_read(
-        self, state: StoreState, document: str, keys: abc.Iterable[str], reader: Reader
+        self, state: StoreState, document_key: str, keys: abc.Iterable[str], reader: Reader
     ) -> None: ...
 
     def list_untold(self, state: StoreState) -> list[Untold]: ...
 
-    def mark_as_told(self, state: StoreState, document: str, keys: abc.Iterable[str]) -> None: ...
+    def mark_as_told(
+        self, state: StoreState, document_key: str, keys: abc.Iterable[str]
+    ) -> None: ...

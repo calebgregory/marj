@@ -92,10 +92,6 @@ def main() -> int:
         _save(rows)
         print(f"Added notification {row_id}")
         return 0
-    if args[:2] == ["inbox", "get"]:
-        found = [r for r in _rows().values() if str(r["id"]) == args[2]]
-        print(json.dumps(found[0] if found else None))
-        return 0
     if args[:3] == ["inbox", "read", "--channel"]:
         rows = _rows()
         if args[3] not in rows:

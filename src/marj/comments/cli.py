@@ -200,17 +200,24 @@ def _reply(a: argparse.Namespace) -> int:
     return 0
 
 
-def _report_to_kint(target: pathlib.Path) -> "_Replaced":
+def _report_to_kint(target: pathlib.Path, *, resolving: str | None = None) -> "_Replaced":
     """Report the text a write left in *target* to kint (`notifications.observe`), while we
     hold the file's lock, so a strip can't change the file between the write and the report.
     Outside the vault nothing else watches the file for the reader, so this is how they
     hear of a lemon's reply. A write sent to an editor's buffer is reported by the editor's
-    server instead."""
+    server instead. *resolving* is a comment the reader resolves, whose branch they read as
+    the text held it before (`notifications.read_branch`); a resolution sent to an editor's
+    buffer reads it there (`lsp.editing.read_resolved`)."""
 
-    def report(_before: str, after: str, _result: object) -> None:
+    def report(before: str, after: str, _result: object) -> None:
         try:
+            mine = identity.mine(config.load())
             doc = parse.parse(after, _kind(target))
-            notifications.observe(target, doc, identity.mine(config.load()))
+            if resolving is not None:
+                notifications.read_branch(
+                    target, parse.parse(before, _kind(target)), resolving, mine
+                )
+            notifications.observe(target, after, doc, mine)
         except (OSError, ValueError, sqlite3.Error) as error:
             # the comment is written, so the command succeeds: failing here would have a
             # lemon that retries write it twice
@@ -233,14 +240,19 @@ def _resolve(a: argparse.Namespace) -> int:
         a.target,
         operations.Resolve(a.id, a.author),
         who=a.who,
-        replaced=_report_to_kint(a.target),
+        replaced=_report_to_kint(
+            a.target,
+            resolving=a.id
+            if notifications.is_the_readers(a.author, a.who, identity.mine(config.load()))
+            else None,
+        ),
     )
     return 0
 
 
 def _strip(a: argparse.Namespace) -> int:
     """The comments the strip took out of the file can't be read any more: reporting what
-    the file holds now leaves them out of its inbox row."""
+    the file holds now leaves them out of kint's deliveries."""
     _carry_out(a.target, operations.Strip(), replaced=_report_to_kint(a.target))
     return 0
 

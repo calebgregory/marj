@@ -29,7 +29,9 @@ marj reads `~/.config/marj/config.toml` (`MARJ_CONFIG` names another file):
 author = "Caleb Gregory"   # what your own comments are signed with; else your login name
 reply_to = "branch"        # what a reply in an editor's thread panel answers (the default)
 autosave_on_comment = false  # whether an editor saves the file after each comment (the default)
-notifications = true       # whether comments show unread and new ones tell you (the default)
+
+[notifications]
+enabled = true             # whether comments show unread and new ones tell you (the default)
 
 [identity]
 prefer = ["config", "system"]  # who signs your comments, first known wins (the default)
@@ -43,7 +45,7 @@ prefer = ["relay", "config", "system"]
 
 `reply_to = "branch"` answers the latest comment in the cursor's branch, so a back-and-forth stays one conversation, asking which when several branches are open below the cursor, and `"cursor"` answers the comment under the cursor. Each editor has a second key for the other one, and a setting of its own that wins over this one.
 
-`notifications = true` keeps track, with [kint](kint/README.md), of the comments you haven't read: in a thread you started or wrote in, anyone else's comment or resolution shows unread in your editor, and lemonaid's inbox shows a row for each file that has any, including a lemon's reply in a file you don't have open. With `false`, nothing shows unread and no row tells you of a comment.
+`[notifications] enabled = true` keeps track, with [kint](kint/README.md), of the comments you haven't read: in a thread you started or wrote in, anyone else's comment or resolution shows unread in your editor, and `~/.local/state/marj/kint/unread.md` lists every one with a link to its line, including a lemon's reply in a file you don't have open. Replying to a comment or resolving it reads it too. `[[notifications.deliveries]]` replaces that file with your own list of deliveries, such as commands that show a row for each file in lemonaid's inbox ([docs/marj.md](docs/marj.md#notifications) has the lines). With `false`, nothing shows unread and nothing tells you of a comment.
 
 `autosave_on_comment = true` has your editor save the file once a comment, reply, resolve, delete or move is confirmed, so a lemon hears of it at once. With `false`, a batch of comments goes out when you save. Each editor has a key that turns this on and off until you quit the editor, and a setting of its own that wins over this one.
 

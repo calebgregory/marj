@@ -29,10 +29,10 @@ from .interface import Untold
 
 _SCHEMA: ty.Final = (
     "CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS messages (document TEXT NOT NULL, kind TEXT NOT NULL,"
+    "CREATE TABLE IF NOT EXISTS messages (document_key TEXT NOT NULL, kind TEXT NOT NULL,"
     " key TEXT NOT NULL, author_identity TEXT, author_name TEXT NOT NULL,"
     " unread INTEGER NOT NULL, told INTEGER NOT NULL, reasons TEXT NOT NULL,"
-    " PRIMARY KEY (document, key))",
+    " PRIMARY KEY (document_key, key))",
     # finds a message's copies under other documents, for a document the store doesn't know
     "CREATE INDEX IF NOT EXISTS messages_by_key ON messages (key)",
 )
@@ -154,9 +154,9 @@ def get_document_key(state: LocalStore, path: str | os.PathLike[str]) -> str:
 
 
 def list_unread(
-    state: LocalStore, document: str, messages: abc.Sequence[Message], reader: Reader
+    state: LocalStore, document_key: str, messages: abc.Sequence[Message], reader: Reader
 ) -> list[str]:
-    """Record each of *messages*, all that *document* holds, that the store hasn't seen, and
+    """Record each of *messages*, all that *document_key* holds, that the store hasn't seen, and
     answer the keys of those the reader hasn't read, in their order. Whether a message
     concerns the reader is decided once, from the messages given when it is first recorded,
     so a caller that leaves out the rest of its thread decides it wrongly for good. One
@@ -169,7 +169,7 @@ def list_unread(
     ) -> _Record:
         if (
             not document_is_known
-            and (copied := _copied_record(conn, document, message)) is not None
+            and (copied := _copied_record(conn, document_key, message)) is not None
         ):
             return copied
         at = written_at(message)
@@ -184,27 +184,29 @@ def list_unread(
         return _Record(unread=bool(reasons), told=not reasons, reasons=tuple(reasons))
 
     with _writing(state.db_path) as conn:
-        recorded = _recorded(conn, document)
+        recorded = _recorded(conn, document_key)
         document_is_known = bool(recorded)
         for message in messages:
             if message["key"] not in recorded:
-                _insert(conn, document, message, first_record(conn, message, document_is_known))
+                _insert(conn, document_key, message, first_record(conn, message, document_is_known))
                 recorded.add(message["key"])
         unread = {
             key
             for (key,) in conn.execute(
-                "SELECT key FROM messages WHERE document = ? AND unread = 1", (document,)
+                "SELECT key FROM messages WHERE document_key = ? AND unread = 1", (document_key,)
             )
         }
     return [m["key"] for m in messages if m["key"] in unread]
 
 
-def mark_as_read(state: LocalStore, document: str, keys: abc.Iterable[str], reader: Reader) -> None:
+def mark_as_read(
+    state: LocalStore, document_key: str, keys: abc.Iterable[str], reader: Reader
+) -> None:
     """Mark *keys* read. A key the store hasn't recorded is skipped."""
     with _writing(state.db_path) as conn:
         conn.executemany(
-            "UPDATE messages SET unread = 0 WHERE document = ? AND key = ?",
-            [(document, key) for key in set(keys)],
+            "UPDATE messages SET unread = 0 WHERE document_key = ? AND key = ?",
+            [(document_key, key) for key in set(keys)],
         )
 
 
@@ -215,45 +217,51 @@ def list_untold(state: LocalStore) -> list[Untold]:
     conn = _connect(state.db_path)
     try:
         rows = conn.execute(
-            "SELECT document, kind, key, reasons FROM messages WHERE unread = 1 AND told = 0"
+            "SELECT document_key, kind, key, reasons FROM messages WHERE unread = 1 AND told = 0"
         ).fetchall()
     finally:
         conn.close()
-    return [Untold(document, kind, key, _reasons(reasons)) for document, kind, key, reasons in rows]
+    return [
+        Untold(document_key, kind, key, _reasons(reasons))
+        for document_key, kind, key, reasons in rows
+    ]
 
 
-def mark_as_told(state: LocalStore, document: str, keys: abc.Iterable[str]) -> None:
+def mark_as_told(state: LocalStore, document_key: str, keys: abc.Iterable[str]) -> None:
     with _writing(state.db_path) as conn:
         conn.executemany(
-            "UPDATE messages SET told = 1 WHERE document = ? AND key = ?",
-            [(document, key) for key in set(keys)],
+            "UPDATE messages SET told = 1 WHERE document_key = ? AND key = ?",
+            [(document_key, key) for key in set(keys)],
         )
 
 
-def import_unread(state: LocalStore, document: str, messages: abc.Iterable[Message]) -> None:
+def import_unread(state: LocalStore, document_key: str, messages: abc.Iterable[Message]) -> None:
     """Record *messages* as unread and already told, as they were in a store kint replaces. A
     message the store has recorded already keeps its record."""
     with _writing(state.db_path) as conn:
         for message in messages:
-            _insert(conn, document, message, _Record(unread=True, told=True, reasons=()))
+            _insert(conn, document_key, message, _Record(unread=True, told=True, reasons=()))
 
 
-def _recorded(conn: sqlite3.Connection, document: str) -> set[str]:
+def _recorded(conn: sqlite3.Connection, document_key: str) -> set[str]:
     return {
-        key for (key,) in conn.execute("SELECT key FROM messages WHERE document = ?", (document,))
+        key
+        for (key,) in conn.execute(
+            "SELECT key FROM messages WHERE document_key = ?", (document_key,)
+        )
     }
 
 
-def _copied_record(conn: sqlite3.Connection, document: str, message: Message) -> _Record | None:
+def _copied_record(conn: sqlite3.Connection, document_key: str, message: Message) -> _Record | None:
     """The state of the same message recorded under other documents: the same key, and the
     same author, by identity when both name one, since a renamed person is still themselves,
     and by name otherwise. Read if any copy was read, and told if any copy was told."""
     identity = message["author"].get("identity")
     rows = conn.execute(
-        "SELECT unread, told, reasons FROM messages WHERE key = ? AND document != ?"
+        "SELECT unread, told, reasons FROM messages WHERE key = ? AND document_key != ?"
         " AND CASE WHEN author_identity IS NOT NULL AND ? IS NOT NULL"
         " THEN author_identity = ? ELSE author_name = ? END",
-        (message["key"], document, identity, identity, message["author"]["name"]),
+        (message["key"], document_key, identity, identity, message["author"]["name"]),
     ).fetchall()
     if not rows:
         return None
@@ -264,11 +272,11 @@ def _copied_record(conn: sqlite3.Connection, document: str, message: Message) ->
     )
 
 
-def _insert(conn: sqlite3.Connection, document: str, message: Message, record: _Record) -> None:
+def _insert(conn: sqlite3.Connection, document_key: str, message: Message, record: _Record) -> None:
     conn.execute(
         "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
         (
-            document,
+            document_key,
             message["kind"],
             message["key"],
             message["author"].get("identity"),

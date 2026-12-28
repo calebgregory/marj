@@ -1,6 +1,6 @@
 # kint
 
-kint keeps notification state for messages in documents: whether a reader has read each message, and whether anyone has told them of it yet. It decides which messages concern a reader, such as a reply in a thread they wrote in, and keeps that state in a store: a SQLite database on this machine for now.
+kint (pronounced _KEE-yint_) keeps notification state for messages in documents: whether a reader has read each message, and whether anyone has told them of it yet. It decides which messages concern a reader, such as a reply in a thread they wrote in, and keeps that state in a store: a SQLite database on this machine for now.
 
 kint works only from what it is given. A parser turns a document's comments into messages and passes them in, and kint never reads the files. It answers only for the current reader. [marj](https://github.com/calebgregory/marj) is its first caller, for review comments kept in the files they are about.
 
@@ -36,13 +36,22 @@ The calls make up the `kint.Store` protocol, which a store implements as a modul
 
 | Call | When | What kint does |
 |---|---|---|
-| `get_document_key(store, path) -> document` | before any other call for a file | names the document with an opaque string |
-| `list_unread(store, document, messages, reader) -> keys` | when it shows the document's messages | records each message it hasn't seen, and answers which are unread |
-| `mark_as_read(store, document, keys, reader)` | when the reader has read messages | marks them read |
+| `get_document_key(store, path) -> document_key` | before any other call for a file | names the document with an opaque string |
+| `list_unread(store, document_key, messages, reader) -> keys` | when it shows the document's messages | records each message it hasn't seen, and answers which are unread |
+| `mark_as_read(store, document_key, keys, reader)` | when the reader has read messages | marks them read |
 
 `messages` is every message the document holds, not only the ones that changed. Whether a message concerns the reader depends on the others in its thread, and the store decides it once, when it first records the message: a reply passed without the reader's earlier comment in its thread is recorded as not concerning them, for good.
 
-A host, which tells the reader of new messages, calls `list_unread` for the document that changed, then `list_untold(store)`, tells the reader of each message it answers, and calls `mark_as_told(store, document, keys)` after. A host that stops between the two tells the reader twice rather than never.
+A host, which tells the reader of new messages, calls `list_unread` for the document that changed, then `list_untold(store)`, tells the reader of each message it answers, and calls `mark_as_told(store, document_key, keys)` after. A host that stops between the two tells the reader twice rather than never.
+
+## Deliveries
+
+`kint.delivery` is a host. `open_deliveries(state_dir, configs)` takes the deliveries the caller configures, and `observe(store, state, deliveries, document_key=..., path=..., messages=..., places=..., reader=...)` records a document's messages and brings every delivery in line with what is unread, in every document it has observed. `places` gives, for each key, the line the message's thread starts on and, for a resolution, the key of what it resolves, since a message says nothing about places in a file.
+
+- **`UnreadFile(path)`** is a Markdown file with a heading for each document and a link to the line of each unread message, newest document first, rewritten in one step and empty when nothing is unread. A message's text is cut to one line and escaped, so it can't become a link, a heading or markup.
+- **`from_templates(name, show, clear)`** is commands. kint splits each template into words, fills in the values (`{channel}`, `{summary}`, `{title}`, `{metadata}`, `{path}`, `{document_key}`, `{count}`) word by word, and runs it with no shell, with the document's unread messages as JSON on stdin. The program, the first word, can't be a value. `show` runs when a document's unread messages differ from what it last showed, and `clear` once none is left. A document's messages are marked told once every delivery has shown them. A command that fails or runs past its time is stopped, logged and run again at the next `observe`.
+
+A document whose file is gone leaves every delivery, but its messages stay unread, so they come back with the file. kint never asks a delivery what the reader dismissed. Deliveries change one caller at a time, under a lock the commands inherit; `list_unread` never waits on it.
 
 ## What the store guarantees
 

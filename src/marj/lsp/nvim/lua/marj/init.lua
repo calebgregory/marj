@@ -25,7 +25,7 @@
 -- one :w; `autosave` sets which it starts as).
 --
 -- A lemon's reply that arrives while you work is announced and marked unread until you
--- read it in the panel; once nothing in the file is unread, its inbox row is marked read.
+-- read it in the panel, which takes it off kint's deliveries, such as the unread file.
 -- <leader>cu shows only threads with unread comments in the panel; ]u and [u jump to the
 -- next or previous unread comment in the panel, or thread with one in the file.
 
@@ -228,8 +228,7 @@ local function save_if_auto(buf)
   end
 end
 
--- You've read `comment` in the panel: the inbox row drops it, marking itself read once it
--- lists none you haven't seen.
+-- You've read `comment` in the panel: kint's deliveries drop it.
 local function seen(buf, comment)
   local cleared = state.mark_seen(buf, comment)
   if #cleared > 0 then

@@ -987,25 +987,24 @@ Asked which of several, it takes the first."
       (marj-test--visit path)
       (should (marj-test--wait 10 (lambda () (= (marj-unread-count) 1))))
       (should (marj-test--said "while you were away"))
-      (should (marj-test--inbox-row-for path))
+      (should (marj-test--unread-file-lists path))
       (marj-test--goto-line 3)
       (marj-test--keys "C-c ; t")
       (should (= (with-current-buffer (find-buffer-visiting path) (marj-unread-count)) 0))
-      ;; the server marks the file's inbox row read
-      (should (marj-test--wait 10 (lambda () (not (marj-test--inbox-row-for path)))))
+      ;; the server's report takes it out of the unread file
+      (should (marj-test--wait 10 (lambda () (not (marj-test--unread-file-lists path)))))
       ;; the count's update stays out of *Messages*; the arrival went in
       (with-current-buffer (messages-buffer)
         (should (string-search "replied: while you were away" (buffer-string)))
         (should-not (string-search "nothing unread in closed.md" (buffer-string)))))))
 
-(defun marj-test--inbox-row-for (path)
-  "The fake inbox's row for PATH's replies, if it has one."
-  (let ((rows (with-temp-buffer
-                (call-process (getenv "MARJ_LEMONAID") nil t nil "inbox" "list" "--json")
-                (goto-char (point-min))
-                (ignore-errors (json-parse-buffer :object-type 'plist)))))
-    (cl-find-if (lambda (row) (string-suffix-p (concat "|" (file-truename path)) (plist-get row :channel)))
-                rows)))
+(defun marj-test--unread-file-lists (path)
+  "Whether kint's unread file links to a line of PATH."
+  (let ((listed (expand-file-name "kint/unread.md" (getenv "MARJ_STATE_DIR"))))
+    (and (file-exists-p listed)
+         (with-temp-buffer
+           (insert-file-contents listed)
+           (string-search (concat "](<" (file-truename path) ":") (buffer-string))))))
 
 (ert-deftest marj-test-unread-jumps-filter-and-dots ()
   (marj-test--with-work
@@ -1109,7 +1108,7 @@ Asked which of several, it takes the first."
       (should (marj-test--wait 10 (lambda () (marj-comment-resolved (marj-thread-root (car marj--threads))))))
       (save-buffer)
       (kill-buffer buffer)
-      ;; a lemon's reply (--self), listed by the file's inbox row while it was closed
+      ;; a lemon's reply (--self), listed in the unread file while it was closed
       (let ((late (cdr (marj-test--marj "comments" "reply" path "--re" root "--self" "a late answer"))))
         (setq buffer (marj-test--visit path))
         (should (marj-test--wait 10 (lambda () (marj-comment-unread-p late buffer))))
@@ -1430,7 +1429,7 @@ it, with UNREAD the ids the server lists.  The comments announced as new."
     (should-not (marj-comment-unread-p "r1"))   ; notifications off: a lemon's reply isn't
     (should (equal (mapcar #'marj-comment-id (marj-test--server-lists '("r1"))) '("r1")))
     (should (marj-comment-unread-p "r1"))
-    (marj-test--server-lists nil)                       ; a row dismissed in the inbox
+    (marj-test--server-lists nil)                       ; read elsewhere
     (should-not (marj-comment-unread-p "r1"))))
 
 (ert-deftest marj-test-a-comment-you-just-read-stays-read-until-the-server-agrees ()

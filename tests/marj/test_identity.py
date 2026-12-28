@@ -99,7 +99,7 @@ def test_a_stored_relay_login_makes_a_colleague_s_reply_in_my_thread_unread(tmp_
     )
 
     result = notifications.observe(
-        tmp_path / "note.py", parse.parse(note, "python"), identity.mine(settings)
+        tmp_path / "note.py", note, parse.parse(note, "python"), identity.mine(settings)
     )
 
     assert result.comment_ids == ["Ans"]

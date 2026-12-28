@@ -52,14 +52,17 @@ class CommentsServer(LanguageServer):
         # The messages (by key) each document held when we last reported it to kint
         # (`comments.notifications.observe`), so a keystroke doesn't report it again.
         self.observed_keys: dict[str, frozenset[str]] = {}
-        # The text of each document waiting to be reported to kint, the newest only, and the
-        # lock around them, since the reports run on the inbox's thread
+        # The text of each document waiting to be reported to kint, the newest only, parsed,
+        # and the lock around them, since the reports run on the deliveries' thread
         # (`server._report_to_kint`).
-        self.waiting_reports: dict[str, tuple[Path, model.Document]] = {}
+        self.waiting_reports: dict[str, tuple[Path, str, model.Document]] = {}
         self.reports_lock = threading.Lock()
         # What each document's last `marj/threads` carried as unread, so an answer from kint
         # that differs sends them again.
         self.sent_unread: dict[str, notifications.Unread] = {}
+        # Send a document's threads again if what is unread changed, and report it to kint
+        # (`server._reconcile`, which sets it).
+        self.reconcile: ty.Callable[[TextDocument], None] = lambda _document: None
 
     def forget(self, uri: str) -> None:
         """Drop what we remember about a document the editor opened afresh or closed."""

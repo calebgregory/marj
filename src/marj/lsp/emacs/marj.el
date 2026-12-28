@@ -285,7 +285,7 @@ lemon asked for focus."
 ;;; Reading
 
 (defun marj--seen (buffer comment)
-  "You read COMMENT of BUFFER in the panel: its inbox row drops it."
+  "You read COMMENT of BUFFER in the panel: kint's deliveries drop it."
   (let ((cleared (marj-mark-seen buffer comment)))
     (when cleared
       (when (eq (marj-panel-source) buffer) (marj-panel-draw))

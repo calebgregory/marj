@@ -1,27 +1,36 @@
 """marj's link to kint, which keeps what the reader has read and tells them of new comments.
-Each document marj reports is recorded through kint, and kint keeps its inbox row in line
-with what is unread in the text marj gives. marj asks kint which comments are unread and
-tells it which ones the reader has seen; kint never reads the files.
+Each document marj reports is recorded through kint, and kint keeps its deliveries (the
+unread file, and any commands in `[[notifications.deliveries]]`) in line with what is
+unread in the text marj gives, with the line each comment's thread starts on. marj asks
+kint which comments are unread and tells it which ones the reader has read; kint never
+reads the files.
+
+The reader has read a comment when they see it in an editor's comments panel, reply below
+it, or resolve it. A reply reads the comments above it in its branch, whenever marj next
+reads the file. A resolution reads the comments in its branch that the text held when the
+reader resolved it (`read_branch`), at that moment, since a reply that arrives later was
+never seen.
 
 A resolution is a message of its own in kint. Editors report only comment ids as seen, so
 an unread resolution shows as its comment's id, and seeing that id reads both.
 
-kint keeps its state under marj's (`MARJ_STATE_DIR`, else `~/.local/state/marj`), in `kint/`.
-With `notifications = false` in marj's config, nothing is unread and no one is told.
+kint keeps its state under marj's (`MARJ_STATE_DIR`, else `~/.local/state/marj`), in `kint/`,
+and the default unread file is there too, `kint/unread.md`. With `[notifications] enabled =
+false` in marj's config, nothing is unread and no one is told.
 """
 
 import datetime as dt
 import os
 import pathlib
 import typing as ty
-from collections import abc
+from collections import abc, defaultdict
 
 import kint
-from kint.inbox import delivery
+from kint import delivery
 from kint.store import local
 
-from .. import config, host, identity
-from . import messages, model
+from .. import config, identity
+from . import listing, messages, model, threads
 
 _EARLIEST: ty.Final = dt.datetime.min.replace(tzinfo=dt.UTC)
 
@@ -50,25 +59,32 @@ def reader(mine: identity.Mine) -> kint.Reader:
     )
 
 
-def observe(path: pathlib.Path, doc: model.Document, mine: identity.Mine) -> Unread | None:
-    """Record the comments *doc*, a text of *path*, holds, and bring its inbox row in line
-    with them; what to show unread. A document whose comments can't be told apart, or whose
-    threads can't be read whole, is left alone, since a comment it leaves out would count as
-    gone: None, since it says nothing of what was read."""
-    if not config.load().notifications:
+def observe(
+    path: pathlib.Path, text: str, doc: model.Document, mine: identity.Mine
+) -> Unread | None:
+    """Record the comments *doc*, parsed from *text* of *path*, holds, and bring kint's
+    deliveries in line with them; what to show unread. A document whose comments can't be
+    told apart, or whose threads can't be read whole, is left alone, since a comment it
+    leaves out would count as gone: None, since it says nothing of what was read."""
+    settings = config.load()
+    if not settings.notifications:
         return NOTHING_UNREAD
     if not _readable_whole(doc):
         return None
     store = _open_store()
     resolved = path.resolve()
+    document_key = local.get_document_key(store, resolved)
+    found, the_reader = messages.messages(doc), reader(mine)
+    _read_what_was_answered(store, document_key, doc, found, the_reader)
     unread = delivery.observe(
         local,
         store,
-        _open_inbox(),
-        document=local.get_document_key(store, resolved),
+        _open_deliveries(settings),
+        document_key=document_key,
         path=resolved,
-        messages=messages.messages(doc),
-        reader=reader(mine),
+        messages=found,
+        places=_places(text, doc),
+        reader=the_reader,
     )
     return _unread(doc, unread)
 
@@ -76,25 +92,41 @@ def observe(path: pathlib.Path, doc: model.Document, mine: identity.Mine) -> Unr
 def unread(path: pathlib.Path, doc: model.Document, mine: identity.Mine) -> Unread | None:
     """Record the comments *doc*, a text of *path*, holds, and answer what to show unread,
     without telling anyone: what an editor asks before it shows the threads. It never waits
-    on lemonaid, so it can run while the editor waits. None when *doc* can't be read whole,
+    on a delivery, so it can run while the editor waits. None when *doc* can't be read whole,
     since that says nothing of what was read."""
     if not config.load().notifications:
         return NOTHING_UNREAD
     if not _readable_whole(doc):
         return None
     store = _open_store()
-    resolved = path.resolve()
-    unread_keys = local.list_unread(
-        store, local.get_document_key(store, resolved), messages.messages(doc), reader(mine)
+    document_key = local.get_document_key(store, path.resolve())
+    unread_keys = _read_what_was_answered(
+        store, document_key, doc, messages.messages(doc), reader(mine)
     )
     return _unread(doc, unread_keys)
+
+
+def read_branch(
+    path: pathlib.Path, doc: model.Document, comment_id: str, mine: identity.Mine
+) -> None:
+    """The reader resolves *comment_id* in *doc*, the text of *path* they resolved it in: it
+    and the replies below it there are read. Call it when they resolve, not after: a reply
+    that arrives later wasn't in the text they saw."""
+    if not config.load().notifications or not _readable_whole(doc):
+        return
+    store = _open_store()
+    document_key = local.get_document_key(store, path.resolve())
+    local.list_unread(store, document_key, messages.messages(doc), reader(mine))
+    branch_ids = _branch_ids(doc, comment_id)
+    read_keys = [messages.key(c.id, c.at) for c in doc.comments if c.id in branch_ids]
+    local.mark_as_read(store, document_key, read_keys, reader(mine))
 
 
 def mark_seen(
     path: pathlib.Path, doc: model.Document, comment_ids: abc.Iterable[str], mine: identity.Mine
 ) -> None:
     """The reader has seen *comment_ids* in *doc*, a text of *path*: they, and the resolutions
-    of them, are read. It doesn't touch the inbox row; reporting the text after does. A text
+    of them, are read. It doesn't touch the deliveries; reporting the text after does. A text
     whose threads can't be read whole still names these comments; one where two share an id
     doesn't say which was read."""
     if not config.load().notifications or not _ids_are_unique(doc):
@@ -117,14 +149,9 @@ def newest_unread_by_a_lemon(
     if not config.load().notifications or not _readable_whole(doc):
         return None
     store = _open_store()
-    resolved = path.resolve()
+    document_key = local.get_document_key(store, path.resolve())
     unread = set(
-        local.list_unread(
-            store,
-            local.get_document_key(store, resolved),
-            messages.messages(doc),
-            reader(mine),
-        )
+        _read_what_was_answered(store, document_key, doc, messages.messages(doc), reader(mine))
     )
     by_a_lemon = [c for c in doc.comments if c.by_lemon and messages.key(c.id, c.at) in unread]
     newest = max(by_a_lemon, key=lambda c: model.instant(c.at) or _EARLIEST, default=None)
@@ -136,14 +163,98 @@ def _state_dir() -> pathlib.Path:
     return pathlib.Path(state).expanduser() / "kint"
 
 
+def is_the_readers(author: str, who: model.IdentityKey | None, mine: identity.Mine) -> bool:
+    """Whether a comment or resolution signed *author*, by *who* when it has an identity, is
+    the reader's, by kint's rule."""
+    signer = kint.Author(name=author)
+    if who is not None:
+        signer["identity"] = who.text()
+    return kint.is_readers(signer, reader(mine))
+
+
 def _open_store() -> kint.LocalStore:
     return local.open_local_store(_state_dir() / "kint.db")
 
 
-def _open_inbox() -> delivery.Inbox:
-    """Opening it waits on the inbox's lock, which a slow lemonaid can hold for a while, so
-    only the calls that tell the reader open it."""
-    return delivery.open_inbox(_state_dir(), lemonaid_command=host.lemonaid_command())
+def _open_deliveries(settings: config.Config) -> delivery.Deliveries:
+    """Opening them waits on their lock, which a slow command can hold for a while, so only
+    the calls that tell the reader open them."""
+    default = (delivery.UnreadFile(_state_dir() / "unread.md"),)
+    configs = default if settings.deliveries is None else settings.deliveries
+    return delivery.open_deliveries(_state_dir(), configs)
+
+
+def _read_what_was_answered(
+    store: kint.LocalStore,
+    document_key: str,
+    doc: model.Document,
+    found: list[kint.Message],
+    the_reader: kint.Reader,
+) -> list[str]:
+    """Record *found*, mark read what the reader answered (`_answered_keys`), and answer the
+    keys still unread."""
+    unread_keys = local.list_unread(store, document_key, found, the_reader)
+    answered_unread = _answered_keys(doc, found, the_reader) & set(unread_keys)
+    if answered_unread:
+        local.mark_as_read(store, document_key, answered_unread, the_reader)
+    return [key for key in unread_keys if key not in answered_unread]
+
+
+def _answered_keys(
+    doc: model.Document, found: abc.Sequence[kint.Message], the_reader: kint.Reader
+) -> set[str]:
+    """The keys of the comments above each of the reader's replies in its branch."""
+    by_id = {c.id: c for c in doc.comments}
+    author_by_key = {m["key"]: m["author"] for m in found}
+    answered: set[str] = set()
+    for comment in doc.comments:
+        author = author_by_key.get(messages.key(comment.id, comment.at))
+        if author is None or comment.re is None or not kint.is_readers(author, the_reader):
+            continue
+        above = by_id.get(comment.re)
+        while above is not None and (key := messages.key(above.id, above.at)) not in answered:
+            answered.add(key)
+            above = by_id.get(above.re) if above.re is not None else None
+    return answered
+
+
+def _branch_ids(doc: model.Document, comment_id: str) -> set[str]:
+    """*comment_id* and every reply below it."""
+    replies_by_parent: dict[str, list[str]] = defaultdict(list)
+    for comment in doc.comments:
+        if comment.re is not None:
+            replies_by_parent[comment.re].append(comment.id)
+    found, waiting = set[str](), [comment_id]
+    while waiting:
+        each = waiting.pop()
+        if each not in found:
+            found.add(each)
+            waiting += replies_by_parent[each]
+    return found
+
+
+def _places(text: str, doc: model.Document) -> dict[str, delivery.Place]:
+    """For each message, the line its thread's anchor starts on (None for an orphan), and for
+    a resolution the key of the comment it resolves."""
+    starts = listing.line_starts(text)
+    found: dict[str, delivery.Place] = {}
+    comment_key_by_id: dict[str, str] = {}
+    for thread in threads.threads(doc):
+        line = None if thread.anchor is None else listing.anchor_lines(starts, thread.anchor)[0]
+        waiting = [thread.root]
+        while waiting:
+            node = waiting.pop()
+            key = messages.key(node.comment.id, node.comment.at)
+            found[key] = delivery.Place(line=line)
+            comment_key_by_id[node.comment.id] = key
+            waiting += node.replies
+    for resolution in doc.resolutions:
+        resolved_key = comment_key_by_id.get(resolution.resolves)
+        if resolved_key is not None:
+            found[messages.resolution_key(resolution)] = delivery.Place(
+                line=found[resolved_key]["line"], resolves=resolved_key
+            )
+    return found
 
 
 def _ids_are_unique(doc: model.Document) -> bool:

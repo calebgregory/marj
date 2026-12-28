@@ -767,7 +767,7 @@ local below = vim.tbl_filter(function(m) return m[4].virt_lines ~= nil end,
 check("its first comment is a line of its own", #below == 1, below)
 vim.cmd("write")
 
--- 33. a reply written while the file was closed, listed by its inbox row, is unread on open
+-- 33. a reply written while the file was closed, listed in the unread file, is unread on open
 local closed = work .. "/closed.md"
 vim.fn.writefile({ "# Closed", "", "a point", "" }, closed)
 vim.cmd("edit " .. closed)
@@ -783,14 +783,11 @@ vim.cmd("bwipeout! " .. cbuf)
 local answer = marj("comments", "reply", closed, "--re", closed_root, "--self", "while you were away")
 check("the lemon's reply is written", answer.code == 0, answer.stderr)
 local resolved_closed = vim.uv.fs_realpath(closed)
-local function fake_inbox()
-  local listed = vim.system({ vim.env.MARJ_LEMONAID, "inbox", "list", "--json" }, { text = true }):wait()
-  local ok, rows = pcall(vim.json.decode, listed.stdout)
-  return ok and rows or {}
+local function unread_file()
+  local lines = vim.fn.readfile(vim.env.MARJ_STATE_DIR .. "/kint/unread.md")
+  return table.concat(lines, "\n")
 end
--- under no lemon until lemons sign with identities
-local closed_row = "marj:|" .. resolved_closed
-check("the inbox row is written", vim.iter(fake_inbox()):any(function(r) return r.channel == closed_row end))
+check("the unread file lists it", unread_file():find("](<" .. resolved_closed .. ":", 1, true) ~= nil, unread_file())
 local notes_before_open = #notes
 vim.cmd("edit " .. closed)
 cbuf = vim.api.nvim_get_current_buf()
@@ -805,8 +802,8 @@ vim.api.nvim_feedkeys(vim.keycode(" ct"), "x", false)
 check("reading it in the panel reads it", not state.has_unread(cbuf))
 vim.api.nvim_set_current_win(vim.fn.bufwinid(cbuf))
 require("marj.panel").close()
-check("and the inbox row is marked read", wait(8000, function()
-  return not vim.iter(fake_inbox()):any(function(r) return r.channel == closed_row end)
+check("and it leaves the unread file", wait(8000, function()
+  return unread_file():find("](<" .. resolved_closed .. ":", 1, true) == nil
 end))
 
 -- 34. threads for an older version of the buffer leave the threads alone
@@ -1469,7 +1466,7 @@ local function server_said()
   local arrived = said({ "r1" })
   check("a listed reply is unread and announced", state.comment_unread(sb, "r1") and #arrived == 1)
   said({})
-  check("a row dismissed in the inbox: the next threads don't list it, so it isn't unread",
+  check("read elsewhere: the next threads don't list it, so it isn't unread",
     not state.comment_unread(sb, "r1"))
   said({ "r1" })
   state.mark_seen(sb, r1())

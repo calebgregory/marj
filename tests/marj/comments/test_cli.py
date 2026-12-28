@@ -607,20 +607,23 @@ def _unread(path) -> list[str]:
     from marj import config, identity
     from marj.comments import notifications
 
-    doc = parse.parse(path.read_text(), "python")
-    return notifications.observe(path, doc, identity.mine(config.load())).comment_ids
+    text = path.read_text()
+    return notifications.observe(
+        path, text, parse.parse(text, "python"), identity.mine(config.load())
+    ).comment_ids
 
 
 def test_a_lemon_s_reply_in_the_reader_s_thread_shows_in_the_inbox_until_it_is_seen(
     code, reader_caleb, monkeypatch, capsys
 ) -> None:
-    from kint.inbox import delivery
+    from kint import delivery
 
     from marj import config, identity
     from marj.comments import notifications
 
-    from ..conftest import inbox_rows
+    from ..conftest import add_lemonaid_deliveries, inbox_rows
 
+    add_lemonaid_deliveries()
     monkeypatch.setenv("FAKE_SIGNATURE", "HillyHad (Author)")
     row = delivery.channel(code.resolve())
     _run("add", str(code), "--lines", "4", "--as", "Caleb", "why?")
@@ -635,12 +638,13 @@ def test_a_lemon_s_reply_in_the_reader_s_thread_shows_in_the_inbox_until_it_is_s
     second = said.out.strip()
     assert second_status == 0, said.err
     mine = identity.mine(config.load())
-    doc = parse.parse(code.read_text(), "python")
+    text = code.read_text()
+    doc = parse.parse(text, "python")
     notifications.mark_seen(code, doc, [first], mine)
-    unseen_after_one = notifications.observe(code, doc, mine).comment_ids
+    unseen_after_one = notifications.observe(code, text, doc, mine).comment_ids
     after_seeing_one = inbox_rows()[row]
     notifications.mark_seen(code, doc, [second], mine)
-    notifications.observe(code, doc, mine)
+    notifications.observe(code, text, doc, mine)
     after_seeing_both = inbox_rows()[row]
 
     assert after_the_reader_s_comment is None
@@ -651,19 +655,35 @@ def test_a_lemon_s_reply_in_the_reader_s_thread_shows_in_the_inbox_until_it_is_s
         "hide_when_read": True,
         "status": "unread",
     }
-    keys = shown["metadata"].pop("keys")
     assert shown["metadata"] == {
         "opener": "editor",
         "path": str(code.resolve()),
         "open_uri": code.resolve().as_uri(),
     }
-    assert [key.partition("@")[0] for key in keys] == [first]
     assert (after_seeing_one["name"], after_seeing_one["status"]) == (
         "↳ 💬 a.py · 1 unread",
         "unread",
     )
     assert unseen_after_one == [second]
     assert after_seeing_both["status"] == "read"
+
+
+@pytest.mark.parametrize(
+    ("resolver", "reply_read"), [(["--as", "Caleb"], True), (["--as", "HillyHad (Author)"], False)]
+)
+def test_resolving_reads_the_branch_only_when_the_reader_resolves(
+    code, reader_caleb, monkeypatch, capsys, resolver, reply_read
+) -> None:
+    _run("add", str(code), "--lines", "4", "--as", "Caleb", "why?")
+    root = capsys.readouterr().out.strip()
+    _run("reply", str(code), "--re", root, "--as", "Peter", "because")
+    reply = capsys.readouterr().out.strip()
+    unread_before = _unread(code)
+
+    _run("resolve", str(code), root, *resolver)
+
+    assert unread_before == [reply]
+    assert (reply not in _unread(code)) == reply_read
 
 
 def test_strip_clears_the_file_s_unread_replies_since_they_can_no_longer_be_read(

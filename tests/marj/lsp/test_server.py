@@ -9,7 +9,7 @@ from pathlib import Path
 
 import kint
 import pytest
-from kint.inbox import delivery
+from kint import delivery
 from lsprotocol import types
 from pygls import uris
 from pygls.lsp.client import LanguageClient
@@ -18,7 +18,7 @@ from marj import doc_plugin_write
 from marj.comments import cli, messages, model, notifications, operations, parse
 from marj.lsp import positions, registry
 
-from ..conftest import inbox_adds, turn_kint_on_early
+from ..conftest import add_lemonaid_deliveries, inbox_adds, turn_kint_on_early
 
 _WAIT: ty.Final = 10.0
 _CODE: ty.Final = "def f():\n    return 1\n"
@@ -1028,6 +1028,7 @@ def test_a_slow_inbox_holds_up_neither_the_editor_nor_the_lemons_writing_through
     """Reading a reply updates its inbox row through lemonaid, which can take a while; the
     server answers the editor and the socket meanwhile, so a lemon's write still finds the
     unsaved buffer."""
+    add_lemonaid_deliveries(env)
     code = tmp_path / "code.py"
     code.write_text(
         "# [marj:Root]\n"
@@ -1074,6 +1075,7 @@ def _lemon_replies(count: int) -> str:
 def test_reports_waiting_behind_a_slow_inbox_give_way_to_the_newest(env, tmp_path) -> None:
     """Each report counts from the whole text, so of the changes that queue up while the
     inbox is slow, only the newest is reported."""
+    add_lemonaid_deliveries(env)
     note = tmp_path / "plan.md"
     note.write_text(_lemon_replies(1))
     env["FAKE_INBOX_SLOW"] = "2"
@@ -1189,6 +1191,7 @@ def _talk(*replies: str) -> str:
 
 
 def test_a_reply_that_arrives_in_an_open_note_is_sent_unread(env, tmp_path) -> None:
+    add_lemonaid_deliveries(env)
     note = tmp_path / "plan.md"
     note.write_text(_talk())
 
@@ -1211,6 +1214,7 @@ def test_a_resolution_alone_that_arrives_or_leaves_in_an_open_note_is_reported(
 ) -> None:
     """A resolution changes no comment, so the report must compare resolutions too: its
     inbox row comes, and goes, with it."""
+    add_lemonaid_deliveries(env)
     from ..conftest import inbox_rows
 
     note = tmp_path / "plan.md"
@@ -1229,7 +1233,7 @@ def test_a_resolution_alone_that_arrives_or_leaves_in_an_open_note_is_reported(
         editor.change(uri, _talk())
         await _until(lambda: inbox_rows()[row]["status"] == "read")
 
-        assert shown == "Peter resolved a thread"
+        assert shown == "Peter resolved: grams?"
 
     _drive(env, tmp_path, scenario)
 
@@ -1243,6 +1247,7 @@ def _resolved(text: str, comment_id: str) -> str:
 def test_a_comment_read_while_another_record_is_broken_is_recorded_read(env, tmp_path) -> None:
     """The broken record doesn't change which comment an id names, so reading it counts, and
     once the text is mended, as it was, nothing is unread and the row is read."""
+    add_lemonaid_deliveries(env)
     from ..conftest import inbox_rows
 
     note = tmp_path / "plan.md"
@@ -1282,6 +1287,7 @@ def test_a_resolution_just_after_you_read_its_comment_shows_unread(env, tmp_path
     """An editor keeps a comment it reported read unmarked until threads no longer list it,
     so the server must send such threads before the resolution lists the comment again,
     however slow the inbox makes the background report."""
+    add_lemonaid_deliveries(env)
     note = tmp_path / "plan.md"
     note.write_text(_talk("p1a"))
     env["FAKE_INBOX_SLOW"] = "2"
@@ -1323,9 +1329,101 @@ def test_threads_that_can_t_be_read_whole_keep_the_unread_they_had(env, tmp_path
     _drive(env, tmp_path, scenario)
 
 
+def _unread_file_text(env: dict[str, str]) -> str:
+    listed = Path(env["MARJ_STATE_DIR"]) / "kint" / "unread.md"
+    return listed.read_text() if listed.exists() else ""
+
+
+def _unread_file_lists(env: dict[str, str], note: Path) -> bool:
+    return f"](<{note.resolve()}:" in _unread_file_text(env)
+
+
+def _with_a_late_reply(text: str) -> str:
+    """*text* with Peter's reply written before Caleb Gregory resolved, synced in after."""
+    late = '{"id": "p1z", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:30:00Z", "body": "late"}'
+    return text.replace("\n-->", f"\n{late}\n-->")
+
+
+def test_resolving_a_thread_in_the_editor_reads_its_replies_and_clears_the_unread_file(
+    env, tmp_path
+) -> None:
+    """The report of the resolved text may run before the resolve command returns, so the
+    replies are read before the edit goes out, and a reply synced in later stays unread."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        await _until(lambda: _unread_file_lists(env, note))
+
+        await editor.command("marj.resolve", {"uri": uri, "id": "k7q"})
+
+        await _until(lambda: _latest_unread(editor) == [])
+        await _until(lambda: not _unread_file_lists(env, note))
+        editor.change(uri, _with_a_late_reply(editor.texts[uri]))
+        await _until(lambda: _latest_unread(editor) == ["p1z"])
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_resolve_the_editor_refuses_reads_nothing(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        await _until(lambda: _unread_file_lists(env, note))
+        editor.skip_edits = 10  # every attempt
+
+        with pytest.raises(Exception, match="didn't take the edit"):
+            await editor.command("marj.resolve", {"uri": uri, "id": "k7q"})
+        before = len(editor.threads)
+        await editor.command("marj.refresh", {"uri": uri})
+
+        await _until(lambda: len(editor.threads) > before)
+        assert _latest_unread(editor) == ["p1a"]
+        assert _unread_file_lists(env, note)
+
+    _drive(env, tmp_path, scenario)
+
+
+@pytest.mark.parametrize(("resolver", "reads"), [("Caleb Gregory", True), ("Don", False)])
+def test_resolving_through_an_unsaved_buffer_reads_the_replies_only_for_the_reader(
+    env, tmp_path, resolver, reads
+) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        editor.change(uri, "Unsaved.\n" + editor.texts[uri])
+
+        status, _, err = await editor.lemonaid(
+            "comments", "resolve", str(note), "k7q", "--as", resolver
+        )
+
+        assert status == 0, err
+        await _until(lambda: "resolves" in editor.texts[uri] and bool(editor.threads))
+        if reads:
+            await _until(lambda: _latest_unread(editor) == [])
+            await _until(lambda: not _unread_file_lists(env, note))
+            editor.change(uri, _with_a_late_reply(editor.texts[uri]))
+            await _until(lambda: _latest_unread(editor) == ["p1z"])
+        else:  # once the resolved text is reported, Don's resolution is new to the reader
+            await _until(lambda: _latest_unread(editor) == ["p1a", "k7q"])
+            await _until(lambda: "Don resolved" in _unread_file_text(env))
+            assert "Peter: yes" in _unread_file_text(env)
+
+    _drive(env, tmp_path, scenario)
+
+
 def test_scan_tells_of_a_reply_written_to_a_file_no_editor_has_open(
     env, tmp_path, monkeypatch
 ) -> None:
+    add_lemonaid_deliveries(env)
     note = tmp_path / "plan.md"
     note.write_text(_talk())
     monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
@@ -1403,7 +1501,7 @@ def _seen(path: Path) -> bool:
     database = Path(os.environ["MARJ_STATE_DIR"]) / "kint" / "kint.db"
     with sqlite3.connect(database) as conn:
         found = conn.execute(
-            "SELECT 1 FROM messages WHERE document = ?", (str(path.resolve()),)
+            "SELECT 1 FROM messages WHERE document_key = ?", (str(path.resolve()),)
         ).fetchone()
     return found is not None
 
