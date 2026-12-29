@@ -23,6 +23,68 @@ The [README](../README.md) says how to install marj, configure it, and add it to
 config. marj keeps its own state (the editor servers' sockets, file locks, and kint's state,
 in `kint/`) in `MARJ_STATE_DIR`, else `~/.local/state/marj`.
 
+## Upgrading to 0.6.0
+
+With 0.6.0, the comments you haven't read are listed in one file, the unread file, which
+`<leader>cU` in nvim and `C-c ; U` in emacs open, and lemonaid's inbox rows for comments are
+something you turn on. What you have read is kept by kint, and lemons sign their comments
+with their Lemon-ID.
+
+A lemon's comment stays readable by marj 0.5.0 and earlier, so the people you share files with
+can upgrade when they like. A comment signed with a person's identity that has an id, such as
+`relay` (`[identity] prefer`, which doesn't list one by default), adds an identity record to
+the file, which marj 0.5.0 and earlier report as an error: they still show the threads, but
+they stop telling you of new replies in that file, and `marj comments strip` refuses it. So
+update everyone who shares those files first.
+
+1. Quit every editor that runs marj: nvim, emacs and Obsidian. An editor server left running
+   is the old marj, which keeps its own unread state after the new one has taken it over.
+   `pgrep -fl "marj lsp"` should print nothing.
+2. If you use marj's rows in lemonaid's inbox, add these lines to marj's config now, before
+   you update: a lemon's comment can run the first start of the new marj as soon as it is
+   installed. Rows under each lemon need lemonaid 0.174.0 or later. marj 0.5.0 ignores these
+   lines.
+
+   ```toml
+   [[notifications.deliveries]]
+   unread_file = "~/.local/state/marj/kint/unread.md"
+
+   [[notifications.deliveries]]
+   name = "lemonaid"
+   show = "marj lemonaid-inbox show {path}"
+   clear = "marj lemonaid-inbox clear {path}"
+   ```
+
+3. Update marj (`uv tool upgrade marj`, or however you installed it), which brings kint with
+   it.
+4. If you use lemonaid, restart the document plugin it keeps running, so it reads files the
+   way the new marj writes them: `pkill -f "marj doc-plugin"`. lemonaid starts it again.
+5. Start your editors.
+
+The first time the new marj opens kint, whether for an editor or a lemon's comment, it moves
+the unread replies the old marj kept: the unread ones stay unread, and those whose inbox row
+you dismissed are read ([Notifications](#notifications) has the details). It lists what you
+haven't read in the unread file, and marks read the inbox rows the old marj showed. With the
+lines from step 2, it leaves the rows of the files it moved replies in to marj's own rows,
+which replace them, and still marks the rest read. A reply that was unread when you upgraded
+shows in its file's row under no lemon, since the old marj didn't record which lemon wrote it.
+After the upgrade, a reply goes under the lemon that wrote it when it signed with `--self` and
+lemonaid can say which lemon that is; a person's reply, or a lemon's signed by name alone,
+goes in the file's row under no lemon.
+
+To go back, quit your editors, install the earlier marj (`uv tool install marj==0.5.0`), and
+if you use lemonaid, restart the document plugin. Going back loses some of what you have
+read, and some of what you haven't:
+
+- The old marj reads its own unread state again, as it left it at the upgrade, and doesn't
+  see what you read meanwhile. Its inbox rows that the upgrade marked read don't come back,
+  and the old marj takes a row marked read as one you dismissed, so it counts that row's
+  replies as read.
+- A file that gained a person's identity record meanwhile is reported as an error, as above.
+- If you upgrade again, the new marj goes on from kint's state as you left it: it doesn't
+  move the old marj's unread state a second time, so what the old marj recorded meanwhile
+  stays behind.
+
 ## Notifications
 
 kint tells you of comments you haven't read through deliveries. The default is one: the
@@ -310,7 +372,7 @@ Each record names its `kind`:
 | Comment | `"kind": "comment"`, `id`, `author`, `at` (ISO 8601, with a UTC offset of zero), `body` (Markdown), and `"by": "lemon"` on a comment `marj comments` wrote; a comment without it is a person's. A comment signed with an identity that has an id also has `who`, the identity's key ([README](../README.md#configuring)) |
 | Reply | a comment with `re`, the id of the comment it answers, and optionally `span`: `[start, end]`, a range of characters in that comment's body |
 | Resolution | `"kind": "resolution"`, `resolves`, `author`, `at`, `"by": "lemon"` on one `marj comments` wrote, and `who` when its signer's identity has an id, as on a comment |
-| Identity | `"kind": "identity"`, `key` (`<source>:<id>`, such as `relay:…`, or `lemonaid:<Lemon-ID>` for a lemon), `name`, `at`, and `email` when the provider gave one: what an identity provider says of whoever a comment's `who` names |
+| Identity | `"kind": "identity"`, `key` (`<source>:<id>`, such as `relay:…`), `name`, `at`, and `email` when the provider gave one: what an identity provider says of whoever a comment's `who` names |
 
 ```python
 # {"kind": "identity", "key": "relay:u123", "name": "Sam Lee", "email": "sam@example.com", "at": "2026-11-19T19:40:00Z"}
@@ -318,7 +380,10 @@ Each record names its `kind`:
 ```
 
 - marj writes an identity record before the first comment that names it, and again
-  whenever the file has none for its key or the one it has gives another name or email. Of
+  whenever the file has none for its key or the one it has gives another name or email,
+  except for a lemon (`lemonaid:<Lemon-ID>`), whose name is the comment's `author` and which
+  has no email, so marj 0.5.0 and earlier, which take an identity record for an error, read
+  a lemon's comments. Of
   several records for one key, the one with the latest `at` counts. Deleting a comment
   also removes the identity records no remaining comment or resolution names, except in a
   file holding records a later marj wrote (below), which may name one. Another copy of the
@@ -409,8 +474,8 @@ marj comments strip <path>
   --unanswered`, it counts that signature as yours. A lemon that signs with it can't
   drift from the name its own waiter matches.
 - `add`, `reply` and `resolve --self` also record which lemon wrote it: `who` is
-  `lemonaid:<Lemon-ID>`, the id `lemonaid brief id --self --json` gives, and the file gets
-  an identity record for it, named by the signature. marj asks lemonaid on each call, and
+  `lemonaid:<Lemon-ID>`, the id `lemonaid brief id --self --json` gives, with no identity
+  record (above). marj asks lemonaid on each call, and
   a lemon's identity is never one of yours: an editor can't give marj an identity from
   `lemonaid`. Before it writes, marj adds the Lemon-ID to the lemons that have signed on
   this machine (`my-lemons` in marj's state directory), which are your own lemons (see

@@ -6,6 +6,7 @@ import re
 import stat
 import sys
 import tempfile
+import textwrap
 import typing as ty
 
 # Set before any test imports lemonaid, whose log handler opens its file at import. The tests that
@@ -110,11 +111,14 @@ def lemonaid_deliveries_from_the_docs(state_dir: str | None = None) -> str:
     """The `[[notifications.deliveries]]` docs/marj.md gives for lemonaid's rows, as TOML, with
     this checkout's marj for the `marj` command, which asks the `lemonaid` that
     `MARJ_LEMONAID` names, and the unread file in *state_dir*, else in `MARJ_STATE_DIR`."""
-    block = next(
-        found
+    blocks = [
+        textwrap.dedent(found)
         for found in re.findall(r"```toml\n(.*?)```", _DOCS.read_text(), re.DOTALL)
-        if 'name = "lemonaid"' in found
-    )
+        if "lemonaid-inbox" in found
+    ]
+    # under Notifications, and again in the upgrade steps, where people look: the same lines
+    assert len(blocks) == 2 and len(set(blocks)) == 1, "docs/marj.md's two copies differ"
+    block = blocks[0]
     in_test_state = block.replace("~/.local/state/marj", state_dir or os.environ["MARJ_STATE_DIR"])
     this_marj = f"{sys.executable} -m marj"
     with_command = in_test_state.replace('= "marj ', f'= "{this_marj} ')

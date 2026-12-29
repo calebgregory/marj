@@ -445,7 +445,7 @@ def test_a_lemon_s_identity_reaches_a_buffer_with_unsaved_changes(env, tmp_path)
         doc = parse.parse(editor.texts[uri], "python")
         who = model.IdentityKey("lemonaid", "HillyHad.review")
         assert [r.who for r in (*doc.comments, *doc.resolutions)] == [who, who]
-        assert [(i.key, i.name) for i in doc.identities] == [(who, "HillyHad (Author)")]
+        assert doc.identities == ()
         assert editor.edits_received == 2
 
     _drive(env | hilly, tmp_path, scenario)

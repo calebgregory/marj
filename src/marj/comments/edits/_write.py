@@ -93,9 +93,14 @@ class Signed(ty.NamedTuple):
 
 def signed(doc: model.Document, signer: model.Signer | None, at: str) -> Signed:
     """The comment names `signer` by key; the file gets an identity record for them unless the
-    one that counts (`Document.identity`) already gives the same name and email."""
+    one that counts (`Document.identity`) already gives the same name and email. A lemon
+    gets none: its name is the comment's `author` and it has no email, so the record would
+    tell nothing, and marj 0.5.0 and earlier take an identity record for an error, while they
+    read `who` on a comment."""
     if signer is None:
         return Signed({}, [])
+    if signer.key.source == model.LEMONS and signer.email is None:
+        return Signed({"who": signer.key.text()}, [])
     known = doc.identity(signer.key)
     if known is not None and (known.name, known.email) == (signer.name, signer.email):
         return Signed({"who": signer.key.text()}, [])

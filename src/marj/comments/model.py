@@ -93,6 +93,8 @@ class IdentityKey(ty.NamedTuple):
 
 # An identity provider's name; `marj.identity` checks a client's against it too.
 SOURCE: ty.Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
+# The provider for lemons: a lemon's key is `lemonaid:<Lemon-ID>`.
+LEMONS: ty.Final = "lemonaid"
 
 
 def identity_key(text: str) -> IdentityKey | None:

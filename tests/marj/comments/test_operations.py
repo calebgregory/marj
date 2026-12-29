@@ -136,7 +136,7 @@ def test_an_operation_signed_with_a_lemon_s_identity_names_it_and_lands(operatio
 
     applied = edits.apply(_FILE, planned)
     doc = parse.parse(applied, "python")
-    assert [(i.key, i.name, i.at) for i in doc.identities] == [(who, "BraveFig (Author)", at)]
+    assert doc.identities == ()  # a lemon's name is its `author`; no record that 0.5.0 can't read
     assert who in [r.who for r in (*doc.comments, *doc.resolutions)]
     assert operations.landed(operation, applied, "python", at=at, comment_id=comment_id, who=who)
 

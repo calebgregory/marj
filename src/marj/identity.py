@@ -35,7 +35,7 @@ from .comments import model
 # word, so no client can name a path outside the directory.
 _SOURCE: ty.Final = model.SOURCE
 _BUILT_IN: ty.Final = frozenset({"config", "system"})
-LEMONS: ty.Final = "lemonaid"
+LEMONS: ty.Final = model.LEMONS
 _NOT_A_CLIENT_S: ty.Final = _BUILT_IN | {LEMONS}
 
 

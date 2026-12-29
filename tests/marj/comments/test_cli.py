@@ -247,7 +247,7 @@ def _be_hilly(monkeypatch) -> None:
     monkeypatch.setenv("FAKE_LEMON_ID", _HILLY.id)
 
 
-def test_self_names_the_lemon_by_its_lemon_id_with_one_identity_record(
+def test_self_names_the_lemon_by_its_lemon_id_with_no_identity_record(
     code, monkeypatch, capsys
 ) -> None:
     _be_hilly(monkeypatch)
@@ -265,9 +265,28 @@ def test_self_names_the_lemon_by_its_lemon_id_with_one_identity_record(
     assert [(r.author, r.who, r.by_lemon) for r in doc.resolutions] == [
         ("HillyHad (Author)", _HILLY, True)
     ]
-    assert [(i.key, i.name, i.email) for i in doc.identities] == [
-        (_HILLY, "HillyHad (Author)", None)
-    ]
+    assert doc.identities == ()
+
+
+def test_a_lemon_adds_no_identity_record_beside_a_person_s(code, monkeypatch, capsys) -> None:
+    """marj 0.5.0 and earlier take an identity record for an error; a lemon's comments and
+    resolutions name it by `who` alone, which they read."""
+    person = model.IdentityKey("relay", "u123")
+    code.write_text(
+        "x = 1  # [marj:Root]\n\n# [marj:threads]\n"
+        '# {"kind": "identity", "key": "relay:u123", "name": "Caleb", "at": "2026-12-22T10:00:00Z"}\n'
+        '# {"kind": "comment", "id": "Root", "author": "Caleb", "who": "relay:u123", "at": "2026-12-22T10:00:00Z", "body": "q"}\n'
+    )
+    _be_hilly(monkeypatch)
+
+    _run("add", str(code), "--lines", "1", "--self", "a note")
+    _run("reply", str(code), "--re", "Root", "--self", "an answer")
+    _run("resolve", str(code), "Root", "--self")
+
+    doc = parse.parse(code.read_text(), "python")
+    assert [i.key for i in doc.identities] == [person]
+    assert [c.who for c in doc.comments] == [person, _HILLY, _HILLY]
+    assert [r.who for r in doc.resolutions] == [_HILLY]
 
 
 def test_as_signs_by_name_only_even_for_a_lemon_with_a_lemon_id(code, monkeypatch, capsys) -> None:
