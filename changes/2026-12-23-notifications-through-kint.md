@@ -11,6 +11,7 @@
 
 #### Changed
 
+- **The unread replies marj kept itself move to kint, once.** The first time this marj opens kint's store, it moves the replies `unread.db` holds: unread ones stay unread, ones whose inbox row you dismissed are read, and ones gone from their files are left. It marks read the inbox rows marj showed, unless `marj lemonaid-inbox` is configured to update them. `unread.db` stays where it is, unread, and marj logs what moved; `~/.local/state/marj/last-upgraded-to` records that the move is done.
 - **Breaking: marj no longer shows rows in lemonaid's inbox by itself.** To keep them, a row for each file under each lemon whose comments you haven't read, and one under no lemon for everyone else's, add these lines to marj's config. Rows under lemons need lemonaid 0.174.0 or later (`lemonaid lemon ls --json`); with an older one, every comment goes in the row under no lemon.
 
   ```toml

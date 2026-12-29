@@ -13,6 +13,7 @@ from .store.local import (
     mark_as_read,
     mark_as_told,
     open_local_store,
+    set_turned_on,
 )
 
 __all__ = [
@@ -36,5 +37,6 @@ __all__ = [
     "no_lemon_is_mine",
     "open_local_store",
     "reasons",
+    "set_turned_on",
     "threads_taken_part_in",
 ]

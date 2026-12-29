@@ -140,6 +140,22 @@ def read(text: str, kind: model.FileKind) -> Read:
     )
 
 
+def comment_message(doc: model.Document, comment: model.Comment) -> Message:
+    """*comment* as a message, as `messages` gives it, also when no thread holds it, such as a
+    reply whose parent is gone: its thread is then the oldest comment above it the file holds,
+    and it isn't resolved."""
+    for thread in threads.threads(doc):
+        for node, _ in _in_tree_order(thread.root):
+            if node.comment is comment:
+                return _comment_message(doc, node, thread.root.comment.id)
+    by_id = {c.id: c for c in doc.comments}
+    top, above = comment, {comment.id}
+    while top.re is not None and top.re in by_id and top.re not in above:
+        top = by_id[top.re]
+        above.add(top.id)
+    return _comment_message(doc, model.Node(comment=comment, replies=(), resolved=False), top.id)
+
+
 def _comment_message(doc: model.Document, node: model.Node, thread_id: str) -> Message:
     comment = node.comment
     return Message(

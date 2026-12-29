@@ -118,6 +118,18 @@ def _writing(db_path: pathlib.Path) -> abc.Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def set_turned_on(state: LocalStore, turned_on: dt.datetime) -> LocalStore:
+    """*state* turned on at *turned_on*, kept for every later opening: for a caller that moves
+    the reader from a store kint replaces, and knows when kint took over from it. Only
+    messages recorded afterwards are judged by it; a record already made keeps its state."""
+    with _writing(state.db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO settings VALUES (?, ?)",
+            (_TURNED_ON, turned_on.astimezone(dt.UTC).isoformat()),
+        )
+    return state._replace(turned_on=turned_on.astimezone(dt.UTC))
+
+
 def _open(db_path: pathlib.Path, turned_on: dt.datetime) -> dt.datetime:
     """Create the schema and keep *turned_on* unless the store has a time already. A store
     that has both writes nothing, so opening one never waits on a writer."""
@@ -235,12 +247,19 @@ def mark_as_told(state: LocalStore, document_key: str, keys: abc.Iterable[str]) 
         )
 
 
-def import_unread(state: LocalStore, document_key: str, messages: abc.Iterable[Message]) -> None:
-    """Record *messages* as unread and already told, as they were in a store kint replaces. A
-    message the store has recorded already keeps its record."""
+def import_unread(
+    state: LocalStore,
+    document_key: str,
+    messages: abc.Iterable[Message],
+    read_keys: abc.Collection[str] = (),
+) -> None:
+    """Record *messages* as they were in a store kint replaces: unread, but those in
+    *read_keys* read, and all already told. A message the store has recorded already keeps its
+    record, so importing again changes nothing."""
     with _writing(state.db_path) as conn:
         for message in messages:
-            _insert(conn, document_key, message, _Record(unread=True, told=True, reasons=()))
+            unread = message["key"] not in read_keys
+            _insert(conn, document_key, message, _Record(unread=unread, told=True, reasons=()))
 
 
 def _recorded(conn: sqlite3.Connection, document_key: str) -> set[str]:

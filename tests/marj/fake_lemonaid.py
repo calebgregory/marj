@@ -125,6 +125,10 @@ def main() -> int:
         _save(rows)
         print(json.dumps([r for r in rows.values() if r["status"] == "snoozed"]))
         return 0
+    if args[:2] == ["inbox", "get"] and args[3:] == ["--json"]:
+        found = [r for r in _rows().values() if str(r.get("id")) == args[2]]
+        print(json.dumps(found[0] if found else None))
+        return 0
     if args[:3] == ["inbox", "list", "--json"]:
         print(json.dumps([r for r in _rows().values() if r["status"] == "unread"]))
         return 0

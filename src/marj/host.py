@@ -169,6 +169,16 @@ def show_row(channel: str, message: str, name: str, under: str, metadata: str) -
     )  # fmt: skip
 
 
+def row(row_id: int) -> dict[str, ty.Any] | None:
+    """The inbox row *row_id* as lemonaid has it now (`status`, `metadata`), or None once it
+    is gone."""
+    try:
+        found = json.loads(_lemonaid("inbox", "get", str(row_id), "--json"))
+    except json.JSONDecodeError as error:
+        raise Unavailable(f"lemonaid inbox get: {error}") from error
+    return found if isinstance(found, dict) and "status" in found else None
+
+
 def unread_rows() -> list[str]:
     """The channel of each inbox row lemonaid shows unread."""
     try:

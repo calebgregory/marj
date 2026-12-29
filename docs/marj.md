@@ -107,6 +107,17 @@ clear = "marj lemonaid-inbox clear {path}"
   reply that arrives later is still unread).
 - `[notifications] enabled = false` turns kint off: nothing shows unread, and no delivery
   runs. A delivery marj can't read is reported, and the rest are kept.
+- marj kept unread replies itself before kint, in `unread.db` in its state directory. The
+  first time marj opens kint's store and finds that database, it moves them, once: a reply
+  still unread stays unread (and isn't told again), one whose inbox row you dismissed is
+  read, and one gone from its file is left behind. kint takes over a second after the
+  newest comment marj had seen, so a comment written since then is new. marj marks read
+  the inbox rows it showed, except, with `marj lemonaid-inbox` configured, those of the
+  files it moved replies in, which that delivery updates. It logs what it moved, records
+  in `last-upgraded-to` that marj's state is upgraded to 0.6.0, and never reads
+  `unread.db` again. If the move fails, kint stays closed until it succeeds, so nothing is
+  recorded before it: comments are still written, and marj tries again the next time it
+  opens kint.
 
 ## Anchors
 

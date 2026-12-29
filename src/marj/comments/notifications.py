@@ -32,7 +32,7 @@ import kint
 from kint import delivery
 from kint.store import local
 
-from .. import config, identity
+from .. import config, identity, upgrades
 from . import links, listing, messages, model, threads
 
 _EARLIEST: ty.Final = dt.datetime.min.replace(tzinfo=dt.UTC)
@@ -175,6 +175,19 @@ def is_the_readers(author: str, who: model.IdentityKey | None, mine: identity.Mi
 
 
 def _open_store() -> kint.LocalStore:
+    upgrades.run.before_kint_opens(
+        upgrades.run.KintLink(
+            kint_dir=_state_dir(),
+            open_store=_store,
+            reader=lambda: reader(identity.mine(config.load())),
+            configs=lambda: _configs(config.load()),
+            report=lambda path, text, doc: observe(path, text, doc, identity.mine(config.load())),
+        )
+    )
+    return _store()
+
+
+def _store() -> kint.LocalStore:
     return local.open_local_store(
         _state_dir() / "kint.db", is_my_lemon=_is_one_of(identity.my_lemons())
     )
