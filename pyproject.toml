@@ -24,6 +24,7 @@ dev = [
     # Its name on PyPI is lemonaid-inbox; `lemonaid` there is another project.
     "lemonaid-inbox",
     "pre-commit",
+    "pyrefly",
     "pytest",
     "pytest-xdist>=3.8.0",
     "pyyaml",
@@ -79,3 +80,9 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["marj"]
+
+# Present so pyrefly uses its default preset and reports type errors; without a
+# [tool.pyrefly] table it falls back to its "basic" preset, which reports almost none. With
+# the table, it no longer guesses import roots, so search-path names them.
+[tool.pyrefly]
+search-path = [".", "scripts"]
