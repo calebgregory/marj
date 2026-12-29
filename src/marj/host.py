@@ -17,6 +17,10 @@ class Unavailable(OSError):
     """lemonaid isn't installed, or a command failed."""
 
 
+class TooOld(Unavailable):
+    """lemonaid doesn't have the command marj asked for: it is older than marj needs."""
+
+
 class NoLemon(Unavailable):
     """lemonaid says no lemon runs on a channel: its row is gone, or archived."""
 
@@ -130,3 +134,61 @@ def bring_forward(where: location.Location) -> None:
     """Show the pane *where* names in the caller's terminal. lemonaid refuses one on another tmux
     server or WezTerm instance than the caller's."""
     _lemonaid("go", "--pane", where.pane, "--instance", where.instance)
+
+
+def lemon_channels() -> dict[str, str]:
+    """The inbox channel of each lemon running with a brief, by its Lemon-ID. `TooOld` for a
+    lemonaid without `lemon ls` (before 0.174.0), `Unavailable` when lemonaid can't say."""
+    try:
+        listed = json.loads(_lemonaid("lemon", "ls", "--json"))
+    except json.JSONDecodeError as error:
+        raise Unavailable(f"lemonaid lemon ls: {error}") from error
+    except Unavailable as error:
+        if "invalid choice: 'ls'" in str(error):
+            raise TooOld("lemonaid is older than 0.174.0, which lists lemons") from error
+        raise
+    if not isinstance(listed, list):
+        raise Unavailable("lemonaid lemon ls: not a list")
+    return {
+        lemon["lemon_id"]: lemon["channel"]
+        for lemon in listed
+        if isinstance(lemon, dict)
+        and isinstance(lemon.get("lemon_id"), str)
+        and isinstance(lemon.get("channel"), str)
+        and lemon["lemon_id"]
+        and lemon["channel"]
+    }
+
+
+def show_row(channel: str, message: str, name: str, under: str, metadata: str) -> None:
+    """Show inbox row *channel* drawn under the lemon *under* ("" for none), unread, hidden
+    once it is read."""
+    _lemonaid(
+        "inbox", "add", channel, message, "-n", name,
+        "--under", under, "--hide-when-read", "--metadata", metadata,
+    )  # fmt: skip
+
+
+def unread_rows() -> list[str]:
+    """The channel of each inbox row lemonaid shows unread."""
+    try:
+        listed = json.loads(_lemonaid("inbox", "list", "--json"))
+    except json.JSONDecodeError as error:
+        raise Unavailable(f"lemonaid inbox list: {error}") from error
+    if not isinstance(listed, list):
+        raise Unavailable("lemonaid inbox list: not a list")
+    return [
+        row["channel"]
+        for row in listed
+        if isinstance(row, dict) and isinstance(row.get("channel"), str)
+    ]
+
+
+def read_row(channel: str) -> None:
+    """Mark inbox row *channel* read. A row lemonaid no longer has, one the person deleted,
+    needs nothing more."""
+    try:
+        _lemonaid("inbox", "read", "--channel", channel)
+    except Unavailable as error:
+        if "No notification" not in str(error):
+            raise

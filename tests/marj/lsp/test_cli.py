@@ -8,8 +8,8 @@ import typing as ty
 
 import pytest
 
-from marj import config, identity, location
-from marj.comments import edits, listing, model, notifications, parse
+from marj import config, identity, lemonaid_inbox, location
+from marj.comments import edits, listing, messages, model, notifications, parse
 from marj.lsp import cli, registry
 
 from ..conftest import terminal_commands
@@ -476,6 +476,32 @@ def test_the_editor_opens_at_the_newest_reply_you_haven_t_read(
     _editor_open(str(code), "--lemon", "claude:abc")
 
     assert terminal_commands()[0][5:] == [*expected, str(code.resolve())]
+
+
+@pytest.mark.parametrize(
+    ("row_showed", "opens_at"),
+    [(["Older"], "Older"), ([], "Newer")],
+    ids=["what the lemon's row showed", "no row: the newest unread"],
+)
+def test_lemon_opens_at_the_newest_comment_its_inbox_row_showed_reading_nothing(
+    monkeypatch, shown, tmp_path, row_showed, opens_at
+) -> None:
+    code = (tmp_path / "scratch" / "code.py").resolve()
+    _two_threads_with_lemon_replies(code)
+    at = {"Older": "2026-12-01T00:01:00Z", "Newer": "2026-12-01T00:02:00Z"}
+    row = lemonaid_inbox.row_channel(code, "claude:abc")
+    if row_showed:
+        shown = {str(code): {row: [messages.key(i, at[i]) for i in row_showed]}}
+        lemonaid_inbox._save(lemonaid_inbox.State(shown, {}))
+    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    line = listing.reply_line(code.read_text(), "python", opens_at)
+
+    _editor_open(str(code), "--lemon", "claude:abc")
+
+    doc, mine = parse.parse(code.read_text(), "python"), identity.mine(config.load())
+    assert terminal_commands()[0][5] == f"+{line}"
+    assert [c.id for c in notifications.unread_by_lemons(code, doc, mine)] == ["Newer", "Older"]
 
 
 def test_an_empty_buffer_in_the_editor_holding_the_file_has_no_reply_to_open_at(

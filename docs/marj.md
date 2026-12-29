@@ -58,7 +58,9 @@ list, but its comments stay unread, so they come back with it, as after a branch
 default, so to keep the unread file beside another delivery, list it too. A delivery is
 an `unread_file`, an absolute path (`~` is expanded), or commands: `show` runs when a
 file's unread comments change, and `clear`, which is optional, once none is left. These
-rows in lemonaid's inbox, one per file, are what marj showed before it had deliveries:
+rows in lemonaid's inbox are what marj showed before it had deliveries: for each file, a row
+under each lemon whose comments you haven't read, and one under no lemon for everyone
+else's:
 
 ```toml
 [[notifications.deliveries]]
@@ -66,9 +68,20 @@ unread_file = "~/.local/state/marj/kint/unread.md"
 
 [[notifications.deliveries]]
 name = "lemonaid"
-show = "lemonaid inbox add {channel} {summary} -n {title} --under '' --hide-when-read --metadata {metadata}"
-clear = "lemonaid inbox read --channel {channel}"
+show = "marj lemonaid-inbox show {path}"
+clear = "marj lemonaid-inbox clear {path}"
 ```
+
+- `marj lemonaid-inbox` finds a lemon by the Lemon-ID its comments are signed with, among
+  the lemons running with a brief (`lemonaid lemon ls`, lemonaid 0.174.0 or later; with an
+  older lemonaid every comment goes in the row under no lemon). A lemon that has ended keeps
+  the row it had; one that ended before marj ever showed its row, and a comment signed by
+  name alone, go in the row under no lemon. A row is shown again only when its own
+  comments change, so a row you dismissed stays dismissed while another lemon's changes.
+  It keeps what each row showed in marj's state directory (`lemonaid-inbox.json`), with
+  each lemon's channel once found. Enter on a lemon's row (lemonaid's `editor` opener,
+  with `--lemon {under}`) opens the file at the newest comment that row showed, reading
+  nothing.
 
 - kint splits a command into words as a shell would, then fills in each word's values,
   and runs it with no shell, so a comment's text can't become part of a command. The
@@ -77,14 +90,17 @@ clear = "lemonaid inbox read --channel {channel}"
   `Peter: is this still true?`), `{title}` (`↳ 💬 plan.md · 2 unread`), `{metadata}`
   (`{"opener": "editor", "path", "open_uri"}` as JSON, which lemonaid's `editor` opener
   reads), `{path}`, `{document_key}` (kint's key for the file) and `{count}`. A command also
-  gets the file's unread comments on stdin, as a JSON list of messages.
+  gets the file's unread comments on stdin, as a JSON list of `{message, said, link}`: the
+  message, the line the unread file shows for it, and the link to the comment.
 - Each delivery needs a `name` of its own, since kint records per name what it showed. A
   command that fails, or runs longer than 30 seconds and is stopped, is logged, and kint
-  runs it again the next time any file is reported. Commands run in the editor server's
-  background, so a slow one never holds up the editor; a CLI command waits for them.
+  runs it again the next time any file is reported. After a command fails to show or clear
+  a file, kint shows it again, or clears it once nothing is unread, since the command may
+  have done part of it. Commands run in the editor server's background, so a slow one
+  never holds up the editor; a CLI command waits for them.
 - kint never asks a delivery what you dismissed. Dismissing a row in lemonaid's inbox
   doesn't read the comments: reading them in an editor does. A dismissed row comes back
-  when the file's unread comments change, and counts all of them.
+  when the comments it counts change (with `marj lemonaid-inbox`, that row's own).
 - You read a comment when you move onto it in an editor's comments panel, when you reply
   below it (which reads the comments above your reply in its branch), or when you resolve
   it (which reads it and the replies below it that the file held when you resolved it, so a
@@ -419,8 +435,6 @@ marj comments strip <path>
   back with it if it comes back. With lemonaid's rows configured, Enter on a row runs the
   `[inbox.openers]` `editor` command
   ([inbox-items.md](https://github.com/petergaultney/lemonaid/blob/main/docs/inbox-items.md)).
-  Until lemons sign with identities, a lemon's reply goes in the file's row too, not under
-  the lemon.
 - The editor server reports an open document whenever its comments change, and
   `marj.scan` reports a file no editor has open, for a client that sees files change on
   disk, as the Obsidian plugin does for its vault. A file whose threads can't be read whole
@@ -534,7 +548,7 @@ marj editor notify <message>
 
 `open` shows a file in an editor with `window/showDocument`: in an editor that already has the file open, in any buffer, wherever it is, else in a new editor beside the lemon. A second nvim on the file would stop at the swap-file prompt, and two buffers on one file can overwrite each other's changes. The server knows only the Python, Markdown and HTML files the editor gave it, so for any other file it asks the editor (`marj/holds`, a request with `{uri}` answered `{holds}`). Every editor is asked at once, so a stalled one holds up the rest for at most a second; one that doesn't say in time, or whose server can't get an answer from it, is asked last. When several have the file open, the one in the caller's terminal workspace comes first, then the newest.
 
-The lemon is the one `--lemon` names, as the inbox opener does with the row's lemon (`{under}`); without it, or with an empty `--lemon` (a row drawn under no lemon), the lemon still running whose reply in the file you haven't read is newest, found by the Lemon-ID the reply is signed with, else the caller when a lemon runs the command. With no line asked for, it opens at the newest reply by a lemon that you haven't read, in an editor's buffer when one has the file open. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI. With no lemon at all, as when you run the command in a shell, `open` asks the servers whose workspace holds the path, then the one in your own terminal workspace; with none answering, it prints why and exits 1.
+The lemon is the one `--lemon` names, as the inbox opener does with the row's lemon (`{under}`), and with no line asked for it opens at the newest comment that lemon's row last showed (`marj lemonaid-inbox`), reading nothing; without it, or with an empty `--lemon` (a row drawn under no lemon), the lemon still running whose reply in the file you haven't read is newest, found by the Lemon-ID the reply is signed with, else the caller when a lemon runs the command. With no line asked for, it opens at the newest reply by a lemon that you haven't read, in an editor's buffer when one has the file open. When lemonaid can't open an editor beside the lemon, `open` exits 1, and the inbox falls back to the row's URI. With no lemon at all, as when you run the command in a shell, `open` asks the servers whose workspace holds the path, then the one in your own terminal workspace; with none answering, it prints why and exits 1.
 
 A new editor is `$EDITOR` (else nvim), started with `+<line>` before the file, as vi and emacs take it, in a new window or tab beside the lemon (`lemonaid lemon open-beside`; see [open-beside.md](https://github.com/petergaultney/lemonaid/blob/main/docs/open-beside.md)). It closes when you quit the editor. Only nvim and emacs (`emacs` or `emacsclient`) have a marj client, so marj warns that any other editor opens the file without its comments. The program is found on `PATH` first, so a missing one fails here and the inbox falls back to the row's URI.
 

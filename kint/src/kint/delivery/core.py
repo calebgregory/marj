@@ -79,6 +79,16 @@ class _Unread(ty.TypedDict):
     about: str | None  # for a resolution, the first line of what it resolves
 
 
+class Entry(ty.TypedDict):
+    """What a command gets on stdin for each unread message, as JSON: the message, the line the
+    unread file shows for it (`Peter: is this still true?`, `Peter resolved: grams?`), and
+    the link to it, which kint passes on as it was given."""
+
+    message: Message
+    said: str
+    link: str | None
+
+
 class _Listed(ty.NamedTuple):
     document_key: str
     path: pathlib.Path
@@ -222,7 +232,7 @@ class _Shown(ty.NamedTuple):
     """What a command delivery last showed for a document."""
 
     path: pathlib.Path
-    keys: frozenset[str]
+    keys: frozenset[str] | None  # None after a show or clear that failed: what it shows is unknown
 
 
 class _Plan(ty.NamedTuple):
@@ -232,8 +242,9 @@ class _Plan(ty.NamedTuple):
 
 def _plan(shown: abc.Mapping[str, _Shown], listed: abc.Sequence[_Listed]) -> _Plan:
     """What a command delivery has to do, from what it last showed (*shown*, by document
-    key) and what is *listed* now: clear each document it showed that is no longer listed,
-    and show each listed one whose unread messages differ from what it last showed. One it
+    key) and what is *listed* now: clear each document it showed, or tried to, that is no
+    longer listed, and show each listed one whose unread messages differ from what it last
+    showed, or whose last show or clear failed, since a command may have done part of it. One it
     already showed isn't shown again because another delivery failed, so a row the reader
     dismissed stays dismissed."""
     listed_keys = {each.document_key for each in listed}
@@ -279,7 +290,7 @@ def _bring_in_line(
     """Carry out *config*'s `_plan`, recording what it showed; the documents whose command
     failed."""
     shown = {
-        document_key: _Shown(pathlib.Path(path), frozenset(json.loads(keys)))
+        document_key: _Shown(pathlib.Path(path), _shown_keys(json.loads(keys)))
         for document_key, path, keys in conn.execute(
             "SELECT document_key, path, keys FROM shown WHERE delivery = ?", (config.name,)
         )
@@ -293,18 +304,26 @@ def _bring_in_line(
         except commands.Failed as error:
             failed.add(document_key)
             _LOG.warning("%s couldn't clear %s: %s", config.name, path, error)
+            conn.execute(
+                "UPDATE shown SET keys = 'null' WHERE delivery = ? AND document_key = ?",
+                (config.name, document_key),
+            )
             continue
         conn.execute(
             "DELETE FROM shown WHERE delivery = ? AND document_key = ?", (config.name, document_key)
         )
     for each in plan.to_show:
-        messages = [u["message"] for u in each.unread]
+        entries = [_entry(u) for u in each.unread]
         values = _values(each.path, each.document_key, each.unread)
         try:
-            _run(deliveries, config.show, values, messages, holding)
+            _run(deliveries, config.show, values, entries, holding)
         except commands.Failed as error:
             failed.add(each.document_key)
             _LOG.warning("%s couldn't show %s: %s", config.name, each.path, error)
+            conn.execute(
+                "INSERT OR REPLACE INTO shown VALUES (?, ?, ?, 'null')",
+                (config.name, each.document_key, str(each.path)),
+            )
             continue
         conn.execute(
             "INSERT OR REPLACE INTO shown VALUES (?, ?, ?, ?)",
@@ -313,16 +332,20 @@ def _bring_in_line(
     return failed
 
 
+def _shown_keys(loaded: list[str] | None) -> frozenset[str] | None:
+    return None if loaded is None else frozenset(loaded)
+
+
 def _run(
     deliveries: Deliveries,
     words: tuple[str, ...],
     values: dict[str, str],
-    messages: list[Message],
+    entries: list[Entry],
     holding: int,
 ) -> None:
     commands.run(
         commands.fill(words, values),
-        json.dumps(messages),
+        json.dumps(entries),
         timeout=deliveries.command_timeout,
         holding=holding,
     )
@@ -339,6 +362,11 @@ def _values(path: pathlib.Path, document_key: str, unread: list[_Unread]) -> dic
         "document_key": document_key,
         "count": str(len(unread)),
     }
+
+
+def _entry(unread: _Unread) -> Entry:
+    # an entry 2b's kint stored has no link
+    return Entry(message=unread["message"], said=_said(unread), link=unread.get("link"))
 
 
 def _written(unread: _Unread) -> dt.datetime:

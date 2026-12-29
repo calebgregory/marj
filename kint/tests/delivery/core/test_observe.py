@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import pathlib
@@ -263,7 +264,7 @@ def test_a_comment_that_looks_like_a_command_runs_nothing(
     ]
 
 
-def test_a_command_gets_the_unread_messages_on_stdin(
+def test_a_command_gets_each_unread_message_with_what_it_says_and_its_link_on_stdin(
     tmp_path: pathlib.Path, recorder: pathlib.Path
 ) -> None:
     store = _store(tmp_path)
@@ -272,13 +273,21 @@ def test_a_command_gets_the_unread_messages_on_stdin(
     )
     path = _document(tmp_path)
     reply = message()
+    resolution = message(comment_id="c01", kind="resolution", at="2026-12-23T03:00:00Z")
+    places = {
+        **_places(reply, line=5),
+        resolution["key"]: delivery.Place(link="L3", resolves=calebs_comment()["key"]),
+    }
 
     delivery.observe(
         local, store, deliveries, document_key=str(path), path=path,
-        messages=[calebs_comment(), reply], places=_places(reply), reader=CALEB,
+        messages=[calebs_comment(), reply, resolution], places=places, reader=CALEB,
     )  # fmt: skip
 
-    assert json.loads(_runs(recorder)[0]["stdin"]) == [reply]
+    assert json.loads(_runs(recorder)[0]["stdin"]) == [
+        {"message": reply, "said": "Peter: a reply", "link": "L5"},
+        {"message": resolution, "said": "Peter resolved: a reply", "link": "L3"},
+    ]
 
 
 def test_a_failing_command_is_run_again_when_any_document_is_next_observed(
@@ -309,6 +318,83 @@ def test_a_failing_command_is_run_again_when_any_document_is_next_observed(
 
     assert [run["argv"] for run in _runs(recorder)] == [[str(path)], [str(path)]]
     assert untold_after_the_retry == [] and revisited == []
+
+
+def test_a_document_whose_show_failed_is_cleared_once_nothing_is_unread(
+    tmp_path: pathlib.Path, recorder: pathlib.Path
+) -> None:
+    """The command may have shown part of the document before it failed."""
+    store = _store(tmp_path)
+    deliveries = delivery.open_deliveries(
+        tmp_path / "state",
+        [delivery.from_templates("rec", f"{recorder} show {{path}}", f"{recorder} clear {{path}}")],
+    )
+    path, reply = _document(tmp_path), message()
+    failing = recorder.with_name("recorder.log.fail")
+    failing.touch()
+    observe = functools.partial(
+        delivery.observe, local, store, deliveries, document_key=str(path), path=path,
+        places=_places(reply), reader=CALEB,
+    )  # fmt: skip
+    observe(messages=[calebs_comment(), reply])
+    failing.unlink()
+    kint.mark_as_read(store, str(path), [reply["key"]], CALEB)
+
+    observe(messages=[calebs_comment(), reply])
+
+    assert [run["argv"] for run in _runs(recorder)] == [["show", str(path)], ["clear", str(path)]]
+
+
+def test_a_document_whose_show_failed_is_shown_again_when_it_goes_back_to_what_was_shown(
+    tmp_path: pathlib.Path, recorder: pathlib.Path
+) -> None:
+    store = _store(tmp_path)
+    deliveries = delivery.open_deliveries(
+        tmp_path / "state", [delivery.from_templates("rec", f"{recorder} {{count}}")]
+    )
+    path = _document(tmp_path)
+    first, second = message(), message(comment_id="p02", at="2026-12-23T02:00:00Z")
+    observe = functools.partial(
+        delivery.observe, local, store, deliveries, document_key=str(path), path=path,
+        places=_places(first, second), reader=CALEB,
+    )  # fmt: skip
+    observe(messages=[calebs_comment(), first])
+    failing = recorder.with_name("recorder.log.fail")
+    failing.touch()
+    observe(messages=[calebs_comment(), first, second])
+    failing.unlink()
+
+    observe(messages=[calebs_comment(), first])
+
+    assert [run["argv"] for run in _runs(recorder)] == [["1"], ["2"], ["1"]]
+
+
+def test_a_document_whose_clear_failed_is_shown_again_when_its_file_comes_back_unchanged(
+    tmp_path: pathlib.Path, recorder: pathlib.Path
+) -> None:
+    """The command may have cleared part of the document before it failed."""
+    store = _store(tmp_path)
+    deliveries = delivery.open_deliveries(
+        tmp_path / "state",
+        [delivery.from_templates("rec", f"{recorder} show {{path}}", f"{recorder} clear {{path}}")],
+    )
+    path, reply = _document(tmp_path), message()
+    observe = functools.partial(
+        delivery.observe, local, store, deliveries, document_key=str(path), path=path,
+        messages=[calebs_comment(), reply], places=_places(reply), reader=CALEB,
+    )  # fmt: skip
+    observe()
+    text = path.read_text()
+    path.unlink()
+    failing = recorder.with_name("recorder.log.fail")
+    failing.touch()
+    observe()
+    failing.unlink()
+    path.write_text(text)
+
+    observe()
+
+    assert [run["argv"][0] for run in _runs(recorder)] == ["show", "clear", "show"]
 
 
 def _observe_unchanged(

@@ -11,7 +11,7 @@
 
 #### Changed
 
-- **Breaking: marj no longer shows rows in lemonaid's inbox by itself.** To keep a row for each file with unread comments, add these lines to marj's config:
+- **Breaking: marj no longer shows rows in lemonaid's inbox by itself.** To keep them, a row for each file under each lemon whose comments you haven't read, and one under no lemon for everyone else's, add these lines to marj's config. Rows under lemons need lemonaid 0.174.0 or later (`lemonaid lemon ls --json`); with an older one, every comment goes in the row under no lemon.
 
   ```toml
   [[notifications.deliveries]]
@@ -19,11 +19,11 @@
 
   [[notifications.deliveries]]
   name = "lemonaid"
-  show = "lemonaid inbox add {channel} {summary} -n {title} --under '' --hide-when-read --metadata {metadata}"
-  clear = "lemonaid inbox read --channel {channel}"
+  show = "marj lemonaid-inbox show {path}"
+  clear = "marj lemonaid-inbox clear {path}"
   ```
 
-- **Breaking: dismissing a row in lemonaid's inbox no longer reads its comments.** Reading them in an editor does. A dismissed row comes back when the file's unread comments change.
+- **Breaking: dismissing a row in lemonaid's inbox no longer reads its comments.** Reading them in an editor does. A dismissed row comes back when its own comments change. Enter on a row under a lemon opens the file at the newest comment that row showed; on the row under no lemon, at the newest unread reply by a lemon, as `marj editor open` does.
 - **Breaking: a file a lemon comments in with `--self` needs this marj or later.** The comment names the lemon's identity (above), and the file holds a record of it, whatever your identity order lists. marj 0.4.0 and earlier report that record as an error: they still show the threads, but they stop telling you of new replies in the file, and `strip` refuses it. Update marj for everyone who opens files your lemons comment in, and restart editors that have marj running.
 - **What you have read, and who hears of a new comment, are kept by kint, a package beside marj that marj now depends on.** If you run marj from a checkout (`uv tool install -e`), install it again, so that kint is installed too.
 - **A comment by your own lemon notifies you in any thread; another lemon's, only in threads you started or wrote in.** Your own lemons are those that have signed a comment with `--self` on this machine since you installed this marj; marj keeps their Lemon-IDs in `~/.local/state/marj/my-lemons`. Before, any lemon's new thread notified you, and so did a lemon's reply to your comment in any thread.

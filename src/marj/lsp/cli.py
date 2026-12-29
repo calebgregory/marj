@@ -19,7 +19,7 @@ import sqlite3
 import sys
 import typing as ty
 
-from .. import config, host, identity, location
+from .. import config, host, identity, lemonaid_inbox, location
 from ..comments import listing, model, notifications, parse
 from . import registry
 
@@ -60,16 +60,18 @@ def _open(a: argparse.Namespace) -> None:
     holding, silent = _probe(servers, target) if servers else ([], set())
 
     # The lemons' replies you haven't read, the newest first, which an editor finds in its
-    # buffer, where an unsaved reply is too. With no line asked for, it opens at the newest. A
-    # lemon that has ended still counts here: you haven't read its reply, though there is
-    # nothing to open an editor beside. `--lemon` doesn't choose among them.
-    by_lemons = _unread_by_lemons(target, holding)
+    # buffer, where an unsaved reply is too. With no line asked for, it opens at the newest
+    # comment `--lemon`'s inbox row showed, else at the newest of these. A lemon that has
+    # ended still counts here: you haven't read its reply, though there is nothing to open
+    # an editor beside.
+    doc = _doc_in_view(target, holding)
+    by_lemons = _unread_by_lemons(target, doc)
     reply = (
         a.comment
         if a.comment is not None
-        else by_lemons[0].id
-        if by_lemons and a.line is None
         else None
+        if a.line is not None
+        else _newest_in_row(target, a.lemon, doc) or (by_lemons[0].id if by_lemons else None)
     )
     show = functools.partial(_show_in_one_of, a, target, reply)
     unreachable: list[str] = []
@@ -184,23 +186,37 @@ def _unique(records: list[registry.Record]) -> list[registry.Record]:
     return unique
 
 
-def _unread_by_lemons(target: pathlib.Path, holding: list[registry.Record]) -> list[model.Comment]:
-    """From the buffer of an editor that has *target* open, where an unsaved reply is too, else
-    from the file."""
+def _doc_in_view(target: pathlib.Path, holding: list[registry.Record]) -> model.Document | None:
+    """*target* from the buffer of an editor that has it open, where an unsaved reply is too,
+    else from the file."""
     kind = model.file_kind(str(target))
     in_a_buffer = next(
         (found for record in holding if (found := _buffer_text(record, target)) is not None),
         None,
     )
     text = in_a_buffer if in_a_buffer is not None else _text_on_disk(target)
-    if kind is None or text is None:
+    return None if kind is None or text is None else parse.parse(text, kind)
+
+
+def _unread_by_lemons(target: pathlib.Path, doc: model.Document | None) -> list[model.Comment]:
+    if doc is None:
         return []
     mine = identity.mine(config.load())
     try:
-        return notifications.unread_by_lemons(target, parse.parse(text, kind), mine)
+        return notifications.unread_by_lemons(target, doc, mine)
     except (OSError, sqlite3.Error) as error:  # it opens without a line to go to
         print(f"marj: couldn't ask kint for an unread reply: {error}", file=sys.stderr)
         return []
+
+
+def _newest_in_row(target: pathlib.Path, lemon: str, doc: model.Document | None) -> str | None:
+    if not lemon or doc is None:
+        return None
+    try:
+        return lemonaid_inbox.newest_shown(target, lemon, doc)
+    except OSError as error:  # it opens at the newest unread reply instead
+        print(f"marj: couldn't read what the inbox row showed: {error}", file=sys.stderr)
+        return None
 
 
 def _line_on_disk(target: pathlib.Path, reply: str) -> int | None:
@@ -369,7 +385,7 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
         "--lemon",
         default="",
         help="the lemon (its channel) the file is about, as an inbox opener's {under} gives it."
-        " A new editor opens beside it. Without it, or empty, the lemon is the one still"
+        " A new editor opens beside it, at the newest comment its inbox row showed. Without it, or empty, the lemon is the one still"
         " running whose reply in the file you haven't read is newest, else the caller",
     )
     opening.add_argument(

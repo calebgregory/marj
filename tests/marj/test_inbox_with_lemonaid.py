@@ -25,7 +25,7 @@ def docs_config(tmp_path, monkeypatch, real_lemonaid) -> None:
     settings = tmp_path / "marj.toml"
     settings.write_text(
         'author = "Caleb"\n[identity]\nprefer = ["config"]\n\n'
-        + lemonaid_deliveries_from_the_docs(str(real_lemonaid))
+        + lemonaid_deliveries_from_the_docs()
     )
     monkeypatch.setenv("MARJ_CONFIG", str(settings))
 

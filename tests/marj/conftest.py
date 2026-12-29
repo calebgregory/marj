@@ -52,6 +52,9 @@ def _marj_state_and_a_fake_lemonaid(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("FAKE_LEMON_ID", raising=False)
     monkeypatch.delenv("FAKE_BRIEF_DOWN", raising=False)
     monkeypatch.delenv("FAKE_LEMONS", raising=False)
+    monkeypatch.delenv("FAKE_LEMON_CHANNELS", raising=False)
+    monkeypatch.delenv("FAKE_LEMON_LS_DOWN", raising=False)
+    monkeypatch.delenv("FAKE_LEMONAID_TOO_OLD", raising=False)
     monkeypatch.delenv("FAKE_TERMINAL_REFUSES", raising=False)
 
 
@@ -103,18 +106,19 @@ def terminal_commands() -> list[list[str]]:
 _DOCS: ty.Final = pathlib.Path(__file__).parents[2] / "docs" / "marj.md"
 
 
-def lemonaid_deliveries_from_the_docs(lemonaid: str, state_dir: str | None = None) -> str:
+def lemonaid_deliveries_from_the_docs(state_dir: str | None = None) -> str:
     """The `[[notifications.deliveries]]` docs/marj.md gives for lemonaid's rows, as TOML, with
-    *lemonaid* for the `lemonaid` command and the unread file in *state_dir*, else in
-    `MARJ_STATE_DIR`."""
+    this checkout's marj for the `marj` command, which asks the `lemonaid` that
+    `MARJ_LEMONAID` names, and the unread file in *state_dir*, else in `MARJ_STATE_DIR`."""
     block = next(
         found
         for found in re.findall(r"```toml\n(.*?)```", _DOCS.read_text(), re.DOTALL)
         if 'name = "lemonaid"' in found
     )
     in_test_state = block.replace("~/.local/state/marj", state_dir or os.environ["MARJ_STATE_DIR"])
-    with_command = in_test_state.replace('= "lemonaid ', f'= "{lemonaid} ')
-    assert "~" not in with_command and with_command.count(lemonaid) == 2
+    this_marj = f"{sys.executable} -m marj"
+    with_command = in_test_state.replace('= "marj ', f'= "{this_marj} ')
+    assert "~" not in with_command and with_command.count(this_marj) == 2
     return with_command
 
 
@@ -123,8 +127,6 @@ def add_lemonaid_deliveries(environ: ty.Mapping[str, str] = os.environ) -> None:
     say, through its `MARJ_LEMONAID`."""
     settings = pathlib.Path(environ["MARJ_CONFIG"])
     assert _LAST_RESORT not in settings.parents, "give the test a config of its own first"
-    deliveries = lemonaid_deliveries_from_the_docs(
-        environ["MARJ_LEMONAID"], environ["MARJ_STATE_DIR"]
-    )
+    deliveries = lemonaid_deliveries_from_the_docs(environ["MARJ_STATE_DIR"])
     with settings.open("a") as appending:
         appending.write("\n" + deliveries)

@@ -7,7 +7,9 @@ take that many seconds first. Each `inbox add` is recorded, as its channel and m
 `FAKE_LEMONAID_STATE` with `.adds` after it. `FAKE_LEMONS` holds what `lemon where` answers for each channel,
 as JSON, and both `lemon where` and `lemon open-beside` fail for a channel not in it, as for a
 lemon that has ended; else `lemon open-beside` and `go` succeed, unless `FAKE_TERMINAL_REFUSES`
-is set, and each is recorded as a line of JSON in `FAKE_LEMONAID_STATE` with `.terminal` after it."""
+is set, and each is recorded as a line of JSON in `FAKE_LEMONAID_STATE` with `.terminal` after it.
+`lemon ls --json` lists the lemons `FAKE_LEMON_CHANNELS` maps from Lemon-ID to channel, and fails
+with `FAKE_LEMON_LS_DOWN` set, or as a lemonaid without it does with `FAKE_LEMONAID_TOO_OLD`."""
 
 import argparse
 import json
@@ -49,6 +51,19 @@ def main() -> int:
         signature = os.environ.get("FAKE_SIGNATURE", "")
         print(signature or "no signature: no brief")
         return 0 if signature else 2
+    if args[:2] == ["lemon", "ls"]:
+        if os.environ.get("FAKE_LEMONAID_TOO_OLD"):  # as argparse says it before 0.174.0
+            print(
+                "lemonaid lemon: error: argument lemon_command: invalid choice: 'ls'",
+                file=sys.stderr,
+            )
+            return 2
+        if os.environ.get("FAKE_LEMON_LS_DOWN"):
+            print("lemonaid: the database is locked", file=sys.stderr)
+            return 1
+        channels = json.loads(os.environ.get("FAKE_LEMON_CHANNELS") or "{}")
+        print(json.dumps([{"lemon_id": i, "channel": c} for i, c in channels.items()]))
+        return 0
     if args[:2] == ["lemon", "where"]:
         if args[2] not in lemons:
             return _no_lemon("where", args[2])

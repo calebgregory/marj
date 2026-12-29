@@ -5,6 +5,7 @@ marj migrate <paths>   rewrite files an earlier marj or pith wrote in today's ma
 marj lsp               the language server an editor starts
 marj editor …          open a file or show a message in that editor
 marj doc-plugin        lemonaid's document plugin, which lemonaid starts
+marj lemonaid-inbox …  show a file's unread comments in lemonaid's inbox, under each lemon
 marj skills-dir        the directory of marj's skills, for lemonaid's [[skills.sources]]
 """
 
@@ -12,7 +13,7 @@ import argparse
 import pathlib
 import typing as ty
 
-from . import doc_plugin
+from . import doc_plugin, lemonaid_inbox
 from .comments import cli as comments_cli
 from .lsp import cli as lsp_cli
 
@@ -36,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     comments_cli.setup_parser(subparsers)
     comments_cli.setup_migrate_parser(subparsers)
     lsp_cli.setup_parser(subparsers)
+    lemonaid_inbox.setup_parser(subparsers)
     subparsers.add_parser(
         "doc-plugin", help="serve lemonaid's document plugin protocol"
     ).set_defaults(func=_doc_plugin)

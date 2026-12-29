@@ -66,6 +66,17 @@ def test_a_command_past_its_time_is_stopped_with_what_it_started(tmp_path: pathl
         commands.run(["sh", "-c", script], "", timeout=0.5, holding=0)
 
     assert time.monotonic() - started < 5
-    sleeper = int(pid_file.read_text())
-    with pytest.raises(ProcessLookupError):
-        os.kill(sleeper, 0)
+    assert _is_gone_within(int(pid_file.read_text()), seconds=5)
+
+
+def _is_gone_within(pid: int, *, seconds: float) -> bool:
+    """Whether process *pid* is gone within *seconds*: a killed process whose parent has gone
+    too lingers until the system reaps it."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
