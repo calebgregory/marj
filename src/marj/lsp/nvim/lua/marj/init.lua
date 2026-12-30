@@ -144,6 +144,40 @@ end
 -- has loaded the file or had its threads: held until the buffer has threads, and dropped
 -- after a few seconds.
 local pending_reveal
+local reveal_timer
+
+-- The window a "go to definition" of ours was asked in, and its tag stack and jump list then:
+-- the jump that follows the answer adds to them (to the jump list alone with 'notagstack'),
+-- and a reveal that comes with the answer waits until it has, since nvim can read the reveal
+-- while it still waits for the answer, before it jumps.
+local awaited_jump
+
+local function jump_mark(win)
+  local stack = vim.fn.gettagstack(win)
+  local jumps, at = unpack(vim.fn.getjumplist(win))
+  return vim.inspect({ stack.length, stack.curidx, stack.items[#stack.items], #jumps, at, jumps[#jumps] })
+end
+
+vim.api.nvim_create_autocmd("LspRequest", {
+  group = vim.api.nvim_create_augroup("marj_jumps", { clear = true }),
+  callback = function(ev)
+    local request = ev.data.request
+    local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    if request.type == "pending" and request.method == "textDocument/definition"
+      and client and client.name == "marj" then
+      local win = vim.api.nvim_get_current_win()
+      awaited_jump = { win = win, mark = jump_mark(win) }
+    end
+  end,
+})
+
+local function jump_awaited()
+  local jump = awaited_jump
+  if not jump then return false end
+  if vim.api.nvim_win_is_valid(jump.win) and jump_mark(jump.win) == jump.mark then return true end
+  awaited_jump = nil
+  return false
+end
 
 local function try_reveal()
   local want = pending_reveal
@@ -162,6 +196,9 @@ local function try_reveal()
       return vim.api.nvim_win_get_tabpage(win) == here
     end))
   if not shown then return end
+  -- a link in the file itself is in the buffer already, so the file showing says nothing of
+  -- whether nvim has jumped
+  if want.after_a_jump and jump_awaited() then return end
   for _, thread in ipairs(held.threads) do
     if thread.root.id == want.thread then
       pending_reveal = nil
@@ -177,10 +214,21 @@ function M.on_reveal(_, params)
     thread = params.thread,
     comment = params.comment ~= vim.NIL and params.comment or nil,
     focus = params.focus == true,
+    after_a_jump = params.at ~= nil and params.at ~= vim.NIL,
     until_ms = vim.uv.now() + 5000,
   }
-  -- the file may still be loading, or waiting for its threads; try once it has them
-  vim.schedule(try_reveal)
+  -- the file may still be loading, waiting for its threads, or not yet jumped to: try until
+  -- it is done or too old
+  -- one timer, which a later reveal restarts
+  reveal_timer = reveal_timer or vim.uv.new_timer()
+  reveal_timer:start(0, 50, vim.schedule_wrap(function()
+    try_reveal()
+    if not pending_reveal and reveal_timer then
+      reveal_timer:stop()
+      reveal_timer:close()
+      reveal_timer = nil
+    end
+  end))
 end
 
 function M.on_threads(_, params, ctx)

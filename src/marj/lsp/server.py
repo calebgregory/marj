@@ -608,13 +608,20 @@ def _definition(ls: CommentsServer, params: types.DefinitionParams) -> list[type
     if landed is None:
         _show(ls, f"marj: the comment {link.comment_id} is gone from {link.path.name}")
     else:
-        # after the answer, so after the editor's jump, which moves the cursor to the file: a
-        # reveal before it, in a file already showing, would open the panel only for the jump
-        # to take the cursor back
+        # after the answer, and saying it goes with one (`at`), so the client reveals only once
+        # it has jumped: a reveal before the jump, in a file already showing, would open the
+        # panel only for the jump to take the cursor back. An editor may read this while it
+        # still waits for the answer, so the order alone doesn't do.
         asyncio.get_running_loop().call_soon(
             ls.protocol.notify,
             following.REVEAL,
-            {"uri": uri, "thread": landed.thread_id, "comment": landed.parent_id, "focus": True},
+            {
+                "uri": uri,
+                "thread": landed.thread_id,
+                "comment": landed.parent_id,
+                "focus": True,
+                "at": {"line": at.line, "character": at.character},
+            },
         )
     point = types.Position(line=at.line, character=at.character)
     return [types.Location(uri=uri, range=types.Range(start=point, end=point))]

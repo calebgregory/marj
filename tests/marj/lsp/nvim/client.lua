@@ -1800,6 +1800,91 @@ local function settled_at_a_reply()
   where = settled()
   check("go to definition on a link in the file itself: the cursor settles in the panel on the comment the reply answers",
     where[1], where)
+
+  -- the same, with nvim reading the reveal while it still waits for the answer, as it can on a
+  -- slow machine: the answer comes 300 ms after the reveal
+  local function with_a_late_answer(follow)
+    local real = vim.lsp.buf_request_sync
+    vim.lsp.buf_request_sync = function(...)
+      local results = { real(...) }
+      vim.wait(300, function() return false end, 10)
+      return unpack(results)
+    end
+    local ok, err = pcall(follow)
+    vim.lsp.buf_request_sync = real
+    if not ok then error(err) end
+  end
+  local function follow_self_link(path, lines, row, col)
+    vim.fn.writefile(lines, path)
+    if panel.is_open() then panel.close() end
+    vim.cmd("edit " .. path)
+    local buf = vim.api.nvim_get_current_buf()
+    wait(8000, function() return state.get(buf) ~= nil end)
+    vim.api.nvim_win_set_cursor(0, { row, col })
+    vim.v.errmsg = ""
+    with_a_late_answer(function() vim.api.nvim_feedkeys(vim.keycode("<C-]>"), "x", false) end)
+    local where = settled()
+    where[#where + 1] = vim.v.errmsg  -- E1299 when the panel took the window mid-jump
+    return where
+  end
+  local self_path = vim.fn.resolve(work) .. "/settled-self.md"
+  local thread_lines = {
+    "<!-- [marj:threads]",
+    '{"id": "k7q", "author": "Caleb Gregory", "at": "2026-12-16T10:00:00Z", "body": "grams?"}',
+    '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}',
+    '{"id": "p1b", "re": "p1a", "author": "Peter", "at": "2026-12-16T10:02:00Z", "body": "and more"}',
+    "-->",
+  }
+  where = follow_self_link(self_path, vim.list_extend({
+    "See [Peter](<" .. self_path .. ":3#marj:p1b>).",
+    "",
+    "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.",
+    "",
+  }, thread_lines), 1, 6)
+  check("a link in the file itself, the answer late: the cursor settles in the panel on the comment the reply answers",
+    where[1] and not where[4]:find("E1299", 1, true), where)
+  -- the link inside the thread's own anchor, the cursor where the jump lands: nvim must
+  -- finish its jump before the panel takes the cursor
+  where = follow_self_link(self_path, vim.list_extend({
+    "Scale <!--[marj:k7q]-->[Peter](<" .. self_path .. ":1#marj:p1b>)<!--[/marj:k7q]-->.",
+    "",
+  }, thread_lines), 1, 23)
+  check("a link in its own thread's anchor, the cursor already where the jump lands: the cursor settles in the panel, without an error",
+    where[1] and not where[4]:find("E1299", 1, true), where)
+  -- an anchor that opens at the end of a line, past where nvim can put the cursor
+  where = follow_self_link(self_path, vim.list_extend({
+    "See [Peter](<" .. self_path .. ":3#marj:p1b>).",
+    "",
+    "😀 Scale <!--[marj:k7q]-->",
+    "the flour<!--[/marj:k7q]-->.",
+    "",
+  }, thread_lines), 1, 6)
+  check("an anchor that opens at a line's end: the cursor settles in the panel on the comment the reply answers",
+    where[1] and not where[4]:find("E1299", 1, true), where)
+  -- with 'notagstack' the jump adds nothing to the tag stack, but still to the jump list
+  vim.o.tagstack = false
+  where = follow_self_link(self_path, vim.list_extend({
+    "See [Peter](<" .. self_path .. ":3#marj:p1b>).",
+    "",
+    "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.",
+    "",
+  }, thread_lines), 1, 6)
+  vim.o.tagstack = true
+  check("with 'notagstack', the answer late: the cursor settles in the panel on the comment the reply answers",
+    where[1] and not where[4]:find("E1299", 1, true), where)
+
+  -- reveals that can't land yet keep one timer between them, not one each
+  local function timers()
+    local count = 0
+    vim.uv.walk(function(handle) if handle:get_type() == "timer" then count = count + 1 end end)
+    return count
+  end
+  local before = timers()
+  for _ = 1, 30 do
+    require("marj").on_reveal(nil, { uri = vim.uri_from_fname(self_path), thread = "gone", comment = vim.NIL, focus = true })
+  end
+  check("thirty reveals waiting for a thread that isn't there keep one timer", timers() - before <= 1,
+    { before = before, after = timers() })
   if panel.is_open() then panel.close() end
   vim.cmd("tabonly")
 end

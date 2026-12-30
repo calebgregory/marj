@@ -21,7 +21,8 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           python-version: ${{ matrix.python }}
-      - run: uv run --with pytest-github-actions-annotate-failures pytest -q -rs -n auto
+      # the slowest tests' times, to tell a slow runner from a stall
+      - run: uv run --with pytest-github-actions-annotate-failures pytest -q -rs -n auto --durations=15
 
   # kint, marj's notification store, is a project of its own in kint/.
   kint:

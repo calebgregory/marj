@@ -11,7 +11,9 @@ from ..comments import model, threads
 # What the server sends an editor with a landing: open the panel at `thread` in the document
 # at `uri`, its cursor on `comment` when there is one, taking the cursor there with `focus`,
 # as "go to definition" does, and leaving it where it is without, as `marj editor open`
-# without `--focus` does.
+# without `--focus` does. One that comes with a "go to definition" answer carries `at`, the
+# position answered: the editor can read it while it still waits for the answer, so it
+# reveals once it has jumped.
 REVEAL: ty.Final = "marj/reveal"
 
 

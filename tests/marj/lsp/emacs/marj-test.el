@@ -1594,6 +1594,19 @@ point back to the file."
           (marj-test--visit linked)
           (marj-test--goto-line 1 6)
           (marj-test--keys "M-.")
+          (should (equal (marj-test--settled-on) "p1a"))
+          ;; the same, with the answer 300 ms late and timers running meanwhile, as a slow
+          ;; machine can have it: the reveal comes before xref jumps
+          (fresh)
+          (marj-test--visit linked)
+          (marj-test--goto-line 1 6)
+          (cl-letf* ((real (symbol-function 'jsonrpc-request))
+                     ((symbol-function 'jsonrpc-request)
+                      (lambda (connection method &rest rest)
+                        (prog1 (apply real connection method rest)
+                          (when (eq method :textDocument/definition)
+                            (marj-test--settle 0.3))))))
+            (marj-test--keys "M-."))
           (should (equal (marj-test--settled-on) "p1a")))))))
 
 (ert-deftest marj-test-the-unread-file-key-opens-it-once-and-it-stays-current ()

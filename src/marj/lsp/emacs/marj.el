@@ -268,11 +268,17 @@ doesn't exist yet isn't visited, so no empty buffer stands at its path."
 
 ;;; Following a link to a comment
 
+(defvar marj--definition-asked nil
+  "Non-nil while our \"go to definition\" waits for its answer.
+xref jumps as soon as it has the answer, before any timer runs, so a
+reveal held while this is set comes after the jump.")
+
 (defvar marj--pending-reveal nil
   "The server's last `marj/reveal': (PATH THREAD-ID COMMENT-ID FOCUS DEADLINE).
-It comes with the answer to `xref-find-definitions' on a link to a comment,
-before emacs has visited the file or had its threads, so we hold it until the
-selected window shows the file with its threads, for a few seconds.")
+It comes after the show or the `xref-find-definitions' answer that goes with it,
+but can still come before emacs has visited the file, had its threads, or
+jumped, so we hold it until the selected window shows the file with its
+threads, for a few seconds.")
 
 (defvar marj--reveal-timer nil "Tries `marj--pending-reveal' until it is done.")
 
@@ -298,6 +304,9 @@ selected window shows the file with its threads, for a few seconds.")
                   ((if focus (eq (window-buffer (selected-window)) buffer)
                      (get-buffer-window buffer)))
                   ((buffer-local-value 'marj--received buffer))
+                  ;; not while our "go to definition" waits for its answer: a link in the
+                  ;; file itself is in the buffer already, and the reveal can come first
+                  ((not marj--definition-asked))
                   (thread (cl-find-if (lambda (each)
                                         (equal (marj-comment-id (marj-thread-root each)) thread-id))
                                       (buffer-local-value 'marj--threads buffer))))
@@ -338,11 +347,12 @@ It leaves everything else to the other backends."
 
 (cl-defmethod xref-backend-definitions ((_backend (eql marj)) identifier)
   (marj--flush)
-  (let ((locations (jsonrpc-request
-                    marj--connection :textDocument/definition
-                    (list :textDocument (list :uri marj--uri)
-                          :position (get-text-property 0 'marj-position identifier))
-                    :timeout 10)))
+  (let ((locations (let ((marj--definition-asked t))
+                     (jsonrpc-request
+                      marj--connection :textDocument/definition
+                      (list :textDocument (list :uri marj--uri)
+                            :position (get-text-property 0 'marj-position identifier))
+                      :timeout 10))))
     (mapcar (lambda (location)
               (let ((start (plist-get (plist-get location :range) :start)))
                 (xref-make "comment"

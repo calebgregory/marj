@@ -25,6 +25,11 @@ from marj.lsp.server import _KINT_POLL_SECONDS
 from ..conftest import add_lemonaid_deliveries, inbox_adds, turn_kint_on_early
 
 _WAIT: ty.Final = 10.0
+# For an inbox row, which comes at the end of a chain of processes: the server's report to
+# kint, then `marj lemonaid-inbox`, then lemonaid, each a Python that starts afresh. Under
+# a full parallel run on a CI runner that took more than 10 seconds, though it takes under
+# one here; a lost row still fails, later.
+_DELIVERED: ty.Final = 30.0
 _CODE: ty.Final = "def f():\n    return 1\n"
 
 
@@ -212,8 +217,8 @@ def _latest_unread(editor: _Editor) -> list[str] | None:
     return editor.threads[-1].get("unread") if editor.threads else None
 
 
-async def _until(condition: ty.Callable[[], bool]) -> None:
-    deadline = asyncio.get_running_loop().time() + _WAIT
+async def _until(condition: ty.Callable[[], bool], seconds: float = _WAIT) -> None:
+    deadline = asyncio.get_running_loop().time() + seconds
     while not condition():
         assert asyncio.get_running_loop().time() < deadline, "timed out"
         await asyncio.sleep(0.02)
@@ -1247,10 +1252,10 @@ def test_a_resolution_alone_that_arrives_or_leaves_in_an_open_note_is_reported(
         await _until(lambda: bool(editor.threads))
 
         editor.change(uri, resolved)
-        await _until(lambda: inbox_rows().get(row, {}).get("status") == "unread")
+        await _until(lambda: inbox_rows().get(row, {}).get("status") == "unread", _DELIVERED)
         shown = inbox_rows()[row]["message"]
         editor.change(uri, _talk())
-        await _until(lambda: inbox_rows()[row]["status"] == "read")
+        await _until(lambda: inbox_rows()[row]["status"] == "read", _DELIVERED)
 
         assert shown == "Peter resolved: grams?"
 
@@ -1282,7 +1287,7 @@ def test_a_comment_read_while_another_record_is_broken_is_recorded_read(env, tmp
         await editor.command("marj.seen", {"uri": uri, "ids": ["p1a"]})
         editor.change(uri, _talk("p1a"))
 
-        await _until(lambda: inbox_rows().get(row, {}).get("status") == "read")
+        await _until(lambda: inbox_rows().get(row, {}).get("status") == "read", _DELIVERED)
 
     _drive(env, tmp_path, scenario)
 
@@ -1760,12 +1765,14 @@ def test_go_to_definition_on_a_link_lands_at_the_thread_and_reveals_the_panel(
 
         result = await editor.definition(uri, 2, 4)
 
+        anchor = {"line": 1, "character": len("Scale <!--[marj:k7q]-->")}
         assert [(r.uri, r.range.start.line, r.range.start.character) for r in result] == [
-            (uris.from_fs_path(str(note.resolve())), 1, len("Scale <!--[marj:k7q]-->"))
+            (uris.from_fs_path(str(note.resolve())), anchor["line"], anchor["character"])
         ]
         await _until(lambda: bool(editor.reveals))
+        # with where the jump puts the cursor, so the editor reveals only once it has jumped
         assert editor.reveals == [
-            {"uri": uris.from_fs_path(str(note.resolve())), **reveal, "focus": True}
+            {"uri": uris.from_fs_path(str(note.resolve())), **reveal, "focus": True, "at": anchor}
         ]
 
     _drive(env, tmp_path, scenario)
