@@ -44,6 +44,8 @@ The calls make up the `kint.Store` protocol, which a store implements as a modul
 
 A host, which tells the reader of new messages, calls `list_unread` for the document that changed, then `list_untold(store)`, tells the reader of each message it answers, and calls `mark_as_told(store, document_key, keys)` after. A host that stops between the two tells the reader twice rather than never.
 
+A caller that keeps showing a document while others change the store, such as an editor that should stop showing a message unread once the reader reads it elsewhere, opens a watch with `watch_changes(store)` and asks `changed()` as often as it likes: it is true once anyone has committed a change since the watch opened or last said so, and the local store answers it from memory, without reading the database. Asking again writes nothing when nothing is new, so callers that ask after each other's changes don't wake each other. Close the watch when done.
+
 ## Deliveries
 
 `kint.delivery` is a host. `open_deliveries(state_dir, configs)` takes the deliveries the caller configures, and `observe(store, state, deliveries, document_key=..., path=..., messages=..., places=..., reader=...)` records a document's messages and brings every delivery in line with what is unread, in every document it has observed. `places` gives, for each key, a link to the message, which kint writes without reading, and for a resolution the key of what it resolves, since a message says nothing about places in a file. Messages are listed in the order the caller gives them.

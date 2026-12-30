@@ -552,9 +552,11 @@ buffer on every change, so it sees what you type before you save. It sends:
 - `marj/threads`, a notification with `uri`, `version`, `threads` and `unread`, on open
   and whenever the buffer's comments, resolutions or set of anchors change, when a client
   asks with `marj.refresh`, and when what is unread changes, as after `marj.seen`, a
-  resolve, or a reply you wrote. `unread` is the ids of the comments to show unread, which is
-  kint's answer for this text: a resolution shows as the comment it resolves, and with
-  `[notifications] enabled = false` it is empty. While the text can't be read whole, it is what the
+  resolve, or a reply you wrote. While it has documents open, the server asks kint each
+  second whether anyone else changed it, as when you read a comment in another editor or
+  in Obsidian, and sends the threads again where what is unread changed. `unread` is the
+  ids of the comments to show unread, which is kint's answer for this text: a resolution
+  shows as the comment it resolves, and with `[notifications] enabled = false` it is empty. While the text can't be read whole, it is what the
   last notification carried. A comment is unread exactly when the latest notification
   lists it, except one the client has just reported read, which it keeps unmarked until a
   notification no longer lists it. `unread_resolutions` holds a `{resolves, author, by}`

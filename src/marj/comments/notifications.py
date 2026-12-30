@@ -160,6 +160,14 @@ def unread_by_lemons(
     return sorted(by_a_lemon, key=lambda c: model.instant(c.at) or _EARLIEST, reverse=True)
 
 
+def watch_changes() -> kint.Changes | None:
+    """A watch on kint for changes anyone commits, this process included, as when another
+    editor or the CLI marks a comment read; None when notifications are off."""
+    if not config.load().notifications:
+        return None
+    return local.watch_changes(_open_store())
+
+
 def _state_dir() -> pathlib.Path:
     state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
     return pathlib.Path(state).expanduser() / "kint"

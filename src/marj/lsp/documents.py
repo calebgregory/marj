@@ -60,6 +60,13 @@ class CommentsServer(LanguageServer):
         # What each document's last `marj/threads` carried as unread, so an answer from kint
         # that differs sends them again.
         self.sent_unread: dict[str, notifications.Unread] = {}
+        # How many times each document's threads have carried unread comments, kept across a
+        # reopening, so an answer from kint asked before the latest can tell it is out of date
+        # (`server._follow_kint`).
+        self.unread_publications: dict[str, int] = {}
+        # Asks kint, while documents are open, whether anyone changed it
+        # (`server._follow_kint`).
+        self.following_kint: asyncio.Task[None] | None = None
         # Send a document's threads again if what is unread changed, and report it to kint
         # (`server._reconcile`, which sets it).
         self.reconcile: ty.Callable[[TextDocument], None] = lambda _document: None

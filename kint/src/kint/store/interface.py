@@ -18,6 +18,18 @@ class Untold(ty.NamedTuple):
     reasons: tuple[Reason, ...]
 
 
+class Changes(ty.Protocol):
+    """A watch on a store for changes another caller commits, in this process or another, so
+    one that shows what is unread can ask again. A caller that wrote nothing new commits
+    nothing, so asking again after a change makes none."""
+
+    def changed(self) -> bool:
+        """Whether anyone committed a change since the watch opened, or since it last said so."""
+        ...
+
+    def close(self) -> None: ...
+
+
 class Store(ty.Protocol[StoreState]):
     """What marj and a host call. A store answers only for the current reader."""
 
@@ -36,3 +48,5 @@ class Store(ty.Protocol[StoreState]):
     def mark_as_told(
         self, state: StoreState, document_key: str, keys: abc.Iterable[str]
     ) -> None: ...
+
+    def watch_changes(self, state: StoreState) -> Changes: ...

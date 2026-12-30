@@ -2,7 +2,7 @@
 
 from .filters import IsMyLemon, is_readers, no_lemon_is_mine, reasons, threads_taken_part_in
 from .message import Author, Message, MessageKind, Reader, Reason
-from .store.interface import Store, Untold
+from .store.interface import Changes, Store, Untold
 from .store.local import (
     LocalStore,
     default_db_path,
@@ -14,10 +14,12 @@ from .store.local import (
     mark_as_told,
     open_local_store,
     set_turned_on,
+    watch_changes,
 )
 
 __all__ = [
     "Author",
+    "Changes",
     "IsMyLemon",
     "LocalStore",
     "Message",
@@ -39,4 +41,5 @@ __all__ = [
     "reasons",
     "set_turned_on",
     "threads_taken_part_in",
+    "watch_changes",
 ]

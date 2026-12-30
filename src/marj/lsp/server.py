@@ -23,6 +23,7 @@ import pathlib
 import typing as ty
 from collections import abc
 
+import kint
 from lsprotocol import types
 from pygls import uris
 from pygls.exceptions import JsonRpcException
@@ -49,6 +50,14 @@ REFRESH: ty.Final = "marj.refresh"
 SEEN: ty.Final = "marj.seen"
 SCAN: ty.Final = "marj.scan"
 UNREAD_FILE: ty.Final = "marj.unread_file"
+# Where an open document's server asks kint whether anyone changed it (`_follow_kint`): a
+# thread of its own, since kint may wait on a lock, and since the watch's connection is used
+# only on the thread that opened it.
+_FOLLOWING: ty.Final = concurrent.futures.ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="following-kint"
+)
+# How often an open document's server asks kint whether anyone changed it (`_follow_kint`).
+_KINT_POLL_SECONDS: ty.Final = 1.0
 # LSP's RequestFailed: the request was well formed, and the server declined it.
 _REQUEST_FAILED: ty.Final = -32803
 
@@ -79,6 +88,8 @@ def build() -> CommentsServer:
     @server.feature(types.SHUTDOWN)
     def shutdown(ls: CommentsServer, _: None) -> None:
         bridge.stop(ls)
+        if ls.following_kint is not None:
+            ls.following_kint.cancel()
 
     @server.feature(types.TEXT_DOCUMENT_DEFINITION)
     def definition(
@@ -97,6 +108,8 @@ def build() -> CommentsServer:
     def did_open(ls: CommentsServer, params: types.DidOpenTextDocumentParams) -> None:
         ls.forget(params.text_document.uri)
         _refresh(ls, params.text_document.uri)
+        if ls.following_kint is None or ls.following_kint.done():
+            ls.following_kint = asyncio.get_running_loop().create_task(_follow_kint(ls))
 
     @server.feature(types.TEXT_DOCUMENT_DID_CHANGE)
     def did_change(ls: CommentsServer, params: types.DidChangeTextDocumentParams) -> None:
@@ -328,7 +341,9 @@ def build() -> CommentsServer:
     return server
 
 
-def _refresh(ls: CommentsServer, uri: str) -> None:
+def _refresh(ls: CommentsServer, uri: str, unread: notifications.Unread | None = None) -> None:
+    """Publish the document's diagnostics, and its threads if they changed, showing *unread*
+    when the caller already asked kint for this text, else asking it."""
     document = documents.managed(ls, uri)
     if document is None or (kind := documents.kind(document)) is None:
         return
@@ -347,8 +362,10 @@ def _refresh(ls: CommentsServer, uri: str) -> None:
     threads_key = publish.threads_key(doc, document.source)
     if ls.sent_keys.get(key) != threads_key:
         ls.sent_keys[key] = threads_key
-        unread = _unread(ls, document, doc)
+        if unread is None:
+            unread = _unread(ls, document, doc)
         ls.sent_unread[key] = unread
+        ls.unread_publications[key] = ls.unread_publications.get(key, 0) + 1
         ls.protocol.notify(
             THREADS,
             publish.threads_params(
@@ -600,6 +617,143 @@ def _definition(ls: CommentsServer, params: types.DefinitionParams) -> list[type
 
 def _show(ls: CommentsServer, message: str) -> None:
     ls.window_show_message(types.ShowMessageParams(type=types.MessageType.Info, message=message))
+
+
+class _Open(ty.NamedTuple):
+    """An open document as it was when a turn of `_follow_kint` began: the document itself,
+    since a uri closed and opened again can repeat a version, and how many times its threads
+    had carried unread comments, since a publication meanwhile, as after `marj.seen`, may
+    know more than the turn."""
+
+    document: documents.TextDocument
+    version: int | None
+    unread_publications: int
+    path: pathlib.Path
+    kind: model.FileKind
+    text: str
+
+
+class _Asked(ty.NamedTuple):
+    """What a turn of `_follow_kint` found: the watch to keep for the next turn, whether
+    notifications are on, and what to show unread in each document it asked about, by uri."""
+
+    changes: kint.Changes | None
+    notifications_on: bool
+    unread: dict[str, notifications.Unread]
+
+
+async def _follow_kint(ls: CommentsServer) -> None:
+    """Others change kint too: another editor's server, Obsidian's, the CLI. While documents
+    are open, ask kint each `_KINT_POLL_SECONDS` whether anyone did, and on a change send the
+    threads again where what is unread changed. Asking again writes nothing new, so servers
+    asking after each other's changes don't wake each other. kint can wait on another
+    writer's lock, so the asking runs on `_FOLLOWING`, never on the server's loop, and a
+    document that changed while it ran is asked about again at the next turn, change or
+    not, since the watch has reported the change already. Ends once no document is open."""
+    asked = _Asked(changes=None, notifications_on=True, unread={})
+    ask_again: frozenset[str] = frozenset()
+    try:
+        while ls.workspace.text_documents:
+            await asyncio.sleep(_KINT_POLL_SECONDS)
+            open_now = _open_documents(ls)
+            asked = await asyncio.wrap_future(
+                _FOLLOWING.submit(
+                    _ask_kint, asked.changes, asked.notifications_on, open_now, ask_again
+                )
+            )
+            ask_again = frozenset(
+                document.document.uri
+                for document in open_now
+                if (unread := asked.unread.get(document.document.uri)) is not None
+                and not _send_again_with(ls, document, unread)
+            )
+    finally:
+        if asked.changes is not None:
+            _FOLLOWING.submit(asked.changes.close)  # the watch's connection is that thread's
+
+
+def _open_documents(ls: CommentsServer) -> list[_Open]:
+    return [
+        _Open(
+            document,
+            document.version,
+            ls.unread_publications.get(documents.key(document.uri), 0),
+            pathlib.Path(document.path),
+            kind,
+            document.source,
+        )
+        for document in list(ls.workspace.text_documents.values())
+        if document.path and (kind := documents.kind(document)) is not None
+    ]
+
+
+def _ask_kint(
+    changes: kint.Changes | None,
+    notifications_were_on: bool,
+    open_now: list[_Open],
+    ask_again: abc.Set[str],
+) -> _Asked:
+    """One turn of `_follow_kint`, on `_FOLLOWING`, asking about every open document after a
+    change, and about those in *ask_again*, by uri, in any case. A watch just opened counts
+    as a change, since nothing was watched before it, so a turn that fails drops its watch,
+    and the next asks about every document again. Turning notifications off clears what each
+    document shows unread, once."""
+    if not config.load().notifications:
+        if changes is not None:
+            changes.close()
+        return _Asked(
+            None,
+            notifications_on=False,
+            unread={
+                d.document.uri: notifications.NOTHING_UNREAD
+                for d in open_now
+                if notifications_were_on or d.document.uri in ask_again
+            },
+        )
+    try:
+        if changes is None:
+            changes = notifications.watch_changes()
+            to_ask = open_now
+        elif changes.changed():
+            to_ask = open_now
+        else:
+            to_ask = [d for d in open_now if d.document.uri in ask_again]
+        mine = _mine()
+        unread = {
+            d.document.uri: found
+            for d in to_ask
+            if (found := notifications.unread(d.path, parse.parse(d.text, d.kind), mine))
+            is not None
+        }
+    except Exception as error:  # kint we can't ask must not stop the server; ask again next turn
+        _LOG.warning("couldn't ask kint what is unread: %s", error, exc_info=error)
+        if changes is not None:
+            changes.close()
+        return _Asked(None, notifications_on=True, unread={})
+    return _Asked(changes, notifications_on=True, unread=unread)
+
+
+def _send_again_with(ls: CommentsServer, asked_about: _Open, unread: notifications.Unread) -> bool:
+    """Send the threads again with *unread*, kint's answer for the text *asked_about* held,
+    if it differs from what they last carried. False, sending nothing, when the answer may
+    be out of date: the document was opened again, or changed, or its threads carried unread
+    comments since the turn began."""
+    uri = asked_about.document.uri
+    document = documents.managed(ls, uri)
+    if document is None:
+        return True
+    key = documents.key(uri)
+    answer_is_current = (
+        document is asked_about.document
+        and document.version == asked_about.version
+        and ls.unread_publications.get(key, 0) == asked_about.unread_publications
+    )
+    if not answer_is_current:
+        return False
+    if unread != ls.sent_unread.get(key):
+        ls.sent_keys.pop(key, None)
+        _refresh(ls, uri, unread)
+    return True
 
 
 def _send_again_if_unread_changed(ls: CommentsServer, document: documents.TextDocument) -> None:

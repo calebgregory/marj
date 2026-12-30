@@ -2,10 +2,12 @@
 
 import asyncio
 import os
+import sqlite3
 import sys
 import tempfile
 import typing as ty
 from pathlib import Path
+from types import SimpleNamespace as types_namespace
 
 import kint
 import pytest
@@ -13,10 +15,12 @@ from kint import delivery
 from lsprotocol import types
 from pygls import uris
 from pygls.lsp.client import LanguageClient
+from pygls.workspace import TextDocument
 
 from marj import doc_plugin_write
 from marj.comments import cli, messages, model, notifications, operations, parse
-from marj.lsp import positions, registry, reveal_later
+from marj.lsp import positions, registry, reveal_later, server
+from marj.lsp.server import _KINT_POLL_SECONDS
 
 from ..conftest import add_lemonaid_deliveries, inbox_adds, turn_kint_on_early
 
@@ -1509,8 +1513,6 @@ def test_a_reply_another_server_recorded_first_is_still_sent_unread(
 
 def _seen(path: Path) -> bool:
     """Whether kint has recorded any message of *path*."""
-    import sqlite3
-
     database = Path(os.environ["MARJ_STATE_DIR"]) / "kint" / "kint.db"
     with sqlite3.connect(database) as conn:
         found = conn.execute(
@@ -1898,3 +1900,271 @@ def test_the_unread_file_an_editor_opens_is_the_configured_one_or_none(
         assert _plain(result) == (default if answer == "default" else answer)
 
     _drive(env, tmp_path, scenario)
+
+
+def test_a_comment_another_editor_reads_stops_showing_unread_here(env, tmp_path) -> None:
+    """Two editors' servers, one note: the reader sees a reply in one, and the other, which
+    neither changed nor read anything, stops showing it unread."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+
+    async def scenario(editor: _Editor) -> None:
+        other = _Editor(env)
+        await other.start(tmp_path)
+        try:
+            editor.open(note)
+            other_uri = other.open(note)
+            await _until(lambda: _latest_unread(editor) == _latest_unread(other) == ["p1a"])
+
+            await other.command("marj.seen", {"uri": other_uri, "ids": ["p1a"]})
+
+            await _until(lambda: _latest_unread(editor) == [])
+        finally:
+            await other.stop()
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_comment_another_process_marks_read_stops_showing_unread(
+    env, tmp_path, monkeypatch
+) -> None:
+    """As when a lemonaid inbox row is cleared, or Obsidian's server reads it."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    monkeypatch.setenv("MARJ_CONFIG", env["MARJ_CONFIG"])
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+
+        notifications.mark_seen(
+            note, parse.parse(_talk("p1a"), "markdown"), ["p1a"], frozenset({"Caleb Gregory"})
+        )
+
+        await _until(lambda: _latest_unread(editor) == [])
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_servers_with_nothing_new_neither_change_kint_nor_send_threads(env, tmp_path) -> None:
+    """Each server asks kint again when another changes it, so one that commits a change
+    each time it asks would wake the other forever."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+
+    async def scenario(editor: _Editor) -> None:
+        other = _Editor(env)
+        await other.start(tmp_path)
+        try:
+            editor.open(note)
+            other.open(note)
+            await _until(lambda: _latest_unread(editor) == _latest_unread(other) == ["p1a"])
+            await asyncio.sleep(2.5)  # what the openings committed reaches both servers
+            sent = len(editor.threads), len(other.threads)
+            store = kint.open_local_store(Path(env["MARJ_STATE_DIR"]) / "kint" / "kint.db")
+            changes = kint.watch_changes(store)
+
+            await asyncio.sleep(3.5)
+
+            assert (changes.changed(), (len(editor.threads), len(other.threads))) == (False, sent)
+            changes.close()
+        finally:
+            await other.stop()
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_turn_that_can_t_ask_kint_asks_again_at_the_next_without_another_change(
+    env, tmp_path, monkeypatch
+) -> None:
+    """A change the watch reported is asked about until kint answers, even if no one changes
+    kint again."""
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    monkeypatch.setenv("MARJ_CONFIG", env["MARJ_CONFIG"])
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    uri = uris.from_fs_path(str(note)) or ""
+    document = TextDocument(uri, _talk("p1a"), version=1)
+    open_now = [server._Open(document, 1, 0, note, "markdown", _talk("p1a"))]
+    first = server._ask_kint(None, True, open_now, frozenset())
+    notifications.mark_seen(
+        note, parse.parse(_talk("p1a"), "markdown"), ["p1a"], frozenset({"Caleb Gregory"})
+    )
+    answer = notifications.unread
+    failures = iter([OSError("database is locked")])
+
+    def unread_failing_once(*arguments: ty.Any) -> notifications.Unread | None:
+        if (failure := next(failures, None)) is not None:
+            raise failure
+        return answer(*arguments)
+
+    monkeypatch.setattr(notifications, "unread", unread_failing_once)
+
+    failed = server._ask_kint(first.changes, True, open_now, frozenset())
+    asked_again = server._ask_kint(failed.changes, True, open_now, frozenset())
+
+    assert (failed.unread, asked_again.unread[uri].comment_ids) == ({}, [])
+    assert asked_again.changes is not None
+    asked_again.changes.close()
+
+
+def test_the_server_answers_while_another_writer_holds_kint(env, tmp_path, monkeypatch) -> None:
+    """Asking kint after a change waits on a writer's lock, and the editor's requests must
+    not wait with it."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    monkeypatch.setenv("MARJ_CONFIG", env["MARJ_CONFIG"])
+    database = Path(env["MARJ_STATE_DIR"]) / "kint" / "kint.db"
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        writer = _read_then_hold_kint(database, "p1a")
+        try:
+            await asyncio.sleep(_KINT_POLL_SECONDS * 1.5)
+            started = asyncio.get_running_loop().time()
+
+            await editor.command("marj.unread_file", {})
+
+            waited = asyncio.get_running_loop().time() - started
+            assert (waited < 0.5, _latest_unread(editor)) == (True, ["p1a"])
+        finally:
+            writer.execute("ROLLBACK")
+            writer.close()
+        await _until(lambda: _latest_unread(editor) == [])
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_turning_notifications_off_clears_unread_once_and_on_brings_it_back(env, tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    config = Path(env["MARJ_CONFIG"])
+    turned_on = config.read_text()
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+
+        config.write_text(turned_on + "[notifications]\nenabled = false\n")
+        await _until(lambda: _latest_unread(editor) == [])
+        sent_while_off = len(editor.threads)
+        await asyncio.sleep(_KINT_POLL_SECONDS * 2.5)
+        quiet_while_off = len(editor.threads) == sent_while_off
+        config.write_text(turned_on)
+
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        assert quiet_while_off
+
+    _drive(env, tmp_path, scenario)
+
+
+def _read_then_hold_kint(database: Path, comment_id: str) -> sqlite3.Connection:
+    """Mark *comment_id* read in kint at *database*, as another process would, then hold
+    kint's write lock, so a server asking after the change waits until the caller rolls
+    back."""
+    writer = sqlite3.connect(database, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("UPDATE messages SET unread = 0 WHERE key LIKE ?", (f"{comment_id}@%",))
+    writer.execute("COMMIT")
+    writer.execute("BEGIN IMMEDIATE")
+    return writer
+
+
+def test_a_read_elsewhere_reaches_a_document_edited_while_the_server_asked_after_it(
+    env, tmp_path
+) -> None:
+    """An edit to prose sends no threads, so an answer the edit made out of date is asked
+    for again, though kint doesn't change again."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    database = Path(env["MARJ_STATE_DIR"]) / "kint" / "kint.db"
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        writer = _read_then_hold_kint(database, "p1a")
+        try:
+            await asyncio.sleep(_KINT_POLL_SECONDS * 1.5)  # a turn is waiting on the lock
+            editor.change(uri, "New prose. " + _talk("p1a"))
+            await asyncio.sleep(0.2)
+        finally:
+            writer.execute("ROLLBACK")
+            writer.close()
+
+        await _until(lambda: _latest_unread(editor) == [])
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_an_answer_for_a_document_closed_and_opened_again_is_not_shown_in_it(env, tmp_path) -> None:
+    """The new document can repeat the old one's version, and holds another reply."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    database = Path(env["MARJ_STATE_DIR"]) / "kint" / "kint.db"
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        writer = _read_then_hold_kint(database, "p1a")
+        try:
+            await asyncio.sleep(_KINT_POLL_SECONDS * 1.5)  # a turn is waiting on the lock
+            editor.close(uri)
+            reopened_at = len(editor.threads)
+            editor.open(note, _talk("p1a", "p1b"))
+            await asyncio.sleep(0.2)
+        finally:
+            writer.execute("ROLLBACK")
+            writer.close()
+        await _until(lambda: _latest_unread(editor) == ["p1b"])
+
+        await asyncio.sleep(_KINT_POLL_SECONDS * 2.5)
+
+        assert [sent.get("unread") for sent in editor.threads[reopened_at:]] == [["p1b"]]
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_an_answer_asked_before_the_threads_last_carried_unread_is_asked_for_again(
+    tmp_path,
+) -> None:
+    """As when the reader marks a comment seen in this editor while the turn waits on kint:
+    the threads that sent carry what the turn's answer may not know."""
+    note = tmp_path / "plan.md"
+    uri = uris.from_fs_path(str(note)) or ""
+    document = TextDocument(uri, _talk("p1a"), version=1)
+    asked_about = server._Open(document, 1, 0, note, "markdown", _talk("p1a"))
+    ls = types_namespace(
+        workspace=types_namespace(text_documents={uri: document}),
+        unread_publications={uri: 1},
+        sent_unread={uri: notifications.NOTHING_UNREAD},
+    )
+
+    sent = server._send_again_with(
+        ty.cast(server.CommentsServer, ls), asked_about, notifications.Unread(["p1a"], [])
+    )
+
+    assert sent is False
+
+
+def test_an_answer_for_a_document_since_opened_again_at_its_version_is_asked_for_again(
+    tmp_path,
+) -> None:
+    note = tmp_path / "plan.md"
+    uri = uris.from_fs_path(str(note)) or ""
+    closed = TextDocument(uri, _talk("p1a"), version=1)
+    opened_again = TextDocument(uri, _talk("p1a", "p1b"), version=1)
+    asked_about = server._Open(closed, 1, 0, note, "markdown", _talk("p1a"))
+    ls = types_namespace(
+        workspace=types_namespace(text_documents={uri: opened_again}),
+        unread_publications={},
+        sent_unread={uri: notifications.Unread(["p1b"], [])},
+    )
+
+    sent = server._send_again_with(
+        ty.cast(server.CommentsServer, ls), asked_about, notifications.NOTHING_UNREAD
+    )
+
+    assert sent is False

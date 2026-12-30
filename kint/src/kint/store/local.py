@@ -25,7 +25,7 @@ from collections import abc
 
 from .. import filters, state
 from ..message import Message, Reader, Reason, written_at
-from .interface import Untold
+from .interface import Changes, Untold
 
 _SCHEMA: ty.Final = (
     "CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -260,6 +260,34 @@ def import_unread(
         for message in messages:
             unread = message["key"] not in read_keys
             _insert(conn, document_key, message, _Record(unread=unread, told=True, reasons=()))
+
+
+class _DataVersionWatch:
+    """SQLite's `data_version`, on a connection kept open for it, changes only when another
+    connection commits, and a transaction that writes nothing commits no change. Asking it
+    reads shared memory, not the database, so a caller can ask often."""
+
+    def __init__(self, db_path: pathlib.Path) -> None:
+        self._conn = _connect(db_path)
+        self._seen = self._data_version()
+
+    def _data_version(self) -> int:
+        return int(self._conn.execute("PRAGMA data_version").fetchone()[0])
+
+    def changed(self) -> bool:
+        now = self._data_version()
+        changed, self._seen = now != self._seen, now
+        return changed
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def watch_changes(state: LocalStore) -> Changes:
+    """A watch on the database's changes; close it when done. Each call opens a connection,
+    so keep one watch rather than opening one each time you ask, and use it on the thread
+    that opened it, as SQLite requires of a connection."""
+    return _DataVersionWatch(state.db_path)
 
 
 def _recorded(conn: sqlite3.Connection, document_key: str) -> set[str]:
