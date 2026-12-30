@@ -608,7 +608,11 @@ def _definition(ls: CommentsServer, params: types.DefinitionParams) -> list[type
     if landed is None:
         _show(ls, f"marj: the comment {link.comment_id} is gone from {link.path.name}")
     else:
-        ls.protocol.notify(
+        # after the answer, so after the editor's jump, which moves the cursor to the file: a
+        # reveal before it, in a file already showing, would open the panel only for the jump
+        # to take the cursor back
+        asyncio.get_running_loop().call_soon(
+            ls.protocol.notify,
             following.REVEAL,
             {"uri": uri, "thread": landed.thread_id, "comment": landed.parent_id, "focus": True},
         )

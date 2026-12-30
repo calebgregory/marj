@@ -1701,6 +1701,109 @@ local function revealed_here()
   if panel.is_open() then panel.close() end
 end
 revealed_here()
+
+-- 65. opened at a reply with --focus, the cursor ends in the panel on the comment the reply
+-- answers, and stays there once the show that comes with the reveal has settled, whether the
+-- file was open already or not; and so does going to definition on a link to it when the
+-- file is loaded already
+local function settled_at_a_reply()
+  local plan_path = work .. "/settled.md"
+  vim.fn.writefile({
+    "# Plan",
+    "",
+    "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.",
+    "",
+    "<!-- [marj:threads]",
+    '{"id": "k7q", "author": "Caleb Gregory", "at": "2026-12-16T10:00:00Z", "body": "grams?"}',
+    '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}',
+    '{"id": "p1b", "re": "p1a", "author": "Peter", "at": "2026-12-16T10:02:00Z", "body": "and more"}',
+    "-->",
+  }, plan_path)
+  local resolved_plan = vim.uv.fs_realpath(plan_path)
+  local function on_the_reply_s_parent()
+    local info = vim.bo.filetype == "marjpanel" and panel.info_at_cursor()
+    return info and info.comment and info.comment.id == "p1a" or false
+  end
+  -- where the cursor is once the reveal and the show have both arrived, and a little after
+  local function settled()
+    wait(8000, on_the_reply_s_parent)
+    vim.wait(500, function() return false end, 20)
+    return { on_the_reply_s_parent(), vim.bo.filetype, vim.api.nvim_buf_get_name(0) }
+  end
+  local function open_at_reply()
+    local done
+    vim.system({ "marj", "editor", "open", plan_path, "--comment", "p1b", "--focus" }, as_shell,
+      function(o) done = o end)
+    wait(8000, function() return done ~= nil end)
+    return done
+  end
+
+  vim.cmd("tabnew")
+  if panel.is_open() then panel.close() end
+  local done = open_at_reply()
+  check("editor open at a reply, the file not open, exits 0", done and done.code == 0, done)
+  local where = settled()
+  check("the file not open: the cursor settles in the panel on the comment the reply answers",
+    where[1], where)
+
+  vim.cmd("tabnew")
+  vim.cmd("edit " .. plan_path)
+  wait(8000, function() return state.get(vim.fn.bufnr(resolved_plan)) ~= nil end)
+  vim.cmd("enew")  -- the file loaded, in a window of this tab, but you elsewhere
+  vim.cmd("vsplit " .. plan_path)
+  vim.cmd("wincmd p")
+  if panel.is_open() then panel.close() end
+  done = open_at_reply()
+  where = settled()
+  check("the file open: the cursor settles in the panel on the comment the reply answers",
+    where[1], where)
+
+  vim.cmd("tabnew")
+  vim.cmd("edit " .. plan_path)  -- you are in the file's own window
+  if panel.is_open() then panel.close() end
+  open_at_reply()
+  where = settled()
+  check("you in the file: the cursor settles in the panel on the comment the reply answers",
+    where[1], where)
+
+  local listing = work .. "/settled-links.md"
+  vim.fn.writefile({ "- [Peter](<" .. resolved_plan .. ":3#marj:p1b>): and more" }, listing)
+  if panel.is_open() then panel.close() end
+  vim.cmd("edit " .. listing)
+  local lbuf = vim.api.nvim_get_current_buf()
+  wait(8000, function() return #vim.lsp.get_clients({ bufnr = lbuf, name = "marj" }) > 0 end)
+  vim.api.nvim_win_set_cursor(0, { 1, 4 })
+  vim.api.nvim_feedkeys(vim.keycode("<C-]>"), "x", false)
+  where = settled()
+  check("go to definition, the file loaded: the cursor settles in the panel on the comment the reply answers",
+    where[1], where)
+
+  -- a link in the file itself, to one of its comments
+  local linked_path = work .. "/settled-self.md"
+  vim.fn.writefile({
+    "See [Peter](<" .. vim.fn.resolve(work) .. "/settled-self.md:3#marj:p1b>).",
+    "",
+    "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.",
+    "",
+    "<!-- [marj:threads]",
+    '{"id": "k7q", "author": "Caleb Gregory", "at": "2026-12-16T10:00:00Z", "body": "grams?"}',
+    '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}',
+    '{"id": "p1b", "re": "p1a", "author": "Peter", "at": "2026-12-16T10:02:00Z", "body": "and more"}',
+    "-->",
+  }, linked_path)
+  if panel.is_open() then panel.close() end
+  vim.cmd("edit " .. linked_path)
+  local sbuf = vim.api.nvim_get_current_buf()
+  wait(8000, function() return state.get(sbuf) ~= nil end)
+  vim.api.nvim_win_set_cursor(0, { 1, 6 })
+  vim.api.nvim_feedkeys(vim.keycode("<C-]>"), "x", false)
+  where = settled()
+  check("go to definition on a link in the file itself: the cursor settles in the panel on the comment the reply answers",
+    where[1], where)
+  if panel.is_open() then panel.close() end
+  vim.cmd("tabonly")
+end
+settled_at_a_reply()
 end
 
 -- a script error must still write the results and quit, or nvim waits for input

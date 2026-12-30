@@ -208,6 +208,7 @@ def test_an_emacs_set_up_as_the_readme_says_gets_the_reveal_for_its_launch(
         "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.\n\n<!-- [marj:threads]\n"
         '{"id": "k7q", "author": "Peter", "at": "2026-12-16T10:00:00Z", "body": "grams?"}\n'
         '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}\n'
+        '{"id": "p1b", "re": "p1a", "author": "Peter", "at": "2026-12-16T10:02:00Z", "body": "more"}\n'
         "-->\n"
     )
     config = tmp_path / "config.toml"
@@ -235,7 +236,7 @@ def test_an_emacs_set_up_as_the_readme_says_gets_the_reveal_for_its_launch(
         )  # fmt: skip
         try:
             shown = reveal_later.when_shown(
-                note, "p1a", focus=True, started_after=launched_at, wait_seconds=15.0
+                note, "p1b", focus=True, started_after=launched_at, wait_seconds=15.0
             )
             (tmp_path / "answered").touch()
             emacs.wait(timeout=40)
@@ -246,5 +247,5 @@ def test_an_emacs_set_up_as_the_readme_says_gets_the_reveal_for_its_launch(
 
     assert (shown, results.read_text().splitlines()) == (
         True,
-        ["revealed", "servers 2"],
+        ["revealed", "servers 2", "the cursor in the panel on p1a"],
     )

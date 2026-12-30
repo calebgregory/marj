@@ -48,6 +48,7 @@ class _Editor:
         self.shown: list[types.ShowDocumentParams] = []
         self.messages: list[str] = []
         self.reveals: list[dict[str, ty.Any]] = []
+        self.refuse_shows = False
         self.notified = asyncio.Event()
 
         @self.client.feature("marj/threads")
@@ -79,7 +80,7 @@ class _Editor:
         @self.client.feature(types.WINDOW_SHOW_DOCUMENT)
         def show_document(params: types.ShowDocumentParams) -> types.ShowDocumentResult:
             self.shown.append(params)
-            return types.ShowDocumentResult(success=True)
+            return types.ShowDocumentResult(success=not self.refuse_shows)
 
         @self.client.feature("marj/reveal")
         def reveal(params: ty.Any) -> None:
@@ -2203,5 +2204,25 @@ def test_the_server_s_record_names_its_editor_and_says_when_it_has_a_file_open_i
             os.getpid(),
             [{"holds": True, "open": True}, {"holds": True}],
         )
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_comment_the_editor_refused_to_show_is_not_revealed(env, tmp_path) -> None:
+    """The reveal goes after the show, and only once the editor showed the file: a reveal
+    without the file would open the panel on a file you can't see."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a", "p1b"))
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+        await _until(lambda: bool(editor.threads))
+        editor.refuse_shows = True
+
+        status, _, err = await editor.lemonaid(
+            "editor", "open", str(note), "--comment", "p1b", "--focus"
+        )
+
+        assert (status, len(editor.shown), editor.reveals) == (1, 1, []), err
 
     _drive(env, tmp_path, scenario)

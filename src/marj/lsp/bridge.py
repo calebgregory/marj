@@ -218,7 +218,14 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
             landed = (
                 _landing(ls, Path(message["path"]), reveal) if isinstance(reveal, str) else None
             )
-            if landed is not None:  # before the document shows, as "go to definition" does
+            shown = await ls.window_show_document_async(
+                types.ShowDocumentParams(
+                    uri=uri, take_focus=bool(message.get("focus")), selection=selection
+                )
+            )
+            # after the document shows, which moves the cursor to the file: a reveal before it
+            # would open the panel only for the show to take the cursor back
+            if landed is not None and shown.success:
                 ls.protocol.notify(
                     following.REVEAL,
                     {
@@ -228,11 +235,6 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                         "focus": bool(message.get("focus")),
                     },
                 )
-            shown = await ls.window_show_document_async(
-                types.ShowDocumentParams(
-                    uri=uri, take_focus=bool(message.get("focus")), selection=selection
-                )
-            )
             return {"shown": shown.success}
         case "message":
             ls.window_show_message(

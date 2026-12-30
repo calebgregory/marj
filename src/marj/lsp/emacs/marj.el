@@ -282,8 +282,8 @@ selected window shows the file with its threads, for a few seconds.")
           (list (marj--path-of-uri (plist-get params :uri)) (plist-get params :thread)
                 (and (stringp comment) comment) (eq (plist-get params :focus) t)
                 (+ (float-time) 5))))
-  ;; it comes before the jump that goes with it, which needn't change any window's buffer
-  ;; (the file may be shown already), so we try until it is done or too old
+  ;; the server sends it after the jump or show that goes with it, but the file may still be
+  ;; loading or waiting for its threads, so we try until it is done or too old
   (when (timerp marj--reveal-timer) (cancel-timer marj--reveal-timer))
   (setq marj--reveal-timer (run-at-time 0 0.1 #'marj--try-reveal)))
 

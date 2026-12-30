@@ -139,9 +139,10 @@ local function announce(buf, arrived, resolved_by)
   if #arrived > 0 then show_unread_line(buf, arrived, resolved_by) end
 end
 
--- The server's `marj/reveal`, sent with its answer to "go to definition" on a link to a
--- comment, which can come before nvim has opened the file or had its threads: held until
--- the buffer has threads, and dropped after a few seconds.
+-- The server's `marj/reveal`, sent after its answer to "go to definition" on a link to a
+-- comment, or after the show `marj editor open` asks for, which can still come before nvim
+-- has loaded the file or had its threads: held until the buffer has threads, and dropped
+-- after a few seconds.
 local pending_reveal
 
 local function try_reveal()
@@ -178,7 +179,7 @@ function M.on_reveal(_, params)
     focus = params.focus == true,
     until_ms = vim.uv.now() + 5000,
   }
-  -- the jump that comes with it opens the file after this; try once it has
+  -- the file may still be loading, or waiting for its threads; try once it has them
   vim.schedule(try_reveal)
 end
 

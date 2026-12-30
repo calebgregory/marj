@@ -24,7 +24,14 @@ local function check()
   -- the reveal comes before the answer to the show it goes with: quitting at once would stop
   -- the server before it answers, so wait until the launch's side has its answer
   vim.wait(20000, function() return vim.uv.fs_stat(os.getenv("ANSWERED")) ~= nil end, 50)
-  return { revealed and "revealed" or "not revealed", ("servers %d"):format(#records) }
+  vim.wait(500, function() return false end, 20)  -- and whatever the show does after
+  local info = vim.bo.filetype == "marjpanel" and require("marj.panel").info_at_cursor()
+  local on = info and info.comment and info.comment.id or vim.bo.filetype
+  return {
+    revealed and "revealed" or "not revealed",
+    ("servers %d"):format(#records),
+    ("the cursor in the panel on %s"):format(on),
+  }
 end
 
 if not os.getenv("LATE") then set_up() end

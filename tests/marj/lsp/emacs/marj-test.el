@@ -1533,6 +1533,69 @@ RESOLUTIONS as the server lists them; what the echo area says of it."
           (should (eq (window-buffer (selected-window)) plan-buffer))
           (should (= (line-number-at-pos) 3)))))))
 
+(defun marj-test--settled-on ()
+  "Where point is once a reveal and the show or jump that comes with it have both
+arrived, and a moment after: the comment it is on in the panel, else the buffer."
+  (marj-test--wait 10 (lambda () (and (marj-panel-open-p) (null marj--pending-reveal))))
+  (marj-test--settle 0.5)
+  (set-buffer (window-buffer (selected-window)))  ; as the command loop does
+  (if (eq (selected-window) (marj-panel-window))
+      (marj-comment-id (plist-get (marj-panel--row) :comment))
+    (buffer-name)))
+
+(ert-deftest marj-test-opened-at-a-reply-point-settles-in-the-panel-on-its-parent ()
+  "However the reply is reached, the show or jump that comes with the reveal doesn't take
+point back to the file."
+  (marj-test--with-work
+    (let* ((thread '("<!-- [marj:threads]"
+                     "{\"id\": \"k7q\", \"author\": \"Caleb Gregory\", \"at\": \"2026-12-16T10:00:00Z\", \"body\": \"grams?\"}"
+                     "{\"id\": \"p1a\", \"re\": \"k7q\", \"author\": \"Peter\", \"at\": \"2026-12-16T10:01:00Z\", \"body\": \"yes\"}"
+                     "{\"id\": \"p1b\", \"re\": \"p1a\", \"author\": \"Peter\", \"at\": \"2026-12-16T10:02:00Z\", \"body\": \"and more\"}"
+                     "-->"))
+           (plan (marj-test--file
+                  "settled.md"
+                  (append '("# Plan" "" "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->." "")
+                          thread)))
+           (listing (marj-test--file
+                     "settled-links.md"
+                     (list (format "- [Peter](<%s:3#marj:p1b>): and more" (file-truename plan))))))
+      (cl-flet ((fresh ()
+                  (when (marj-panel-open-p) (marj-panel-close))
+                  (delete-other-windows)))
+        ;; the file not open
+        (fresh)
+        (marj-test--visit (marj-test--python-file))
+        (should (= (marj-test--editor-open plan "--comment" "p1b" "--focus") 0))
+        (should (equal (marj-test--settled-on) "p1a"))
+        ;; you in the file's own window
+        (fresh)
+        (marj-test--visit plan)
+        (should (= (marj-test--editor-open plan "--comment" "p1b" "--focus") 0))
+        (should (equal (marj-test--settled-on) "p1a"))
+        ;; go to definition, the file loaded
+        (fresh)
+        (marj-test--visit listing)
+        (marj-test--goto-line 1 4)
+        (marj-test--keys "M-.")
+        (should (equal (marj-test--settled-on) "p1a"))
+        ;; go to definition on a link in the file itself
+        (fresh)
+        (let ((linked (marj-test--file "settled-self.md" '("placeholder"))))
+          (with-temp-file linked
+            (insert (mapconcat #'identity
+                               (append (list (format "See [Peter](<%s:3#marj:p1b>)."
+                                                     (file-truename linked))
+                                             ""
+                                             "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->."
+                                             "")
+                                       thread)
+                               "\n")
+                    "\n"))
+          (marj-test--visit linked)
+          (marj-test--goto-line 1 6)
+          (marj-test--keys "M-.")
+          (should (equal (marj-test--settled-on) "p1a")))))))
+
 (ert-deftest marj-test-the-unread-file-key-opens-it-once-and-it-stays-current ()
   (marj-test--with-work
     (let* ((path (expand-file-name "kint/unread.md" (getenv "MARJ_STATE_DIR")))
