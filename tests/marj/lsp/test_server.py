@@ -1282,6 +1282,10 @@ def test_a_comment_read_while_another_record_is_broken_is_recorded_read(env, tmp
     async def scenario(editor: _Editor) -> None:
         uri = editor.open(note)
         await _until(lambda: _latest_unread(editor) == ["p1a"])
+        # the row shows first: the server reports only the newest text of a note waiting to be
+        # reported, so a report thread slow to start skips the opening text, and a reply read
+        # before any row showed it has no row to clear
+        await _until(lambda: inbox_rows().get(row, {}).get("status") == "unread", _DELIVERED)
         editor.change(uri, broken)
 
         await editor.command("marj.seen", {"uri": uri, "ids": ["p1a"]})

@@ -24,7 +24,11 @@ def _rows() -> dict:
 
 
 def _save(rows: dict) -> None:
-    pathlib.Path(os.environ["FAKE_LEMONAID_STATE"]).write_text(json.dumps(rows))
+    """In one step, so a test reading the inbox while we write never finds it empty."""
+    path = pathlib.Path(os.environ["FAKE_LEMONAID_STATE"])
+    written = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    written.write_text(json.dumps(rows))
+    written.replace(path)
 
 
 def _no_lemon(command: str, channel: str) -> int:
