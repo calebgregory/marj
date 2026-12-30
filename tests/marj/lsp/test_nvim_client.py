@@ -4,18 +4,21 @@ against a real `marj lsp`. Skipped without nvim 0.12."""
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 
-from marj.lsp import cli
+from marj.lsp import cli, reveal_later
 
 from ..conftest import turn_kint_on_early
 
 _SCRIPT = Path(__file__).parent / "nvim" / "client.lua"
+_DOCS_SETUP = Path(__file__).parent / "nvim" / "docs_setup.lua"
 
 
 def _nvim_0_12() -> bool:
@@ -61,3 +64,63 @@ def test_the_nvim_client(tmp_path) -> None:
     assert results.exists(), nvim.stdout[-2000:] + nvim.stderr[-2000:]
     failures = [line for line in results.read_text().splitlines() if line.startswith("FAIL")]
     assert failures == []
+
+
+@pytest.mark.skipif(not _nvim_0_12(), reason="needs nvim 0.12")
+@pytest.mark.parametrize("variant", [{}, {"LATE": "1"}], ids=["at-startup", "after-startup"])
+def test_an_nvim_set_up_as_the_docs_say_gets_the_reveal_for_its_launch(
+    tmp_path, monkeypatch, variant
+) -> None:
+    """Set up as the docs say, at startup or after it, an nvim started outside the note's
+    root runs two marj servers, one for its cwd and one for the note's root, and both say they
+    hold the note: they are one editor, which gets the reveal."""
+    notes, elsewhere = tmp_path / "notes", tmp_path / "elsewhere"
+    notes.mkdir(), elsewhere.mkdir()
+    (notes / ".git").mkdir()  # the note's root, which isn't nvim's cwd
+    note = notes / "plan.md"
+    note.write_text(
+        "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.\n\n<!-- [marj:threads]\n"
+        '{"id": "k7q", "author": "Peter", "at": "2026-12-16T10:00:00Z", "body": "grams?"}\n'
+        '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}\n'
+        "-->\n"
+    )
+    config = tmp_path / "config.toml"
+    config.write_text('author = "Caleb Gregory"\n')
+    results = tmp_path / "results.txt"
+    with tempfile.TemporaryDirectory(prefix="lma-nv-", dir="/tmp") as state:
+        turn_kint_on_early(Path(state))
+        monkeypatch.setenv("MARJ_STATE_DIR", state)
+        environ = {
+            **os.environ,
+            **variant,
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "PLUGIN": str(cli._NVIM_CLIENT),
+            "RESULTS": str(results),
+            "ANSWERED": str(tmp_path / "answered"),
+            "MARJ_STATE_DIR": state,
+            "MARJ_CONFIG": str(config),
+            "XDG_STATE_HOME": str(tmp_path / "nvim-state"),
+        }
+        for name in ("TMUX", "TMUX_PANE", "WEZTERM_PANE", "CMUX_SURFACE_ID"):
+            environ.pop(name, None)
+        launched_at = time.time()
+        nvim = subprocess.Popen(
+            ["nvim", "--headless", "--clean", "-u", str(_DOCS_SETUP), str(note)],
+            cwd=elsewhere, env=environ, start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+        try:
+            shown = reveal_later.when_shown(
+                note, "p1a", focus=True, started_after=launched_at, wait_seconds=15.0
+            )
+            (tmp_path / "answered").touch()
+            nvim.wait(timeout=40)
+        finally:
+            if nvim.poll() is None:
+                os.killpg(nvim.pid, signal.SIGKILL)
+                nvim.wait()
+
+    assert (shown, results.read_text().splitlines()) == (
+        True,
+        ["revealed", "servers 2"],
+    )

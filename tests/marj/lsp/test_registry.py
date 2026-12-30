@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import subprocess
 import sys
@@ -72,3 +73,31 @@ def test_a_record_that_isn_t_a_json_object_is_passed_over(text) -> None:
     (registry.directory() / "1.json").write_text(text)
 
     assert registry.live() == [_record(os.getpid(), session="tools")]
+
+
+def test_servers_of_one_editor_count_once_the_one_with_the_file_open_for_it() -> None:
+    """nvim runs a server per workspace root, and each holds what nvim holds."""
+    for_its_cwd = dataclasses.replace(_record(1), editor=7)
+    for_the_note_s_root = dataclasses.replace(_record(2), editor=7)
+    another_editor = dataclasses.replace(_record(3), editor=9)
+
+    chosen = registry.one_per_editor(
+        [
+            registry.Holder(for_its_cwd, has_it_open=False),
+            registry.Holder(another_editor, has_it_open=False),
+            registry.Holder(for_the_note_s_root, has_it_open=True),
+        ]
+    )
+
+    assert chosen == [for_the_note_s_root, another_editor]
+
+
+def test_a_server_whose_editor_gave_no_process_is_an_editor_of_its_own() -> None:
+    """As a record an older marj wrote is."""
+    one, other = _record(1), _record(2)
+
+    chosen = registry.one_per_editor(
+        [registry.Holder(one, has_it_open=False), registry.Holder(other, has_it_open=False)]
+    )
+
+    assert chosen == [one, other]

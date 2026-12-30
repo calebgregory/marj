@@ -54,6 +54,7 @@ async def start(ls: CommentsServer) -> None:
             roots=tuple(str(root.resolve()) for root in roots if str(root)),
             location=location.here(),
             started=time.time(),
+            editor=ls.editor_process,
         )
     )
     atexit.register(registry.remove, pid)
@@ -161,7 +162,7 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
         case "holds":
             path = Path(message["path"])
             if documents.open_by_path(ls, path) is not None:
-                return {"holds": True}
+                return {"holds": True, "open": True}
             return {"holds": await _editor_holds(ls, path)}
         case "apply":
             document = documents.open_by_path(ls, Path(message["path"]))

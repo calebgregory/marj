@@ -44,6 +44,8 @@ class CommentsServer(LanguageServer):
         self.in_sync: dict[str, str] = {}
         self.disk_baseline: dict[str, str | None] = {}
         self.bridge: asyncio.Server | None = None
+        # The editor's process, from `initialize` (`registry.Record.editor`).
+        self.editor_process: int | None = None
         # The repair under way of each document with shared comment ids, with the open
         # document it is for, and its text when it last had no shared ids
         # (`server._repair_shared_ids`). The task is kept so it lives until it ends.

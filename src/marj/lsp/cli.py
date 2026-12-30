@@ -83,7 +83,9 @@ def _open(a: argparse.Namespace) -> None:
     for lemon in _yield_lemons(a.lemon, _repliers(by_lemons)):
         if not lemon:
             others = _without_a_lemon(servers, target, silent)
-            if show([record for record in others if record not in holding], unreachable):
+            editors_asked = {registry.editor_of(record) for record in holding}
+            not_asked = [r for r in others if registry.editor_of(r) not in editors_asked]
+            if show(not_asked, unreachable):
                 return
         try:
             _open_beside(lemon, target, line, a.focus, unreachable, reveal=reply)
@@ -133,7 +135,13 @@ def _show_in_one_of(
     }
     if reply is not None:  # however it was picked: as following a link to it does
         message["reveal"] = reply
+    tried: set[tuple[str, int]] = set()
     for server in servers:
+        # another server of an editor that didn't answer would show the file from disk,
+        # without a reply unsaved in the editor's buffer
+        if registry.editor_of(server) in tried:
+            continue
+        tried.add(registry.editor_of(server))
         try:
             answer = registry.request(server, message)
         except registry.Unreachable as error:
@@ -171,9 +179,13 @@ def _probe(
     holds up the rest no longer than one probe."""
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(servers)) as pool:
         answers = list(pool.map(lambda record: _has_open(record, path), servers))
-    holding = [record for record, has_it in zip(servers, answers, strict=True) if has_it]
+    holders = [
+        registry.Holder(record, has_it == "itself")
+        for record, has_it in zip(servers, answers, strict=True)
+        if has_it in ("itself", "its editor")
+    ]
     silent = {record.pid for record, has_it in zip(servers, answers, strict=True) if has_it is None}
-    return registry.by_preference(holding, location.here()), silent
+    return registry.by_preference(registry.one_per_editor(holders), location.here()), silent
 
 
 def _unique(records: list[registry.Record]) -> list[registry.Record]:
@@ -337,23 +349,29 @@ def _buffer_text(server: registry.Record, path: pathlib.Path) -> str | None:
     return text if answer.get("open") and isinstance(text, str) else None
 
 
-def _has_open(server: registry.Record, path: pathlib.Path) -> bool | None:
-    """Whether *server*'s editor has *path* open, in any buffer, asked briefly; None when it
-    didn't answer in time, so a stalled editor can't hold up one that answers. A server older
-    than `holds` knows only the files it was given, so we ask it that."""
+_HasOpen = ty.Literal["itself", "its editor", "no"]
+
+
+def _has_open(server: registry.Record, path: pathlib.Path) -> _HasOpen | None:
+    """Whether *server* has *path* open itself, or only its editor does, in any buffer, asked
+    briefly; None when it didn't answer in time, so a stalled editor can't hold up one that
+    answers. A server older than `holds` knows only the files it was given, so we ask it
+    that."""
     try:
         answer = registry.request(
             server, {"op": "holds", "path": str(path)}, timeout=_PROBE_SECONDS
         )
         if "error" not in answer:
             holds = answer.get("holds")
-            return None if holds is None else bool(holds)  # None: its editor didn't answer
+            if holds is None:  # its editor didn't answer
+                return None
+            return "itself" if answer.get("open") is True else "its editor" if holds else "no"
         answer = registry.request(
             server, {"op": "buffer", "path": str(path)}, timeout=_PROBE_SECONDS
         )
     except registry.Unreachable:
         return None
-    return bool(answer.get("open"))
+    return "itself" if answer.get("open") else "no"
 
 
 def _run_editor(a: argparse.Namespace) -> ty.NoReturn:

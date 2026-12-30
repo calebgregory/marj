@@ -72,6 +72,7 @@ def build() -> CommentsServer:
         (`initializationOptions.identity`, `{source, id, name, email?}`), as the Obsidian
         plugin gives the Relay login: marj remembers it for the whole machine
         (`marj.identity`). One it can't use is logged and skipped."""
+        ls.editor_process = params.process_id
         options = params.initialization_options
         given = options.get("identity") if isinstance(options, dict) else None
         if given is None:

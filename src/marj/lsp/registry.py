@@ -31,6 +31,9 @@ class Record:
     roots: tuple[str, ...]
     location: location.Location  # the editor's terminal, where the server started
     started: float
+    # The editor's process, as the editor gave it (LSP's `processId`). An editor may run
+    # several servers, one per workspace root, and each of them holds what the editor holds.
+    editor: int | None = None
 
     def covers(self, path: Path) -> bool:
         return any(path.is_relative_to(root) for root in self.roots)
@@ -100,6 +103,31 @@ def by_preference(records: ty.Iterable[Record], caller: location.Location) -> li
     first within each."""
     newest_first = sorted(records, key=lambda r: r.started, reverse=True)
     return sorted(newest_first, key=lambda r: not location.near(r.location, caller))
+
+
+class Holder(ty.NamedTuple):
+    """A server that says it holds a file, and whether it has the file open itself rather
+    than only in its editor."""
+
+    server: Record
+    has_it_open: bool
+
+
+def editor_of(record: Record) -> tuple[str, int]:
+    """Which editor *record*'s server runs in: by its editor's process, or, when the editor
+    gave none, the server itself, as an editor of its own."""
+    return ("editor", record.editor) if record.editor is not None else ("server", record.pid)
+
+
+def one_per_editor(holders: ty.Iterable[Holder]) -> list[Record]:
+    """A server for each editor among *holders*, in the order the editors first appear: of
+    an editor's servers, the first that has the file open itself, else its first."""
+    by_editor: dict[tuple[str, int], Holder] = {}
+    for holder in holders:
+        chosen = by_editor.get(editor_of(holder.server))
+        if chosen is None or (holder.has_it_open and not chosen.has_it_open):
+            by_editor[editor_of(holder.server)] = holder
+    return [holder.server for holder in by_editor.values()]
 
 
 def request(

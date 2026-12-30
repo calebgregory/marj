@@ -1073,3 +1073,123 @@ def test_a_server_older_than_holds_is_asked_whether_it_has_the_buffer(
 
     # the second `buffer` looks in its text for an unread reply to open at
     assert (asked, terminal_commands()) == (["holds", "buffer", "buffer", "show"], [])
+
+
+def test_the_editors_holding_a_file_count_each_editor_s_servers_once(monkeypatch) -> None:
+    """Each of an editor's servers says it holds what the editor holds; the one with the
+    file open itself answers for it."""
+
+    def record(pid: int, editor: int, started: float) -> registry.Record:
+        return registry.Record(
+            pid=pid,
+            socket="/nowhere.sock",
+            roots=(),
+            location=location.Location("plain"),
+            started=started,
+            editor=editor,
+        )
+
+    for_its_cwd, for_the_root, another_editor = (
+        record(1, 7, 3.0),
+        record(2, 7, 2.0),
+        record(3, 9, 1.0),
+    )
+    monkeypatch.setattr(
+        cli.registry,
+        "request",
+        lambda server, message, timeout=None: (
+            {"holds": True, "open": True} if server.pid == 2 else {"holds": True}
+        ),
+    )
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("plain"))
+
+    holding, silent = cli._probe(
+        [for_its_cwd, for_the_root, another_editor], pathlib.Path("/notes/plan.md")
+    )
+
+    assert (holding, silent) == ([for_the_root, another_editor], set())
+
+
+def test_a_comment_isn_t_shown_from_disk_by_another_server_of_an_editor_that_didn_t_answer(
+    monkeypatch, tmp_path
+) -> None:
+    """The editor's server that has the file open doesn't answer the show; its other server,
+    whose root covers the file, would show the file from disk, without a reply still unsaved
+    in the editor's buffer."""
+    monkeypatch.setenv("MARJ_STATE_DIR", str(tmp_path / "state"))
+    target = tmp_path / "repo" / "guide.md"
+    target.parent.mkdir()
+    target.write_text("# guide\n")
+
+    def record(pid: int, started: float) -> registry.Record:
+        return registry.Record(
+            pid=pid,
+            socket="/nowhere.sock",
+            roots=(str(tmp_path / "repo"),),
+            location=location.Location("plain"),
+            started=started,
+            editor=7,
+        )
+
+    has_it_open, its_sibling = record(os.getpid(), 2.0), record(os.getppid(), 1.0)
+    registry.write(has_it_open)
+    registry.write(its_sibling)
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("plain"))
+    shown_by: list[int] = []
+
+    def request(server, message, timeout=None):
+        if message["op"] == "holds":
+            return {"holds": True, "open": True} if server.pid == os.getpid() else {"holds": True}
+        if message["op"] == "buffer":
+            return {"open": False}
+        if server.pid == os.getpid():
+            raise registry.Unreachable("it didn't answer")
+        shown_by.append(server.pid)
+        return {"shown": True}
+
+    monkeypatch.setattr(cli.registry, "request", request)
+    parser = argparse.ArgumentParser()
+    cli.setup_parser(parser.add_subparsers(dest="command"))
+    args = parser.parse_args(["editor", "open", str(target), "--comment", "c01"])
+
+    with pytest.raises(SystemExit):
+        args.func(args)
+
+    assert shown_by == []
+
+
+def test_an_editor_that_didn_t_answer_is_asked_to_show_the_file_once(monkeypatch, tmp_path) -> None:
+    """Neither of the editor's servers said whether it holds the file; once one of them
+    doesn't answer the show, the other would show the file from disk."""
+    monkeypatch.setenv("MARJ_STATE_DIR", str(tmp_path / "state"))
+    target = tmp_path / "repo" / "guide.md"
+    target.parent.mkdir()
+    target.write_text("# guide\n")
+    for pid, started in ((os.getpid(), 2.0), (os.getppid(), 1.0)):
+        registry.write(
+            registry.Record(
+                pid=pid,
+                socket="/nowhere.sock",
+                roots=(str(tmp_path / "repo"),),
+                location=location.Location("plain"),
+                started=started,
+                editor=7,
+            )
+        )
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("plain"))
+    asked_to_show: list[int] = []
+
+    def request(server, message, timeout=None):
+        if message["op"] == "show":
+            asked_to_show.append(server.pid)
+        raise registry.Unreachable("it didn't answer")
+
+    monkeypatch.setattr(cli.registry, "request", request)
+    parser = argparse.ArgumentParser()
+    cli.setup_parser(parser.add_subparsers(dest="command"))
+    args = parser.parse_args(["editor", "open", str(target), "--comment", "c01"])
+
+    with pytest.raises(SystemExit):
+        args.func(args)
+
+    assert len(asked_to_show) == 1

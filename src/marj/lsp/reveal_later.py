@@ -58,9 +58,10 @@ def when_shown(
     """Reveal *comment_id* in the editor server started after *started_after* that holds
     *path*, asking every `_EVERY_SECONDS` for up to *wait_seconds*, every request within that
     time; whether it did. Only a server started since, so an editor that was already running
-    isn't taken for the new one; and when more than one does, another launch on the file is
-    under way, so none is: the new editor keeps the line. Nothing names the editor a launch
-    started, so a second launch whose editor holds the file first, alone, can still get it."""
+    isn't taken for the new one, nor any other server of that editor's; and when more than one editor
+    does, another launch on the file is under way, so none is: the new editor keeps the line. An editor
+    may run several servers (`registry.one_per_editor`), which count as one. Nothing names the editor a
+    launch started, so a second launch whose editor holds the file first, alone, can still get it."""
     message = {"op": "show", "path": str(path), "line": None, "reply": comment_id,
                "reveal": comment_id, "focus": focus}  # fmt: skip
     deadline = time.monotonic() + wait_seconds
@@ -73,22 +74,45 @@ def when_shown(
             raise TimeoutError
         return registry.request(server, asked, remaining)
 
+    # an editor that ran a server before the launch isn't the new one, though it may have
+    # started another since, for a file under another root; kept across passes, since its
+    # older server may stop meanwhile
+    running_before: set[tuple[str, int]] = set()
     while left() > 0:
-        holding: list[registry.Record] = []
-        unanswered = False
+        holders: list[registry.Holder] = []
+        unanswered: list[registry.Record] = []
         try:
-            for server in registry.live():
-                if server.started < started_after or server.pid == os.getpid():
+            servers = registry.live()
+            running_before |= {
+                registry.editor_of(s)
+                for s in servers
+                if s.started < started_after and s.editor is not None
+            }
+            for server in servers:
+                if (
+                    server.started < started_after
+                    or registry.editor_of(server) in running_before
+                    or server.pid == os.getpid()
+                ):
                     continue
                 try:
-                    if ask(server, {"op": "holds", "path": str(path)}).get("holds"):
-                        holding.append(server)
+                    answer = ask(server, {"op": "holds", "path": str(path)})
                 except registry.Unreachable:
-                    unanswered = True  # still starting: it may hold the file too
-            if len(holding) > 1:
+                    unanswered.append(server)  # still starting: it may hold the file too
+                    continue
+                if answer.get("holds") is None:  # its editor didn't say
+                    unanswered.append(server)
+                elif answer["holds"]:
+                    holders.append(registry.Holder(server, answer.get("open") is True))
+            editors = registry.one_per_editor(holders)
+            if len(editors) > 1:
                 return False  # another launch on this file: which editor is ours is unknown
-            if holding and not unanswered:
-                return bool(ask(holding[0], message).get("shown"))
+            only_its_servers_unanswered = all(
+                registry.editor_of(server) in map(registry.editor_of, editors)
+                for server in unanswered
+            )
+            if editors and only_its_servers_unanswered:
+                return bool(ask(editors[0], message).get("shown"))
         except (TimeoutError, registry.Unreachable):
             return False
         time.sleep(max(0.0, min(_EVERY_SECONDS, left())))

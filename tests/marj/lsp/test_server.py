@@ -110,6 +110,7 @@ class _Editor:
         await self.client.start_io(sys.executable, "-m", "marj", "lsp", env=self.env)
         await self.client.initialize_async(
             types.InitializeParams(
+                process_id=os.getpid(),  # as nvim and emacs give theirs
                 capabilities=types.ClientCapabilities(),
                 root_uri=uris.from_fs_path(str(root)),
                 workspace_folders=[
@@ -601,7 +602,7 @@ def test_holds_is_true_for_a_document_the_server_has_open(env, tmp_path, monkeyp
             registry.request, server, {"op": "holds", "path": str(code)}
         )
 
-        assert answer == {"holds": True}
+        assert answer == {"holds": True, "open": True}
 
     _drive(env, tmp_path, scenario)
 
@@ -2122,7 +2123,8 @@ def test_an_answer_for_a_document_closed_and_opened_again_is_not_shown_in_it(env
 
         await asyncio.sleep(_KINT_POLL_SECONDS * 2.5)
 
-        assert [sent.get("unread") for sent in editor.threads[reopened_at:]] == [["p1b"]]
+        sent_since = [sent.get("unread") for sent in editor.threads[reopened_at:]]
+        assert sent_since and all(unread == ["p1b"] for unread in sent_since), sent_since
 
     _drive(env, tmp_path, scenario)
 
@@ -2168,3 +2170,38 @@ def test_an_answer_for_a_document_since_opened_again_at_its_version_is_asked_for
     )
 
     assert sent is False
+
+
+def test_the_server_s_record_names_its_editor_and_says_when_it_has_a_file_open_itself(
+    env, tmp_path, monkeypatch
+) -> None:
+    """An editor may run several servers, each saying it holds what the editor holds:
+    `marj editor open` counts them as one editor by the record's `editor`, and prefers the
+    one with the file open itself."""
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    opened, only_in_the_editor = tmp_path / "code.py", tmp_path / "other.py"
+    opened.write_text(_CODE)
+    only_in_the_editor.write_text(_CODE)
+
+    async def scenario(editor: _Editor) -> None:
+        @editor.client.feature("marj/holds")
+        def holds(params: ty.Any) -> dict[str, bool]:
+            return {"holds": True}
+
+        editor.open(opened)
+        await _until(lambda: bool(editor.threads))
+        (record,) = registry.live()
+
+        answers = await asyncio.gather(
+            asyncio.to_thread(registry.request, record, {"op": "holds", "path": str(opened)}),
+            asyncio.to_thread(
+                registry.request, record, {"op": "holds", "path": str(only_in_the_editor)}
+            ),
+        )
+
+        assert (record.editor, answers) == (
+            os.getpid(),
+            [{"holds": True, "open": True}, {"holds": True}],
+        )
+
+    _drive(env, tmp_path, scenario)

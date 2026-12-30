@@ -18,11 +18,12 @@ from pathlib import Path
 
 import pytest
 
-from marj.lsp import cli
+from marj.lsp import cli, reveal_later
 
 from ..conftest import turn_kint_on_early
 
 _TESTS = Path(__file__).parent / "emacs" / "marj-test.el"
+_DOCS_SETUP = Path(__file__).parent / "emacs" / "docs-setup.el"
 # The whole run, from starting emacs to the last test. Each test also has a limit of its own
 # (`marj-test--with-work`), which ends a Lisp loop that lets emacs run timers (one that waits
 # for output, as the tests' waits do), but not a loop that never yields or one in emacs's C code.
@@ -190,3 +191,60 @@ def test_a_run_that_stops_early_leaves_no_child_behind(tmp_path, monkeypatch) ->
         _run_to_the_end(["sh", "-c", launcher], cwd=tmp_path, env=dict(os.environ))
 
     assert _gone(int(child_pid.read_text()))
+
+
+@pytest.mark.skipif(not _emacs_30(), reason="needs emacs 30")
+def test_an_emacs_set_up_as_the_readme_says_gets_the_reveal_for_its_launch(
+    tmp_path, monkeypatch
+) -> None:
+    """Set up as the README says, an emacs started outside the note's root runs two marj
+    servers, one for its directory and one for the note's root, and both say they hold the
+    note: they are one editor, which gets the reveal."""
+    notes, elsewhere = tmp_path / "notes", tmp_path / "elsewhere"
+    notes.mkdir(), elsewhere.mkdir()
+    (notes / ".git").mkdir()  # the note's root, which isn't emacs's directory
+    note = notes / "plan.md"
+    note.write_text(
+        "Scale <!--[marj:k7q]-->the flour<!--[/marj:k7q]-->.\n\n<!-- [marj:threads]\n"
+        '{"id": "k7q", "author": "Peter", "at": "2026-12-16T10:00:00Z", "body": "grams?"}\n'
+        '{"id": "p1a", "re": "k7q", "author": "Peter", "at": "2026-12-16T10:01:00Z", "body": "yes"}\n'
+        "-->\n"
+    )
+    config = tmp_path / "config.toml"
+    config.write_text('author = "Caleb Gregory"\n')
+    results = tmp_path / "results.txt"
+    with tempfile.TemporaryDirectory(prefix="lma-em-", dir="/tmp") as state:
+        turn_kint_on_early(Path(state))
+        monkeypatch.setenv("MARJ_STATE_DIR", state)
+        environ = {
+            **os.environ,
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "NOTE": str(note),
+            "RESULTS": str(results),
+            "ANSWERED": str(tmp_path / "answered"),
+            "MARJ_STATE_DIR": state,
+            "MARJ_CONFIG": str(config),
+        }
+        for name in ("TMUX", "TMUX_PANE", "WEZTERM_PANE", "CMUX_SURFACE_ID", "EMACSLOADPATH"):
+            environ.pop(name, None)
+        launched_at = time.time()
+        emacs = subprocess.Popen(
+            ["emacs", "--batch", "-Q", "-L", str(cli._EMACS_CLIENT), "-l", str(_DOCS_SETUP)],
+            cwd=elsewhere, env=environ, start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+        try:
+            shown = reveal_later.when_shown(
+                note, "p1a", focus=True, started_after=launched_at, wait_seconds=15.0
+            )
+            (tmp_path / "answered").touch()
+            emacs.wait(timeout=40)
+        finally:
+            if emacs.poll() is None:
+                os.killpg(emacs.pid, signal.SIGKILL)
+                emacs.wait()
+
+    assert (shown, results.read_text().splitlines()) == (
+        True,
+        ["revealed", "servers 2"],
+    )
