@@ -26,9 +26,10 @@ in `kint/`) in `MARJ_STATE_DIR`, else `~/.local/state/marj`.
 ## Upgrading to 0.6.0
 
 With 0.6.0, the comments you haven't read are listed in one file, the unread file, which
-`<leader>cU` in nvim and `C-c ; U` in emacs open, and lemonaid's inbox rows for comments are
-something you turn on. What you have read is kept by kint, and lemons sign their comments
-with their Lemon-ID.
+`<leader>cU` in nvim and `C-c ; U` in emacs open; `<C-]>` in nvim or `M-.` in emacs, with
+the cursor on a line's link (the author's name), opens that comment in the panel. lemonaid's
+inbox rows for comments are something you turn on. What you have read is kept by kint, and
+lemons sign their comments with their Lemon-ID.
 
 A lemon's comment stays readable by marj 0.5.0 and earlier, so the people you share files with
 can upgrade when they like. A comment signed with a person's identity that has an id, such as
@@ -103,14 +104,16 @@ when you have read everything. Each comment takes one line, cut short, with its 
 escaped so it can't become a link, a heading or a marker. A file that is gone leaves the
 list, but its comments stay unread, so they come back with it, as after a branch switch.
 
-- **A link names the comment by its id,** after the file and the line its thread starts
-  on (a resolution's names the comment it resolves). "Go to definition" on it, in any
-  Markdown file and on whatever key you use for that, asks marj's server, which answers
-  with where that comment's thread is now. nvim and emacs then open the panel there,
+- **A link names the comment by its id,** after the file and the line its thread starts on
+  (a resolution's names the comment it resolves). "Go to definition" with the cursor on the
+  link, in the unread file the author's name, in any Markdown file, asks marj's server,
+  which answers with where that comment's thread is now: `<C-]>` in nvim and `M-.` in emacs
+  (`xref-find-definitions`), which need no setup. nvim and emacs then open the panel there,
   reading nothing: the cursor goes on the comment it replies to, in the panel, so one move
-  down reads it, or for a thread's first comment, stays in the file at the thread's
-  anchor. A comment that is gone takes you to the link's line and says so. Anything that
-  follows `path:line`, such as `gF`, still lands near it.
+  down reads it, or for a thread's first comment, stays in the file at the thread's anchor.
+  A comment that is gone takes you to the link's line and says so. Anything that follows
+  `path:line`, such as `gF`, still lands near it. A key that follows Markdown links by
+  itself, as a link plugin or script does, only opens the file, at the top, with no panel.
 - **`<leader>cU` in nvim, `C-c ; U` in emacs,** opens the unread file in a new tab, or
   goes to the one already showing it. It reloads by itself whenever kint rewrites it.
   With deliveries configured, it is the first `unread_file` among them; when there is
@@ -628,7 +631,7 @@ The lemon is the one `--lemon` names, as the inbox opener does with the row's le
 
 A new editor is `$EDITOR` (else nvim), started with `+<line>` before the file, as vi and emacs take it, in a new window or tab beside the lemon (`lemonaid lemon open-beside`; see [open-beside.md](https://github.com/petergaultney/lemonaid/blob/main/docs/open-beside.md)). It closes when you quit the editor. Only nvim and emacs (`emacs` or `emacsclient`) have a marj client, so marj warns that any other editor opens the file without its comments. The program is found on `PATH` first, so a missing one fails here and the inbox falls back to the row's URI.
 
-`--comment` opens the file at that comment as following a link to it does ([Notifications](#notifications)): in an editor that has the file open, the panel opens with its cursor one step before the comment, reading nothing; a new editor opens at its thread's line. Without `--line` or `--comment`, the file opens at the anchor of the thread holding the latest reply you haven't read, from the lemon `--lemon` names or else from any lemon, if there is one. That reply counts even when its lemon has ended, since you still haven't read it. Without `--focus` the cursor stays where it is; with it, lemonaid also brings the editor's pane forward (`lemonaid go --pane`), from a pane of the same tmux server or WezTerm instance. A terminal workspace is a tmux session or a WezTerm workspace (`marj.location`); cmux has none, so there the caller's terminal workspace doesn't count. `notify` shows a message, and with no server prints why and exits 1.
+`--comment` opens the file at that comment as following a link to it does ([Notifications](#notifications)): the panel opens with its cursor one step before the comment, reading nothing. Without `--line` or `--comment`, it opens the same way at the comment the lemon's inbox row last showed, or else at the latest reply you haven't read, from the lemon `--lemon` names or else from any lemon, if there is one; with `--line`, or with no such comment, the file opens at the line and the panel stays as it is. That reply counts even when its lemon has ended, since you still haven't read it. A new editor is given only the line, so once it has started, `open` leaves a small process behind that waits up to 10 seconds for a server started since the launch to hold the file, and then reveals the comment there as in a running editor. It never takes an editor that was already running for the new one, so `emacsclient` joining an emacs whose marj server already runs gets the line only. It gives up, leaving the line only, when the editor takes longer than that, and when more than one new editor holds the file, as when two opens of it start editors at once, since nothing says which editor is its own; and while another new server hasn't answered, it waits. When another open's editor holds the file first, and alone, it can still take the comment. Without `--focus` the cursor stays where it is; with it, lemonaid also brings the editor's pane forward (`lemonaid go --pane`), from a pane of the same tmux server or WezTerm instance. A terminal workspace is a tmux session or a WezTerm workspace (`marj.location`); cmux has none, so there the caller's terminal workspace doesn't count. `notify` shows a message, and with no server prints why and exits 1.
 
 ## The nvim client
 
@@ -707,7 +710,9 @@ server to the buffers already open.
   stays until you turn the filter off. A reply under a resolved comment is unread too:
   the panel shows the resolved comments around it while you read it. A reply written
   while the file was closed is unread when the file opens; each one you read leaves the
-  unread file, and any other delivery, when the file is next reported.
+  unread file, and any other delivery, when the file is next reported. `<leader>cU` opens
+  the unread file, and `<C-]>` on a line's link, the author's name, opens the panel at
+  that comment ([Notifications](#notifications)).
 - **Saving.** The client can save the file once the server confirms a comment, reply,
   resolve, delete or move, so a lemon hears of it at once. It is off by default, so a batch
   of comments goes out on one `:w`. `autosave_on_comment = true` in marj's config turns it on

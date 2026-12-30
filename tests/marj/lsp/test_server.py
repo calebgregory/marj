@@ -16,7 +16,7 @@ from pygls.lsp.client import LanguageClient
 
 from marj import doc_plugin_write
 from marj.comments import cli, messages, model, notifications, operations, parse
-from marj.lsp import positions, registry
+from marj.lsp import positions, registry, reveal_later
 
 from ..conftest import add_lemonaid_deliveries, inbox_adds, turn_kint_on_early
 
@@ -1762,6 +1762,35 @@ def test_go_to_definition_on_a_link_lands_at_the_thread_and_reveals_the_panel(
         await _until(lambda: bool(editor.reveals))
         assert editor.reveals == [
             {"uri": uris.from_fs_path(str(note.resolve())), **reveal, "focus": True}
+        ]
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_the_reveal_waiting_for_a_new_editor_reaches_it_once_it_holds_the_file(
+    env, tmp_path, monkeypatch
+) -> None:
+    """What `marj editor open` hands the editor it started: the panel at the comment."""
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a", "p1b"))
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+
+    async def scenario(editor: _Editor) -> None:
+        editor.open(note)
+
+        shown = await asyncio.to_thread(
+            reveal_later.when_shown, note, "p1b", focus=True, started_after=0.0
+        )
+
+        await _until(lambda: bool(editor.reveals))
+        assert shown is True
+        assert editor.reveals == [
+            {
+                "uri": uris.from_fs_path(str(note.resolve())),
+                "thread": "k7q",
+                "comment": "k7q",
+                "focus": True,
+            }
         ]
 
     _drive(env, tmp_path, scenario)

@@ -17,11 +17,12 @@ import shlex
 import shutil
 import sqlite3
 import sys
+import time
 import typing as ty
 
 from .. import config, host, identity, lemonaid_inbox, location
 from ..comments import listing, model, notifications, parse
-from . import registry
+from . import registry, reveal_later
 
 _PROBE_SECONDS: ty.Final = 0.5
 # The nvim client: a plugin directory to put on nvim's 'runtimepath' (see `nvim/lua/marj`).
@@ -85,7 +86,7 @@ def _open(a: argparse.Namespace) -> None:
             if show([record for record in others if record not in holding], unreachable):
                 return
         try:
-            _open_beside(lemon, target, line, a.focus, unreachable)
+            _open_beside(lemon, target, line, a.focus, unreachable, reveal=reply)
             return
         except host.NoLemon as error:  # it ended since we asked, so on to the next
             failed = _NoEditor(f"couldn't open an editor beside {lemon}: {error}")
@@ -130,8 +131,8 @@ def _show_in_one_of(
         "reply": reply,
         "focus": a.focus,
     }
-    if a.comment is not None:
-        message["reveal"] = a.comment
+    if reply is not None:  # however it was picked: as following a link to it does
+        message["reveal"] = reply
     for server in servers:
         try:
             answer = registry.request(server, message)
@@ -242,8 +243,17 @@ def _near(servers: list[registry.Record], where: location.Location | None) -> li
 
 
 def _open_beside(
-    lemon: str, target: pathlib.Path, line: int | None, focus: bool, unreachable: list[str]
+    lemon: str,
+    target: pathlib.Path,
+    line: int | None,
+    focus: bool,
+    unreachable: list[str],
+    *,
+    reveal: str | None = None,
 ) -> None:
+    """Start an editor on *target* beside *lemon*, at *line*. A new editor gets only the line,
+    so once it has started, a process of its own reveals the comment to *reveal* there
+    (`reveal_later`)."""
     if not lemon:
         raise _NoEditor(
             "; ".join(unreachable)
@@ -266,12 +276,15 @@ def _open_beside(
         )
     # absolute, since the new window runs it in the lemon's directory, not ours
     command = [str(pathlib.Path(program).absolute()), *command[1:]]
+    launched_at = time.time()  # before: the new editor's server can register while we wait
     try:
         host.open_beside(lemon, command, focus)
     except host.NoLemon:
         raise
     except host.Unavailable as error:
         raise _NoEditor(f"couldn't open an editor beside {lemon}: {error}") from error
+    if reveal is not None and pathlib.Path(program).name in _EDITORS_WITH_A_CLIENT:
+        reveal_later.start(target, reveal, focus, launched_at)
 
 
 def _editor_argv(target: pathlib.Path, line: int | None) -> list[str]:
@@ -378,8 +391,8 @@ def setup_parser(subparsers: argparse._SubParsersAction) -> None:
     opening.add_argument(
         "--comment",
         help="the id of a comment to show, as following a link to it does: at its thread, the"
-        " panel open with the cursor on the comment it replies to, reading nothing. A new"
-        " editor opens at its thread's line only",
+        " panel open with the cursor on the comment it replies to, reading nothing, in an"
+        " editor that has the file open or in a new one",
     )
     opening.add_argument(
         "--lemon",

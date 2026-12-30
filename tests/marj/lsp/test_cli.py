@@ -131,6 +131,18 @@ def _editors(tmp_path, *workspaces: str) -> None:
 
 
 @pytest.fixture(autouse=True)
+def revealed_later(monkeypatch) -> list[tuple[pathlib.Path, str, bool]]:
+    """The reveals handed to a new editor's own process (`reveal_later`), which no test starts."""
+    started: list[tuple[pathlib.Path, str, bool]] = []
+    monkeypatch.setattr(
+        cli.reveal_later,
+        "start",
+        lambda path, comment, focus, launched_at: started.append((path, comment, focus)),
+    )
+    return started
+
+
+@pytest.fixture(autouse=True)
 def _nvim_installed(monkeypatch) -> None:
     """Every program is found, in /opt/bin unless named by its full path; no $EDITOR."""
     monkeypatch.setattr(
@@ -502,6 +514,135 @@ def test_lemon_opens_at_the_newest_comment_its_inbox_row_showed_reading_nothing(
     doc, mine = parse.parse(code.read_text(), "python"), identity.mine(config.load())
     assert terminal_commands()[0][5] == f"+{line}"
     assert [c.id for c in notifications.unread_by_lemons(code, doc, mine)] == ["Newer", "Older"]
+
+
+def _row_showed_older(code: pathlib.Path) -> None:
+    """claude:abc's inbox row last showed the older of two unread lemon replies in *code*."""
+    _two_threads_with_lemon_replies(code)
+    row = lemonaid_inbox.row_channel(code, "claude:abc")
+    shown = {str(code): {row: [messages.key("Older", "2026-12-01T00:01:00Z")]}}
+    lemonaid_inbox._save(lemonaid_inbox.State(shown, {}))
+
+
+def test_the_inbox_row_s_command_reveals_its_comment_in_the_editor_holding_the_file(
+    monkeypatch, tmp_path
+) -> None:
+    """As following a link does: the panel at the comment, reading nothing."""
+    code = (tmp_path / "scratch" / "code.py").resolve()
+    _row_showed_older(code)
+    _editor(os.getpid(), workspace="other")
+    asked: list[dict] = []
+
+    def request(record, message, timeout=None):
+        if message["op"] in ("buffer", "holds"):
+            return {"open": False} if message["op"] == "buffer" else {"holds": True}
+        asked.append(message)
+        return {"shown": True}
+
+    monkeypatch.setattr(cli.registry, "request", request)
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
+
+    _editor_open(str(code), "--lemon", "claude:abc", "--focus")
+
+    assert [(m["reply"], m.get("reveal"), m["focus"]) for m in asked] == [("Older", "Older", True)]
+
+
+def test_the_inbox_row_s_command_hands_its_comment_to_the_new_editor_to_reveal(
+    monkeypatch, shown, tmp_path, revealed_later
+) -> None:
+    code = (tmp_path / "scratch" / "code.py").resolve()
+    _row_showed_older(code)
+    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+
+    _editor_open(str(code), "--lemon", "claude:abc", "--focus")
+
+    assert terminal_commands()[0][:3] == ["lemon", "open-beside", "claude:abc"]
+    assert revealed_later == [(code, "Older", True)]
+
+
+@pytest.mark.parametrize("editor", ["nvim", "emacsclient"])
+def test_the_reveal_waits_for_servers_started_from_before_the_launch(
+    monkeypatch, shown, tmp_path, editor
+) -> None:
+    """The new editor's server can register before open-beside returns. emacsclient joins an
+    emacs that may already run a server, which started before, so it gets the line only."""
+    code = (tmp_path / "scratch" / "code.py").resolve()
+    _row_showed_older(code)
+    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    monkeypatch.setenv("EDITOR", editor)
+    during_launch: list[float] = []
+    opening = cli.host.open_beside
+
+    def open_beside(lemon, command, focus):
+        during_launch.append(time.time())
+        opening(lemon, command, focus)
+
+    monkeypatch.setattr(cli.host, "open_beside", open_beside)
+    cutoffs: list[float] = []
+    monkeypatch.setattr(
+        cli.reveal_later,
+        "start",
+        lambda path, comment, focus, launched_at: cutoffs.append(launched_at),
+    )
+
+    _editor_open(str(code), "--lemon", "claude:abc", "--focus")
+
+    assert len(cutoffs) == 1 and cutoffs[0] <= during_launch[0]
+
+
+@pytest.mark.parametrize("launch", ["missing", "refused"])
+def test_a_new_editor_that_doesn_t_start_is_given_nothing_to_reveal(
+    monkeypatch, shown, tmp_path, revealed_later, launch
+) -> None:
+    code = (tmp_path / "scratch" / "code.py").resolve()
+    _row_showed_older(code)
+    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+    if launch == "missing":
+        monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    else:
+        monkeypatch.setenv("FAKE_TERMINAL_REFUSES", "1")
+
+    status = _editor_open(str(code), "--lemon", "claude:abc", "--focus")
+
+    assert (status, revealed_later) == (1, [])
+
+
+def test_an_editor_in_your_workspace_is_sent_the_reveal_itself(
+    monkeypatch, tmp_path, revealed_later
+) -> None:
+    """From a shell, with no lemon: the editor in your terminal workspace shows the file."""
+    code = (tmp_path / "scratch" / "code.py").resolve()
+    _two_threads_with_lemon_replies(code)
+    _editor(os.getpid(), workspace="lma")
+    asked: list[dict] = []
+
+    def request(record, message, timeout=None):
+        if message["op"] in ("buffer", "holds"):
+            return {"open": False} if message["op"] == "buffer" else {"holds": False}
+        asked.append(message)
+        return {"shown": True}
+
+    monkeypatch.setattr(cli.registry, "request", request)
+    monkeypatch.setattr(cli.location, "here", lambda: location.Location("tmux", _SERVER, "lma"))
+
+    _editor_open(str(code), "--comment", "Older")
+
+    assert [m.get("reveal") for m in asked] == ["Older"]
+    assert revealed_later == []
+
+
+def test_with_a_line_nothing_is_revealed(monkeypatch, shown, tmp_path, revealed_later) -> None:
+    code = (tmp_path / "scratch" / "code.py").resolve()
+    _row_showed_older(code)
+    lemons = {"claude:abc": {"front_end": "tmux", "instance": _SERVER, "workspace": "work"}}
+    monkeypatch.setenv("FAKE_LEMONS", json.dumps(lemons))
+
+    _editor_open(str(code), "--lemon", "claude:abc", "--line", "2")
+
+    assert revealed_later == []
 
 
 def test_an_empty_buffer_in_the_editor_holding_the_file_has_no_reply_to_open_at(

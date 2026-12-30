@@ -1509,7 +1509,7 @@ RESOLUTIONS as the server lists them; what the echo area says of it."
                   (when (marj-panel-open-p) (marj-panel-close))
                   (marj-test--visit listing)
                   (marj-test--goto-line line 4)
-                  (xref-find-definitions (xref-backend-identifier-at-point 'marj))
+                  (marj-test--keys "M-.")  ; the docs name the key, so press it
                   (prog1 (marj-test--wait 10 (lambda ()
                                                (and (marj-panel-open-p)
                                                     (null marj--pending-reveal))))
