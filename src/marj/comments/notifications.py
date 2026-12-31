@@ -23,7 +23,6 @@ false` in marj's config, nothing is unread and no one is told.
 """
 
 import datetime as dt
-import os
 import pathlib
 import typing as ty
 from collections import abc, defaultdict
@@ -168,9 +167,8 @@ def watch_changes() -> kint.Changes | None:
     return local.watch_changes(_open_store())
 
 
-def _state_dir() -> pathlib.Path:
-    state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
-    return pathlib.Path(state).expanduser() / "kint"
+def _kint_dir() -> pathlib.Path:
+    return config.state_dir() / "kint"
 
 
 def is_the_readers(author: str, who: model.IdentityKey | None, mine: identity.Mine) -> bool:
@@ -185,7 +183,7 @@ def is_the_readers(author: str, who: model.IdentityKey | None, mine: identity.Mi
 def _open_store() -> kint.LocalStore:
     upgrades.run.before_kint_opens(
         upgrades.run.KintLink(
-            kint_dir=_state_dir(),
+            kint_dir=_kint_dir(),
             open_store=_store,
             reader=lambda: reader(identity.mine(config.load())),
             configs=lambda: _configs(config.load()),
@@ -197,7 +195,7 @@ def _open_store() -> kint.LocalStore:
 
 def _store() -> kint.LocalStore:
     return local.open_local_store(
-        _state_dir() / "kint.db", is_my_lemon=_is_one_of(identity.my_lemons())
+        _kint_dir() / "kint.db", is_my_lemon=_is_one_of(identity.my_lemons())
     )
 
 
@@ -221,14 +219,14 @@ def unread_file(settings: config.Config) -> pathlib.Path | None:
 
 
 def _configs(settings: config.Config) -> tuple[delivery.Delivery, ...]:
-    default = (delivery.UnreadFile(_state_dir() / "unread.md"),)
+    default = (delivery.UnreadFile(_kint_dir() / "unread.md"),)
     return default if settings.deliveries is None else settings.deliveries
 
 
 def _open_deliveries(settings: config.Config) -> delivery.Deliveries:
     """Opening them waits on their lock, which a slow command can hold for a while, so only
     the calls that tell the reader open them."""
-    return delivery.open_deliveries(_state_dir(), _configs(settings))
+    return delivery.open_deliveries(_kint_dir(), _configs(settings))
 
 
 def _read_what_was_answered(

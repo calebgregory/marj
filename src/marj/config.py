@@ -79,6 +79,12 @@ def _path() -> pathlib.Path:
     return pathlib.Path.home() / ".config" / "marj" / "config.toml"
 
 
+def state_dir() -> pathlib.Path:
+    """Where marj keeps its own state on this machine, each kind under a name of its own."""
+    path = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
+    return pathlib.Path(path).expanduser()
+
+
 def load() -> Config:
     try:
         data = tomllib.loads(_path().read_text(encoding="utf-8"))

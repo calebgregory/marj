@@ -283,3 +283,21 @@ def test_an_identity_root_that_isnt_absolute_is_left_out_and_its_siblings_kept(
         config.IdentityRoot((tmp_path / "vault").resolve(), ("relay", "config")),
     )
     assert "must be absolute" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("unset", [None, ""], ids=["unset", "empty"])
+def test_marj_s_state_is_where_marj_state_dir_says_else_in_the_home_folder(
+    monkeypatch, tmp_path, unset
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("MARJ_STATE_DIR", "~/elsewhere")
+    named = config.state_dir()
+    if unset is None:
+        monkeypatch.delenv("MARJ_STATE_DIR")
+    else:
+        monkeypatch.setenv("MARJ_STATE_DIR", unset)
+
+    default = config.state_dir()
+
+    assert named == tmp_path / "elsewhere"
+    assert default == tmp_path / ".local" / "state" / "marj"

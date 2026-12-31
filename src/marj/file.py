@@ -10,6 +10,8 @@ import typing as ty
 from collections import abc
 from pathlib import Path
 
+from . import config
+
 _LOCK_POLL_SECONDS: ty.Final = 0.05
 
 
@@ -18,9 +20,8 @@ class Busy(Exception):
 
 
 def _lock_path(target: Path) -> Path:
-    state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
     digest = hashlib.sha1(str(target).encode()).hexdigest()[:16]
-    return Path(state).expanduser() / "file-locks" / f"{digest}.lock"
+    return config.state_dir() / "file-locks" / f"{digest}.lock"
 
 
 @contextlib.contextmanager

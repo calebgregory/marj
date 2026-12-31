@@ -20,7 +20,6 @@ we never remember one as the person's. We do remember, apart, each lemon that si
 machine (`remember_my_lemon`): those are the person's own lemons (`my_lemons`).
 """
 
-import os
 import pathlib
 import typing as ty
 
@@ -32,17 +31,12 @@ from peop.sources import given, system
 from . import config, host
 
 
-def _state_dir() -> pathlib.Path:
-    state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
-    return pathlib.Path(state).expanduser()
-
-
 def _directory() -> pathlib.Path:
-    return _state_dir() / "identities"
+    return config.state_dir() / "identities"
 
 
 def _my_lemons_path() -> pathlib.Path:
-    return _state_dir() / "my-lemons"
+    return config.state_dir() / "my-lemons"
 
 
 def _source(name: str, settings: config.Config) -> peop.Source[ty.Any]:
