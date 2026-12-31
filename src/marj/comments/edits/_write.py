@@ -11,6 +11,8 @@ import string
 import typing as ty
 from collections import abc
 
+import peop
+
 from .. import kinds, model, parse, records
 from ._edit import apply
 
@@ -99,7 +101,7 @@ def signed(doc: model.Document, signer: model.Signer | None, at: str) -> Signed:
     read `who` on a comment."""
     if signer is None:
         return Signed({}, [])
-    if signer.key.source == model.LEMONS and signer.email is None:
+    if signer.key.source == peop.LEMONS and signer.email is None:
         return Signed({"who": signer.key.text()}, [])
     known = doc.identity(signer.key)
     if known is not None and (known.name, known.email) == (signer.name, signer.email):

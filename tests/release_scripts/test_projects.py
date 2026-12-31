@@ -43,27 +43,32 @@ def _described_version(root: Path, project) -> str:
     return match["version"]
 
 
-@pytest.mark.parametrize("nearest", ["v0.5.0", "kint-v0.2.0"])
+_TAGS = ("v0.5.0", "kint-v0.2.0", "peop-v0.3.0")
+
+
+@pytest.mark.parametrize("nearest", _TAGS)
 def test_a_build_takes_its_own_project_s_tag_whichever_is_nearer(tmp_path: Path, nearest: str):
     _git(tmp_path, "init", "-q")
     _commit(tmp_path, "first")
-    for tag in {"v0.5.0", "kint-v0.2.0"} - {nearest}:
+    for tag in {*_TAGS} - {nearest}:
         _git(tmp_path, "tag", tag)
     _commit(tmp_path, "second")
     _git(tmp_path, "tag", nearest)
 
     assert _described_version(tmp_path, projects.MARJ) == "0.5.0"
     assert _described_version(tmp_path, projects.KINT) == "0.2.0"
+    assert _described_version(tmp_path, projects.PEOP) == "0.3.0"
 
 
-def test_a_build_of_a_commit_with_both_tags_takes_its_own_project_s(tmp_path: Path):
+def test_a_build_of_a_commit_with_every_project_s_tag_takes_its_own_project_s(tmp_path: Path):
     _git(tmp_path, "init", "-q")
     _commit(tmp_path, "first")
-    _git(tmp_path, "tag", "v0.5.0")
-    _git(tmp_path, "tag", "kint-v0.2.0")
+    for tag in _TAGS:
+        _git(tmp_path, "tag", tag)
 
     assert _described_version(tmp_path, projects.MARJ) == "0.5.0"
     assert _described_version(tmp_path, projects.KINT) == "0.2.0"
+    assert _described_version(tmp_path, projects.PEOP) == "0.3.0"
 
 
 @pytest.mark.parametrize("project", projects.PROJECTS.values(), ids=lambda project: project.name)
@@ -79,25 +84,29 @@ def test_pyproject_takes_the_tags_the_release_script_makes(project):
 
 
 @pytest.mark.parametrize(
-    ("tag", "marj", "kint"),
+    ("tag", "marj", "kint", "peop"),
     [
-        ("v0.5.0", "0.5.0", None),
-        ("kint-v0.5.0", None, "0.5.0"),
-        ("vkint-v0.5.0", None, None),
-        ("vv0.5.0", None, None),
-        ("0.5.0", None, None),
-        ("v0.5.0-rc1", None, None),
+        ("v0.5.0", "0.5.0", None, None),
+        ("kint-v0.5.0", None, "0.5.0", None),
+        ("peop-v0.5.0", None, None, "0.5.0"),
+        ("vkint-v0.5.0", None, None, None),
+        ("vv0.5.0", None, None, None),
+        ("0.5.0", None, None, None),
+        ("v0.5.0-rc1", None, None, None),
     ],
 )
-def test_a_tag_names_a_version_of_one_project_at_most(tag: str, marj: str | None, kint: str | None):
+def test_a_tag_names_a_version_of_one_project_at_most(
+    tag: str, marj: str | None, kint: str | None, peop: str | None
+):
     assert projects.MARJ.version_of(tag) == marj
     assert projects.KINT.version_of(tag) == kint
+    assert projects.PEOP.version_of(tag) == peop
 
 
-def test_marj_names_the_oldest_kint_it_works_with():
+@pytest.mark.parametrize("name", projects.MARJ.depends_on)
+def test_marj_names_the_oldest_kint_and_peop_it_works_with(name: str):
     dependencies = tomllib.loads((_ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
 
-    on_kint = release._requirements_on("kint", dependencies)
+    [requirement] = release._requirements_on(name, dependencies)
 
-    # marj doesn't depend on kint yet; once it does, the requirement has a minimum.
-    assert all(re.fullmatch(r"kint>=\d+\.\d+\.\d+", dependency) for dependency in on_kint)
+    assert re.fullmatch(rf"{name}>=\d+\.\d+\.\d+", requirement)

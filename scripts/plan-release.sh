@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Decide whether to release $PROJECT (marj or kint), and tag the release. The release workflow
-# (.github/workflows/release.yml) runs this, and its header says how a release is chosen.
+# Decide whether to release $PROJECT (marj, kint or peop), and tag the release. The release
+# workflow (.github/workflows/release.yml) runs this, and its header says how a release is chosen.
 # Writes `release`, and for a release `version`, `tag` and `previous-tag`, to $GITHUB_OUTPUT.
 set -eo pipefail
 
@@ -47,7 +47,7 @@ if [ "$status" -eq 2 ]; then
 fi
 [ "$status" -eq 0 ] || exit "$status"
 
-# kint goes first: a marj tagged here could need a kint that nobody can install yet.
+# kint and peop go first: a marj tagged here could need one that nobody can install yet.
 problems=$(release check-dependencies --until "$sha") ||
   defer "$PROJECT can't be released at $sha: ${problems:-its dependencies could not be checked}. Rerun once that is fixed or released."
 

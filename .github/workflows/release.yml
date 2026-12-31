@@ -1,9 +1,10 @@
 name: release
 
-# Releases kint and marj, each with versions, tags (kint-v* and v*) and change files
-# (kint/changes/ and changes/) of its own, and each only when it has something to release.
-# kint goes first, and marj's jobs start only once kint is released or has nothing to release,
-# since marj depends on it: when a kint job fails, marj isn't tagged.
+# Releases kint, peop and marj, each with versions, tags (kint-v*, peop-v* and v*) and change
+# files (kint/changes/, peop/changes/ and changes/) of its own, and each only when it has
+# something to release. marj depends on the other two, so its jobs start only once each of them
+# is released or has nothing to release: when a kint or peop job fails, marj isn't tagged. kint
+# and peop don't depend on each other, and neither waits for the other.
 #
 # Daily at 01:08 UTC (9:08 PM Eastern during daylight time, 8:08 PM in winter, since cron runs in
 # UTC by default), and on demand from the Actions tab or `gh workflow run release.yml`. For
@@ -14,10 +15,10 @@ name: release
 # published to PyPI and given a GitHub Release whose notes are those files. It never commits to
 # main. Before a project's first release it has no tag: scripts/release.py then starts from
 # 0.0.0 and counts every change file. A run fails when a release was due but deferred (tests not
-# green, workflow files changed, main moved, or marj due at a commit with kint changes that
-# aren't released) and succeeds when there was nothing to release.
+# green, workflow files changed, main moved, or marj due at a commit with kint or peop
+# changes that aren't released) and succeeds when there was nothing to release.
 #
-# The two projects' jobs share their steps through YAML anchors. PyPI's trusted publishers name
+# The projects' jobs share their steps through YAML anchors. PyPI's trusted publishers name
 # this file and the environment `pypi`, so don't rename either or move the pypi jobs elsewhere.
 on:
   schedule:
@@ -143,14 +144,67 @@ jobs:
               --notes-file release-notes.md
           fi
 
+  peop-plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # to push the tag
+      actions: read # to check the latest main commit's tests
+    env:
+      PROJECT: peop
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      previous-tag: ${{ steps.plan.outputs.previous-tag }}
+    steps: *plan-steps
+
+  peop-build:
+    needs: peop-plan
+    if: needs.peop-plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: peop
+      FOLDER: peop
+      VERSION: ${{ needs.peop-plan.outputs.version }}
+      TAG: ${{ needs.peop-plan.outputs.tag }}
+      PREVIOUS_TAG: ${{ needs.peop-plan.outputs.previous-tag }}
+    steps: *build-steps
+
+  peop-pypi:
+    needs: [peop-plan, peop-build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/peop/${{ needs.peop-plan.outputs.version }}/
+    permissions:
+      id-token: write
+    env:
+      PROJECT: peop
+    steps: *pypi-steps
+
+  peop-github-release:
+    needs: [peop-plan, peop-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      PROJECT: peop
+      TAG: ${{ needs.peop-plan.outputs.tag }}
+      LATEST: "false" # the repository's latest release is marj's
+    steps: *github-release-steps
+
   # A job is skipped when any job before it in its chain was, unless its condition calls a status
-  # function. kint's jobs are skipped when only marj is released, so each marj job calls
-  # !cancelled() and names the result it needs.
+  # function. kint's and peop's jobs are skipped when only marj is released, so each marj
+  # job calls !cancelled() and names the result it needs.
   marj-plan:
-    needs: [kint-plan, kint-github-release]
+    needs: [kint-plan, kint-github-release, peop-plan, peop-github-release]
     if: >-
       !cancelled() && needs.kint-plan.result == 'success' &&
-      (needs.kint-plan.outputs.release == 'false' || needs.kint-github-release.result == 'success')
+      (needs.kint-plan.outputs.release == 'false' || needs.kint-github-release.result == 'success') &&
+      needs.peop-plan.result == 'success' &&
+      (needs.peop-plan.outputs.release == 'false' || needs.peop-github-release.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

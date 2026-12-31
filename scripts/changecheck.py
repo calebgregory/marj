@@ -2,9 +2,9 @@
 
 A PR adds at most one change file for a project, and exactly one when it changes the project's
 src/, so a PR that changes both src/ and kint/src/ adds one to changes/ and one to
-kint/changes/. It adds no version to a pyproject.toml, since the version comes from the
-release tag. Change files already on main are never edited or removed: a release is made of
-the files added since the previous tag.
+kint/changes/, and likewise for peop/src/. It adds no version to a pyproject.toml, since the
+version comes from the release tag. Change files already on main are never edited or removed:
+a release is made of the files added since the previous tag.
 """
 
 from collections import abc

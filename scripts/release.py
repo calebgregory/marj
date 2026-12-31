@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Print a project's next version or release notes from the change files added since its last tag.
 
-    scripts/release.py <marj|kint> version [--since v0.1.0] [--until HEAD]
-    scripts/release.py <marj|kint> notes [--since v0.1.0] [--until HEAD]
-    scripts/release.py <marj|kint> latest [--below 0.2.0]
-    scripts/release.py <marj|kint> tag-prefix
-    scripts/release.py <marj|kint> check-dependencies [--until HEAD]
+    scripts/release.py <marj|kint|peop> version [--since v0.1.0] [--until HEAD]
+    scripts/release.py <marj|kint|peop> notes [--since v0.1.0] [--until HEAD]
+    scripts/release.py <marj|kint|peop> latest [--below 0.2.0]
+    scripts/release.py <marj|kint|peop> tag-prefix
+    scripts/release.py <marj|kint|peop> check-dependencies [--until HEAD]
 
 marj's tags are `v*` and its change files are in changes/; kint's are `kint-v*` and
-kint/changes/ (scripts/projects.py). `--since` defaults to the project's highest tag. The
-version is that tag's raised by the highest bump among the files added to the project's change
-folder between the two revisions, and the notes group those files' entries by heading, in date
-order within each section.
+kint/changes/, and peop's `peop-v*` and peop/changes/ (scripts/projects.py). `--since` defaults
+to the project's highest tag. The version is that tag's raised by the highest bump among the
+files added to the project's change folder between the two revisions, and the notes group those
+files' entries by heading, in date order within each section.
 `latest` prints the highest tag's version, or the highest below a version.
 Before a project's first release it has no tag: `latest` prints 0.0.0, and `--since` that
 version's tag counts every change file in the tree.

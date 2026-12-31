@@ -25,6 +25,7 @@ from collections import abc
 
 import kint
 from lsprotocol import types
+from peop.sources import given
 from pygls import uris
 from pygls.exceptions import JsonRpcException
 
@@ -74,11 +75,11 @@ def build() -> CommentsServer:
         (`marj.identity`). One it can't use is logged and skipped."""
         ls.editor_process = params.process_id
         options = params.initialization_options
-        given = options.get("identity") if isinstance(options, dict) else None
-        if given is None:
+        raw = options.get("identity") if isinstance(options, dict) else None
+        if raw is None:
             return
         try:
-            identity.remember(identity.from_client(given))
+            identity.remember(given.from_json(raw))
         except (ValueError, OSError) as error:
             _LOG.warning("couldn't keep the identity the editor gave: %s", error)
 
@@ -146,7 +147,7 @@ def build() -> CommentsServer:
                 start,
                 end,
                 author=who.name,
-                signer=who.signer(),
+                signer=model.signer(who),
                 body=body,
                 comment_id=comment_id,
             )
@@ -191,7 +192,7 @@ def build() -> CommentsServer:
                 kind,
                 re_,
                 author=who.name,
-                signer=who.signer(),
+                signer=model.signer(who),
                 body=body,
                 span=span,
                 comment_id=comment_id,
@@ -216,7 +217,7 @@ def build() -> CommentsServer:
             # a person's resolution, signed as their comments are; a lemon's comes through
             # the bridge as an `operations.Resolve`
             resolved = edits.resolve(
-                text, kind, comment_id, author=who.name, at=at, signer=who.signer()
+                text, kind, comment_id, author=who.name, at=at, signer=model.signer(who)
             )
             return editing.Change(
                 [resolved],
@@ -227,12 +228,12 @@ def build() -> CommentsServer:
                     resolves=comment_id,
                     author=who.name,
                     at=at,
-                    who=who.key(),
+                    who=who.key,
                     by_lemon=False,
                 ),
             )
 
-        snapshot = editing.resolving_snapshot(document, who.name, who.key())
+        snapshot = editing.resolving_snapshot(document, who.name, who.key)
         await editing.apply(ls, document, change)
         editing.read_resolved(ls, document, snapshot, comment_id)
         return {}

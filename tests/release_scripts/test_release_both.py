@@ -1,4 +1,4 @@
-"""scripts/plan-release.sh for both projects against a real repository, with only `gh` and `uv`
+"""scripts/plan-release.sh for the projects against a real repository, with only `gh` and `uv`
 replaced: what one run of the release workflow tags, and what the next one does."""
 
 import os
@@ -159,6 +159,25 @@ def test_both_have_changes(repo: _Repo):
     assert _plan(repo, "marj") == _release("0.5.0", "v0.5.0", "v0.4.0")
     assert repo.tags() == {"v0.4.0", "v0.5.0", "kint-v0.1.0", "kint-v0.2.0"}
     assert repo.git("rev-parse", "v0.5.0") == repo.git("rev-parse", "kint-v0.2.0")
+
+
+def test_marj_waits_for_the_first_release_of_a_peop_it_starts_to_need(repo: _Repo):
+    repo.push(
+        {
+            "pyproject.toml": '[project]\ndependencies = ["kint>=0.1.0", "peop>=0.1.0"]\n',
+            "changes/2026-10-12-marj-feature.md": _FEATURE,
+            "peop/pyproject.toml": "[project]\ndependencies = []\n",
+            "peop/changes/2026-10-12-peop-start.md": _FEATURE,
+        }
+    )
+
+    assert _plan(repo, "kint") == _NOTHING
+    assert _plan(repo, "marj") == _DEFERRED
+
+    assert _plan(repo, "peop") == _release("0.1.0", "peop-v0.1.0", "peop-v0.0.0")
+    repo.publish("peop-v0.1.0")
+    assert _plan(repo, "marj") == _release("0.5.0", "v0.5.0", "v0.4.0")
+    assert repo.tags() == {"v0.4.0", "v0.5.0", "kint-v0.1.0", "peop-v0.1.0"}
 
 
 def test_a_rerun_finishes_kint_s_release_and_then_makes_marj_s(repo: _Repo):

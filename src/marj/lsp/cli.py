@@ -20,6 +20,8 @@ import sys
 import time
 import typing as ty
 
+import peop
+
 from .. import config, host, identity, lemonaid_inbox, location
 from ..comments import listing, model, notifications, parse
 from . import registry, reveal_later
@@ -98,9 +100,7 @@ def _open(a: argparse.Namespace) -> None:
 def _repliers(by_lemons: list[model.Comment]) -> list[str]:
     """The Lemon-IDs of the lemons that wrote *by_lemons*, in their order, each once. A lemon
     without one can't be found."""
-    lemon_ids = [
-        c.who.id for c in by_lemons if c.who is not None and c.who.source == identity.LEMONS
-    ]
+    lemon_ids = [c.who.id for c in by_lemons if c.who is not None and c.who.source == peop.LEMONS]
     return list(dict.fromkeys(lemon_ids))
 
 

@@ -28,11 +28,12 @@ import typing as ty
 from collections import abc, defaultdict
 
 import kint
+import peop
 from kint import delivery
 from kint.delivery import unread_file
 from kint.message import written_at
 
-from . import host, identity
+from . import host
 from .comments import messages, model
 
 _PREFIX: ty.Final = "marj:"
@@ -120,7 +121,7 @@ def newest_shown(path: pathlib.Path, lemon: str, doc: model.Document) -> str | N
 
 def _under(message: kint.Message, channel_by_lemon_id: abc.Mapping[str, str]) -> str:
     source, _, lemon_id = message["author"].get("identity", "").partition(":")
-    if source != identity.LEMONS:
+    if source != peop.LEMONS:
         return ""
     return channel_by_lemon_id.get(lemon_id, "")
 

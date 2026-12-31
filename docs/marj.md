@@ -14,8 +14,9 @@ for lemons: it imports nothing from lemonaid, and asks it for what it needs with
 own commands (`lemonaid brief id --self --json`, `lemonaid watch doc --signature`), and
 lemonaid runs it as a [document
 plugin](https://github.com/petergaultney/lemonaid/blob/main/docs/doc-plugins.md). What you
-have read, and how you hear of new comments, are kept by [kint](../kint/README.md), a
-package beside marj that marj depends on.
+have read, and how you hear of new comments, are kept by [kint](../kint/README.md), and who
+you are is answered by [peop](../peop/README.md), two packages beside marj that marj depends
+on.
 
 ## Setting it up
 
