@@ -373,7 +373,7 @@ Each record names its `kind`:
 
 | Record | Fields |
 |---|---|
-| Comment | `"kind": "comment"`, `id`, `author`, `at` (ISO 8601, with a UTC offset of zero), `body` (Markdown), and `"by": "lemon"` on a comment `marj comments` wrote; a comment without it is a person's. A comment signed with an identity that has an id also has `who`, the identity's key ([README](../README.md#configuring)) |
+| Comment | `"kind": "comment"`, `id`, `author`, `at` (ISO 8601, with a UTC offset of zero), `body` (Markdown), and `"by": "lemon"` on a comment `marj comments` wrote; a comment without it is a person's. A comment signed with an identity that has an id also has `who`, the identity's key ([README](../README.md#configuring)). A comment that mentions people has `mentions`, the identity key each handle in its body names: `{"caleb.gregory": "relay:u123"}`, without the `@`. marj ignores an entry whose handle is empty or has a space in it, or whose value isn't an identity's key, and a handle that names two people when capitalized two ways; the others still count |
 | Reply | a comment with `re`, the id of the comment it answers, and optionally `span`: `[start, end]`, a range of characters in that comment's body |
 | Resolution | `"kind": "resolution"`, `resolves`, `author`, `at`, `"by": "lemon"` on one `marj comments` wrote, and `who` when its signer's identity has an id, as on a comment |
 | Identity | `"kind": "identity"`, `key` (`<source>:<id>`, such as `relay:…`), `name`, `at`, and `email` when the provider gave one: what an identity provider says of whoever a comment's `who` names |
@@ -389,7 +389,8 @@ Each record names its `kind`:
   has no email, so marj 0.5.0 and earlier, which take an identity record for an error, read
   a lemon's comments. Of
   several records for one key, the one with the latest `at` counts. Deleting a comment
-  also removes the identity records no remaining comment or resolution names, except in a
+  also removes the identity records no remaining comment or resolution names, as its signer or in
+  `mentions`, except in a
   file holding records a later marj wrote (below), which may name one. Another copy of the
   file may hold a new comment that names one, so a `who` with no identity record isn't an
   error: the key still says who signed, and the signer's next comment writes the record
@@ -464,7 +465,8 @@ marj comments strip <path>
 - `list --json` prints, for a program that shows comments, the file's text without its
   markers or threads section, its comments and resolutions as messages (the shape
   notifications read: `key`, `kind`, `thread`, `author` with the `identity` and `email`
-  its identity record gives, `by_lemon`, `at`, `body`, `resolved`), and beside them each
+  its identity record gives, `by_lemon`, `at`, `body`, `resolved`, and for a comment that
+  mentions people `mentions`, a list of their identity keys), and beside them each
   thread's place: its anchor as UTF-8 byte offsets into that text, or null for an orphan,
   and its comments' keys in tree order with `re`, `span` and depth
   ([`messages`](../src/marj/comments/messages.py)). It shows no marker or section text
@@ -504,10 +506,11 @@ marj comments strip <path>
 - kint records each comment it is shown once, by its id and time (so a new comment that
   reuses a stripped one's id is new), and decides then whether it concerns you: any comment
   by someone else, a lemon included, in a thread you started or wrote in, resolved or not,
-  and any resolution of such a thread; and any comment by one of your own lemons, in any
-  thread. A comment written before kint was turned on never
+  and any resolution of such a thread; and, in any thread, any comment by one of your own
+  lemons, and any by someone else whose `mentions` holds the key of an identity of yours. marj
+  doesn't write `mentions` yet. A comment written before kint was turned on never
   concerns you. A comment is yours when it records an `identity` from a provider you have one
-  from (`[identity] prefer`, and the identities editors gave) and the ids match, so two
+  from and the ids match, so two
   people with one name stay apart and a rename keeps a thread yours; otherwise, as for
   comments written before identities, when its `author` is one of your names.
 - kint counts from the text it is given, so a comment stripped or deleted leaves its
@@ -617,7 +620,8 @@ These comments are signed with the first identity marj has in the order for the 
 name. A client may give an identity when it starts the server, as
 `initializationOptions.identity`, `{source, id, name, email?}` (the Obsidian plugin gives
 `relay`); marj keeps it in its state directory (`identities/<source>.json`) for every editor
-on the machine, and signs with it when the order lists its source.
+on the machine, and signs with it when the order lists its source. Listed or not, it counts
+as you: a comment that carries its key is yours, and a mention of it is for you.
 
 The server also listens on a socket in marj's state directory (`lsp/<pid>.sock`, with a
 record beside it), through which `marj comments` writes to an unsaved buffer and a

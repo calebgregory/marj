@@ -77,3 +77,39 @@ def test_reasons_my_lemon_needs_the_lemon_label() -> None:
     )
 
     assert result == []
+
+
+@pytest.mark.parametrize(
+    ("concerning", "expected"),
+    [
+        (message(thread="c02", mentions=["relay:caleb"]), ["mentioned"]),
+        (message(thread="c02", mentions=["relay:sam", "relay:caleb"]), ["mentioned"]),
+        (message(thread="c02", mentions=["relay:caleb"], resolved=True), ["mentioned"]),
+        (message(thread="c01", mentions=["relay:caleb"]), ["takes_part", "mentioned"]),
+        # someone else's lemon can mention the reader too
+        (
+            message(
+                thread="c02",
+                name="Ghost (Author)",
+                identity="lemonaid:Ghost.x",
+                by_lemon=True,
+                mentions=["relay:caleb"],
+            ),
+            ["mentioned"],
+        ),
+        # their own mention of themselves, by key or by name
+        (
+            message(thread="c02", name="Caleb", identity="relay:caleb", mentions=["relay:caleb"]),
+            [],
+        ),
+        (message(thread="c02", name="Caleb", identity=None, mentions=["relay:caleb"]), []),
+        # someone else, and a name in place of a key
+        (message(thread="c02", mentions=["relay:sam"]), []),
+        (message(thread="c02", mentions=["Caleb"]), []),
+        (message(thread="c02", mentions=[]), []),
+    ],
+)
+def test_reasons_a_mention_in_any_thread_but_the_reader_s_own(
+    concerning: kint.Message, expected: list[kint.Reason]
+) -> None:
+    assert kint.reasons(concerning, CALEB, threads_reader_takes_part_in={"c01"}) == expected

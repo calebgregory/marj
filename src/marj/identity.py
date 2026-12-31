@@ -82,12 +82,17 @@ Mine = frozenset[str | peop.IdentityKey]
 
 def mine(settings: config.Config) -> Mine:
     """Every name, and every identity key, the person's own comments may carry, whichever
-    identity signed them: a thread started under one is still theirs under another. Names are
-    strings and keys `IdentityKey`s, so a name never passes for a key."""
-    # Every source any order names: recognizing one's own comments isn't scoped, signing is.
-    names = {*settings.identity_prefer, "config", "system"}
-    names |= {name for root in settings.identity_roots for name in root.prefer}
-    answers = [_source(name, settings).who_am_i() for name in sorted(names)]
+    identity signed them: a thread started under one is still theirs under another. They are
+    also the keys a mention of the person may name. Names are strings and keys
+    `IdentityKey`s, so a name never passes for a key."""
+    # Every identity marj was given, listed in the config or not: the config decides who
+    # signs, not who the person is, and kint decides only once whether a message is theirs.
+    sources = [
+        _source("config", settings),
+        _source("system", settings),
+        *(peop.Source(given, each) for each in given.list_given(_directory())),
+    ]
+    answers = [source.who_am_i() for source in sources]
     known = [each for each in answers if each is not None]
     keys = {each.key for each in known if each.key is not None}
     return frozenset({each.name for each in known} | keys)

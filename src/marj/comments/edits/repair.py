@@ -118,6 +118,7 @@ def _identity(comment: model.Comment) -> tuple[object, ...]:
         comment.by_lemon,
         comment.at,
         comment.body,
+        frozenset(comment.mentions.items()),
         comment.re,
         comment.span,
     )

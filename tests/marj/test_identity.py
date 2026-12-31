@@ -92,6 +92,19 @@ def test_a_stored_relay_login_makes_a_colleague_s_reply_in_my_thread_unread(tmp_
     assert result.comment_ids == ["Ans"]
 
 
+def test_an_identity_no_order_lists_is_mine_though_it_never_signs() -> None:
+    identity.remember(given.from_json(_RELAY))
+    settings = config.Config(author="Caleb G")
+
+    assert identity.mine(settings) == {
+        "Caleb Gregory",
+        peop.IdentityKey("relay", "u123"),
+        "Caleb G",
+        getpass.getuser(),
+    }
+    assert identity.signing(settings) == peop.Identity("Caleb G")
+
+
 def test_relay_signs_only_in_the_folders_whose_root_lists_it(tmp_path) -> None:
     identity.remember(given.from_json(_RELAY))
     settings = config.Config(

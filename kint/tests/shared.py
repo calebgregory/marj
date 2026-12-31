@@ -20,13 +20,14 @@ def message(
     at: str = AFTER_TURNED_ON,
     kind: kint.MessageKind = "comment",
     resolved: bool = False,
+    mentions: list[str] | None = None,
 ) -> kint.Message:
     author = kint.Author(name=name)
     if identity is not None:
         author["identity"] = identity
     resolver = identity if identity is not None else name
     key = f"{comment_id}@{at}" if kind == "comment" else f"resolution:{comment_id}@{at}:{resolver}"
-    return kint.Message(
+    found = kint.Message(
         key=key,
         kind=kind,
         thread=thread,
@@ -36,6 +37,9 @@ def message(
         body="a reply",
         resolved=resolved,
     )
+    if mentions is not None:
+        found["mentions"] = mentions
+    return found
 
 
 def calebs_comment(*, thread: str = "c01") -> kint.Message:

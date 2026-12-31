@@ -1,9 +1,11 @@
+import json
 import os
 import pathlib
 import re
 import typing as ty
 
 import pytest
+from peop.sources import given
 
 from marj import config, identity
 from marj.comments import model, notifications, parse
@@ -127,3 +129,81 @@ def test_a_lemon_not_remembered_as_yours_is_silent_outside_your_threads(tmp_path
     result = _observe(tmp_path / "plan.md", _hilly_s_thread(who))
 
     assert result == notifications.NOTHING_UNREAD
+
+
+def _default_config_and_a_relay_login(tmp_path, monkeypatch) -> None:
+    """Caleb set nothing in marj's config, and Obsidian gave marj his Relay login."""
+    monkeypatch.setenv("MARJ_CONFIG", str(tmp_path / "none.toml"))
+    identity.remember(given.from_json({"source": "relay", "id": "u123", "name": "Caleb Gregory"}))
+
+
+def _peter_asks(handle: str, key: str, **fields: str) -> str:
+    """A thread Peter started, which Caleb hasn't written in."""
+    asked = {
+        "kind": "comment",
+        "id": "k7q",
+        "author": "Peter",
+        "who": "relay:u456",
+        "at": "2026-12-16T10:00:00Z",
+        "body": f"@{handle} is this still true?",
+        "mentions": {handle: key},
+    }
+    return json.dumps(asked | fields)
+
+
+@pytest.mark.parametrize("first_to_see_it", ["an editor", "a report"])
+def test_a_mention_of_your_relay_identity_is_unread_with_the_default_config(
+    tmp_path, monkeypatch, first_to_see_it
+) -> None:
+    _default_config_and_a_relay_login(tmp_path, monkeypatch)
+    path, text = tmp_path / "plan.md", note(_peter_asks("caleb.gregory", "relay:u123"))
+    if first_to_see_it == "an editor":
+        notifications.unread(path, parse.parse(text, "markdown"), identity.mine(config.load()))
+
+    result = _observe(path, text)
+
+    assert result == notifications.Unread(["k7q"], [])
+    assert "[Peter](" in unread_file() and "@caleb.gregory is this still true?" in unread_file()
+
+
+def test_a_mention_in_a_resolved_thread_is_unread(tmp_path, monkeypatch) -> None:
+    _default_config_and_a_relay_login(tmp_path, monkeypatch)
+    resolved = record(
+        kind="resolution",
+        resolves="k7q",
+        author="Peter",
+        who="relay:u456",
+        at="2026-12-16T11:00:00Z",
+    )
+
+    result = _observe(
+        tmp_path / "plan.md", note(_peter_asks("caleb.gregory", "relay:u123"), resolved)
+    )
+
+    assert result == notifications.Unread(["k7q"], [])
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        _peter_asks("sam", "relay:u9"),
+        _peter_asks("caleb.gregory", "relay:u123", author="Caleb Gregory", who="relay:u123"),
+    ],
+    ids=["someone else's", "your own"],
+)
+def test_a_mention_of_someone_else_or_by_yourself_is_silent(tmp_path, monkeypatch, asked) -> None:
+    _default_config_and_a_relay_login(tmp_path, monkeypatch)
+
+    result = _observe(tmp_path / "plan.md", note(asked))
+
+    assert result == notifications.NOTHING_UNREAD
+
+
+def test_a_bad_mention_doesn_t_silence_the_file(tmp_path, monkeypatch) -> None:
+    _default_config_and_a_relay_login(tmp_path, monkeypatch)
+    asked = json.loads(_peter_asks("caleb.gregory", "relay:u123"))
+    asked["mentions"]["pat lee"] = 7
+
+    result = _observe(tmp_path / "plan.md", note(json.dumps(asked)))
+
+    assert result == notifications.Unread(["k7q"], [])

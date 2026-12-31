@@ -34,7 +34,7 @@ peop.who_am_i(
 | `system` | None | the login name, with no key; always known |
 | `given` | a directory, and the name of a source such as `relay` | the current user's identity that another program last gave for that source |
 
-`given` is for a program that knows you only while it runs, as marj's Obsidian plugin knows your Relay login. `given.from_json` checks what the program gave (`{source, id, name, email?}`), and `given.remember` keeps it in `<source>.json` in the directory, replacing the one before.
+`given` is for a program that knows you only while it runs, as marj's Obsidian plugin knows your Relay login. `given.from_json` checks what the program gave (`{source, id, name, email?}`), and `given.remember` keeps it in `<source>.json` in the directory, replacing the one before. `given.list_given` answers every source the directory has an identity for, so a caller can recognize the current user by any of them, and not only by the one that signs.
 
 ## Your lemons
 

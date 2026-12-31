@@ -248,3 +248,15 @@ def test_an_identity_a_remaining_resolution_names_is_kept() -> None:
     after = edits.apply(text, edits.delete(text, "python", "Root"))
 
     assert [i.key for i in parse.parse(after, "python").identities] == [_ALEX.key]
+
+
+def test_deleting_a_thread_keeps_the_identity_record_of_someone_another_comment_mentions() -> None:
+    text = _alex_s_thread_and_another().replace(
+        '"body": "q2"', '"body": "@alex q2", "mentions": {"alex": "relay:u1", "x": 1}'
+    )
+
+    after = edits.apply(text, edits.delete(text, "python", "Root"))
+
+    doc = parse.parse(after, "python")
+    assert [c.id for c in doc.comments] == ["Other"]
+    assert [i.key for i in doc.identities] == [_ALEX.key]

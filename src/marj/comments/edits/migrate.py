@@ -116,9 +116,10 @@ def _check_same_records(
 
     # in record order, which a migration keeps
     expected = [
-        (renamed(c.id), renamed(c.re), c.author, c.who, c.at, c.body) for c in before.comments
+        (renamed(c.id), renamed(c.re), c.author, c.who, c.at, c.body, c.mentions)
+        for c in before.comments
     ]
-    found = [(c.id, c.re, c.author, c.who, c.at, c.body) for c in after.comments]
+    found = [(c.id, c.re, c.author, c.who, c.at, c.body, c.mentions) for c in after.comments]
     resolutions_kept = [
         (renamed(r.resolves), r.author, r.by_lemon, r.who, r.at) for r in before.resolutions
     ] == [(r.resolves, r.author, r.by_lemon, r.who, r.at) for r in after.resolutions]
