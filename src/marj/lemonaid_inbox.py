@@ -33,7 +33,7 @@ from kint import delivery
 from kint.delivery import unread_file
 from kint.message import written_at
 
-from . import host
+from . import config, host
 from .comments import messages, model
 
 _PREFIX: ty.Final = "marj:"
@@ -131,8 +131,7 @@ def _written(entry: delivery.Entry) -> dt.datetime:
 
 
 def _state_path() -> pathlib.Path:
-    state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
-    return pathlib.Path(state).expanduser() / "lemonaid-inbox.json"
+    return config.state_dir() / "lemonaid-inbox.json"
 
 
 def _load() -> State:

@@ -381,7 +381,7 @@ def _a_directory_where_the_file_goes(monkeypatch) -> None:
 
 def _a_write_cut_short(monkeypatch) -> None:
     write = os.write
-    monkeypatch.setattr(identity.os, "write", lambda fd, data: write(fd, data[:4]))
+    monkeypatch.setattr(os, "write", lambda fd, data: write(fd, data[:4]))
 
 
 @pytest.mark.parametrize(

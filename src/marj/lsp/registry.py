@@ -13,7 +13,7 @@ import socket
 import typing as ty
 from pathlib import Path
 
-from .. import location
+from .. import config, location
 
 _TIMEOUT_SECONDS: ty.Final = 10.0
 # macOS limits a unix socket's path to 104 bytes, Linux to 108.
@@ -48,8 +48,7 @@ def text_digest(text: str) -> str:
 
 
 def directory() -> Path:
-    state = os.environ.get("MARJ_STATE_DIR") or "~/.local/state/marj"
-    return Path(state).expanduser() / "lsp"
+    return config.state_dir() / "lsp"
 
 
 def socket_path(pid: int) -> Path | None:
