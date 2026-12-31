@@ -143,3 +143,14 @@ def test_a_record_that_names_version_1_is_written_in_version_2_without_it() -> N
         '{"kind": "comment", "id": "k7q", "author": "c", "at": "2026-12-11T16:11:36Z", "body": "a"}'
         in migrated.text
     )
+
+
+def test_a_migrated_comment_keeps_its_mentions_as_written_the_ignored_ones_too() -> None:
+    mentions = '{"sam": "relay:u1", "pat lee": "relay:u2", "x": 1}'
+    mentioning = _ROOT.replace("}", f', "mentions": {mentions}}}')
+    text = f"x = 1\n\n# [lma:threads]\n# {mentioning}\n"
+
+    migrated = edits.migrate(text, "python")
+
+    assert f'"mentions": {mentions}' in migrated.text
+    assert migrated.new_by_old.keys() == {"SleepRib"}

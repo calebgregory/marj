@@ -11,7 +11,7 @@ The name comes from "ken", which shares its root with "notify": to make known.
 A message is the general form of a comment, and serializes as JSON:
 
 ```
-{key, kind, thread, author: {identity?, name, email?}, by_lemon, at, body, resolved}
+{key, kind, thread, author: {identity?, name, email?}, by_lemon, at, body, resolved, mentions?}
 ```
 
 - `key` names one message in its document, whatever its kind, and is opaque to kint. A caller that reuses ids puts the time in the key, so a new message never counts as read because an older one was.
@@ -20,6 +20,7 @@ A message is the general form of a comment, and serializes as JSON:
 - `author.identity` is a key such as `relay:u123` or `lemonaid:<Lemon-ID>`. `author.name` is shown, and decides whose a message is only when the identity can't. `author.email` is an address to deliver to, and never decides a match.
 - `by_lemon` marks a message an agent (a lemon) wrote.
 - `at` is when it was written, in ISO 8601 UTC.
+- `mentions` is a list of the identity keys of the people it names, such as `["relay:u123"]`. The caller works out whom a message names; kint doesn't look for them in `body`.
 
 A `Reader` is the reader's identity keys, and their names for messages written before identities.
 
@@ -29,6 +30,7 @@ A message by the reader never does. Whose a message is: when it names an identit
 
 - **The reader takes part in its thread:** they wrote a comment in it. Any other message in it then concerns them, whoever wrote it, a lemon included, and resolved or not, since a reply after a resolution reopens the talk.
 - **The reader's own lemon wrote it,** in any thread. The caller says which authors are the reader's lemons (`open_local_store(is_my_lemon=...)`).
+- **It mentions the reader,** in any thread, resolved or not: one of the reader's identity keys is in `mentions`. A name never decides this. So the caller should give every key the reader has, since a mention of one it leaves out is recorded as not concerning them, for good.
 
 ## The calls
 

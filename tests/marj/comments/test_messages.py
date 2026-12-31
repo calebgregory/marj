@@ -201,3 +201,16 @@ def test_prose_that_quotes_a_record_s_fields_is_left_alone() -> None:
 
     assert result["text"].startswith(prose + table)
     assert len(result["messages"]) == 3
+
+
+def test_a_message_lists_each_identity_its_comment_mentions_once() -> None:
+    mentioning = _NOTE.replace(
+        '"body": "why?"}',
+        '"body": "@pat @sam @Sam", "mentions":'
+        ' {"sam": "relay:u9", "Sam": "relay:u9", "pat": "relay:u7"}}',
+    )
+
+    first, reply, resolution = messages.read(mentioning, "markdown")["messages"]
+
+    assert first["mentions"] == ["relay:u7", "relay:u9"]
+    assert "mentions" not in reply and "mentions" not in resolution

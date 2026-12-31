@@ -267,3 +267,34 @@ def test_resolutions_by_two_people_of_one_name_in_one_second_follow_their_own_co
         model.IdentityKey("relay", "1"): "abc",
         model.IdentityKey("relay", "2"): theirs,
     }
+
+
+def _theirs_mentioning(mentions: dict[str, str]) -> str:
+    return _record("abc", "B", "2026-12-11T16:00:30Z", "@sam @pat", mentions=mentions)
+
+
+def test_copies_of_their_comment_are_told_apart_by_whom_they_mention() -> None:
+    before = _md("Text.", _MINE)
+    theirs = _theirs_mentioning({"sam": "relay:u1", "pat": "relay:u2"})
+    in_another_order = _theirs_mentioning({"pat": "relay:u2", "sam": "relay:u1"})
+    another_sam = _theirs_mentioning({"sam": "relay:u9", "pat": "relay:u2"})
+    ambiguous = _md("Text.", _MINE, theirs, another_sam)
+
+    copies = parse.parse(
+        _repaired(_md("Text.", _MINE, theirs, in_another_order), before), "markdown"
+    )
+
+    mine, *renamed = [c.id for c in copies.comments]
+    assert mine == "abc" and len(renamed) == 2 and len(set(renamed)) == 1 and "abc" not in renamed
+    assert _repaired(ambiguous, before) == ambiguous
+
+
+def test_a_repaired_comment_keeps_its_mentions_as_written_the_ignored_ones_too() -> None:
+    mentions = {"sam": "relay:u1", "pat lee": "relay:u2", "x": 1}
+    theirs = _record("abc", "B", "2026-12-11T16:00:30Z", "@sam", mentions=mentions)
+
+    repaired = _repaired(_md("Text.", _MINE, theirs), _md("Text.", _MINE))
+
+    [line] = [line for line in repaired.splitlines() if "@sam" in line]
+    assert json.loads(line)["id"] != "abc"
+    assert json.loads(line)["mentions"] == mentions

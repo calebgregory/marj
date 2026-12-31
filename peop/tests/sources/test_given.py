@@ -93,3 +93,19 @@ def test_a_source_s_name_can_t_reach_outside_the_directory(tmp_path) -> None:
     _write(tmp_path, "relay", json.dumps(_RELAY))
 
     assert given.who_am_i(given.Given(inside, "../relay")) is None
+
+
+def test_every_source_given_is_listed_and_no_other_file(tmp_path) -> None:
+    given.remember(tmp_path, _CALEB)
+    given.remember(tmp_path, peop.Identity("Caleb G", peop.IdentityKey("entra", "c1")))
+    _write(tmp_path, "lemonaid", json.dumps({**_RELAY, "source": "lemonaid"}))
+    _write(tmp_path, ".relay.k2x", json.dumps(_RELAY))  # a write that didn't finish
+    (tmp_path / "notes.txt").touch()
+
+    result = given.list_given(tmp_path)
+
+    assert result == [given.Given(tmp_path, "entra"), given.Given(tmp_path, "relay")]
+
+
+def test_with_no_directory_no_source_is_listed(tmp_path) -> None:
+    assert given.list_given(tmp_path / "missing") == []

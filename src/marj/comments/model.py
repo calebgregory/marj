@@ -93,6 +93,8 @@ class Comment:
     span: tuple[int, int] | None = None
     by_lemon: bool = False  # `"by": "lemon"`, which `marj comments` writes; else a person's
     who: IdentityKey | None = None  # its signer's identity record, when they had an id
+    # whom its body mentions: each handle, without the `@`, and the identity it names
+    mentions: dict[str, IdentityKey] = dataclasses.field(default_factory=dict)
     offset: int = 0  # where the record's line starts
     extra: dict[str, ty.Any] = dataclasses.field(default_factory=dict)
 
@@ -110,8 +112,8 @@ class Resolution:
 
 @dataclasses.dataclass(frozen=True)
 class IdentityRecord:
-    """An identity record: what a file knows of whoever a comment names by `key`, a person or
-    a lemon. A file may hold several for one key (two people's edits each added one,
+    """An identity record: what a file knows of whoever a comment names by `key`, as its
+    signer or in a mention, a person or a lemon. A file may hold several for one key (two people's edits each added one,
     or a name changed); `Document.identity` gives the one that counts."""
 
     key: IdentityKey

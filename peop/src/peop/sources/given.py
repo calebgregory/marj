@@ -63,10 +63,21 @@ def remember(directory: pathlib.Path, identity: Identity) -> None:
         raise
 
 
+def list_given(directory: pathlib.Path) -> list[Given]:
+    """Every source with an identity in *directory*, by name: for a caller that must
+    recognize the current user by any of them."""
+    names = sorted(path.stem for path in directory.glob("*.json"))
+    return [Given(directory, name) for name in names if _may_be_given(name)]
+
+
+def _may_be_given(source: str) -> bool:
+    return SOURCE_NAME.fullmatch(source) is not None and source not in _NEVER_GIVEN
+
+
 def who_am_i(state: Given, /) -> Identity | None:
     """The current user's identity last given for the source, or None when none was, or it
     can't be read."""
-    if not SOURCE_NAME.fullmatch(state.source) or state.source in _NEVER_GIVEN:
+    if not _may_be_given(state.source):
         return None
     try:
         raw = json.loads((state.directory / f"{state.source}.json").read_text(encoding="utf-8"))

@@ -3,7 +3,7 @@ or Vantage reads without knowing marj's records, and where each thread sits in t
 text once the comments are taken out of it.
 
 A message is `{key, kind, thread, author: {identity?, name, email?}, by_lemon, at, body,
-resolved}`. `kint` defines that shape, and nothing about places in a file belongs in it, so
+resolved, mentions?}`. `kint` defines that shape, and nothing about places in a file belongs in it, so
 `read` gives places beside the messages, by key:
 
     {"text": <the text without markers or the threads section>,
@@ -158,7 +158,7 @@ def comment_message(doc: model.Document, comment: model.Comment) -> Message:
 
 def _comment_message(doc: model.Document, node: model.Node, thread_id: str) -> Message:
     comment = node.comment
-    return Message(
+    message = Message(
         key=key(comment.id, comment.at),
         kind="comment",
         thread=thread_id,
@@ -168,6 +168,9 @@ def _comment_message(doc: model.Document, node: model.Node, thread_id: str) -> M
         body=comment.body,
         resolved=node.resolved,
     )
+    if comment.mentions:
+        message["mentions"] = sorted({key.text() for key in comment.mentions.values()})
+    return message
 
 
 def _resolution_message(

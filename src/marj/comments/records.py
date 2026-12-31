@@ -3,7 +3,7 @@
 import json
 import re
 import typing as ty
-from collections import abc
+from collections import abc, defaultdict
 
 import peop
 
@@ -75,7 +75,7 @@ def read(lines: abc.Iterable[RecordLine]) -> Read:
 
 
 _COMMENT_FIELDS: ty.Final = frozenset(
-    {"kind", "id", "author", "at", "body", "re", "span", "by", "who"}
+    {"kind", "id", "author", "at", "body", "re", "span", "by", "who", "mentions"}
 )
 _RESOLUTION_FIELDS: ty.Final = frozenset({"kind", "resolves", "author", "at", "by", "who"})
 _IDENTITY_FIELDS: ty.Final = frozenset({"kind", "key", "name", "email", "at"})
@@ -214,9 +214,34 @@ def _comment(record: record_versions.Raw, offset: int) -> model.Comment | model.
         span=(span[0], span[1]) if span is not None else None,
         by_lemon=record.get("by") == "lemon",  # any other value, or none, is a person's
         who=who_key,
+        mentions=_mentions(record.get("mentions")),
         offset=offset,
         extra={k: v for k, v in record.items() if k not in _COMMENT_FIELDS},
     )
+
+
+_HANDLE: ty.Final = re.compile(r"\S+")
+
+
+def _mentions(value: object) -> dict[str, model.IdentityKey]:
+    """The identity each handle names. We ignore an entry that isn't a handle and a
+    `<source>:<id>`, and a handle that names two identities, capitalized one way and
+    another. None of them is an error, which would hide the comment and stop notifications
+    for the whole file."""
+    if not isinstance(value, dict):
+        return {}
+    named: dict[str, model.IdentityKey] = {}
+    keys_by_folded_handle: dict[str, set[model.IdentityKey]] = defaultdict(set)
+    for handle, key_text in value.items():
+        key = peop.identity_key(key_text) if isinstance(key_text, str) else None
+        if key is not None and _HANDLE.fullmatch(handle):
+            named[handle] = key
+            keys_by_folded_handle[handle.casefold()].add(key)
+    return {
+        handle: key
+        for handle, key in named.items()
+        if len(keys_by_folded_handle[handle.casefold()]) == 1
+    }
 
 
 def _identity(record: record_versions.Raw, offset: int) -> model.IdentityRecord | model.ParseError:

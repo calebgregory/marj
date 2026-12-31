@@ -2,7 +2,8 @@
 
 A message is the general form of a comment, and serializes as JSON:
 
-    {key, kind, thread, author: {identity?, name, email?}, by_lemon, at, body, resolved}
+    {key, kind, thread, author: {identity?, name, email?}, by_lemon, at, body, resolved,
+     mentions?}
 
 `key` is opaque to kint, and names one message in its document, whatever its kind. `at` is
 ISO 8601 in UTC.
@@ -15,7 +16,7 @@ import typing as ty
 _LOG: ty.Final = logging.getLogger(__name__)
 
 MessageKind = ty.Literal["comment", "resolution"]
-Reason = ty.Literal["takes_part", "my_lemon"]
+Reason = ty.Literal["takes_part", "my_lemon", "mentioned"]
 
 
 class Author(ty.TypedDict, total=False):
@@ -33,6 +34,7 @@ class Message(ty.TypedDict):
     at: str
     body: str
     resolved: bool
+    mentions: ty.NotRequired[list[str]]  # the identity key of each person the message names
 
 
 class Reader(ty.NamedTuple):

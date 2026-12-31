@@ -33,6 +33,12 @@ def threads_taken_part_in(in_document: abc.Iterable[Message], reader: Reader) ->
     }
 
 
+def is_mentioned(message: Message, reader: Reader) -> bool:
+    """Whether *message* mentions the reader. Only a key says so, never a name, which two
+    people can share."""
+    return not reader.identities.isdisjoint(message.get("mentions", ()))
+
+
 def reasons(
     message: Message,
     reader: Reader,
@@ -43,7 +49,7 @@ def reasons(
     """Why *message* concerns *reader*; none when it doesn't. The reader's own message never
     does. In a thread the reader takes part in, any other message does, whoever wrote it, a
     lemon included, and resolved or not: a reply after a resolution reopens the talk. The
-    reader's own lemon's message does in any thread."""
+    reader's own lemon's message does in any thread, and so does one that mentions them."""
     if is_readers(message["author"], reader):
         return []
     takes_part = message["thread"] in threads_reader_takes_part_in
@@ -51,4 +57,5 @@ def reasons(
     return [
         *(["takes_part"] if takes_part else []),
         *(["my_lemon"] if by_my_lemon else []),
+        *(["mentioned"] if is_mentioned(message, reader) else []),
     ]
