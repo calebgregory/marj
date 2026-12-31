@@ -1,7 +1,8 @@
-"""The projects this repository releases: marj at its root and kint in kint/.
+"""The projects this repository releases: marj at its root, kint in kint/ and peop in
+peop/.
 
-Each has its own versions, tags and change files, and neither project's tags or paths can be
-taken for the other's.
+Each has its own versions, tags and change files, and no project's tags or paths can be taken
+for another's.
 """
 
 import re
@@ -36,5 +37,6 @@ class Project(ty.NamedTuple):
 
 
 KINT: ty.Final = Project("kint", folder="kint/", tag_prefix="kint-v")
-MARJ: ty.Final = Project("marj", folder="", tag_prefix="v", depends_on=("kint",))
-PROJECTS: ty.Final = {project.name: project for project in (KINT, MARJ)}
+PEOP: ty.Final = Project("peop", folder="peop/", tag_prefix="peop-v")
+MARJ: ty.Final = Project("marj", folder="", tag_prefix="v", depends_on=("kint", "peop"))
+PROJECTS: ty.Final = {project.name: project for project in (KINT, PEOP, MARJ)}

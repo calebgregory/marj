@@ -1,0 +1,55 @@
+[project]
+name = "peop"
+dynamic = ["version"]
+description = "Who somebody is: the current person, as the sources that know them say"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/calebgregory/marj"
+
+[dependency-groups]
+dev = [
+    "pyrefly",
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+# The version is the nearest peop-v* tag; marj's are v* (scripts/projects.py).
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+root = ".."
+fallback_version = "0.0.0"
+tag_regex = '^peop-v(?P<version>\d+\.\d+\.\d+)$'
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "peop-v[0-9]*"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/peop"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["peop"]
+
+# Present so pyrefly uses its default preset and reports type errors; without a
+# [tool.pyrefly] table it falls back to its "basic" preset, which reports almost none. With
+# the table, it no longer guesses import roots, so search-path names them.
+[tool.pyrefly]
+search-path = ["."]

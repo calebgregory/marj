@@ -9,6 +9,7 @@ dependencies = [
     "kint>=0.1.0",
     "lsprotocol>=2025.0.0",
     "markdown-it-py>=3",
+    "peop>=0.1.0",
     "pygls>=2.1",
 ]
 
@@ -31,19 +32,22 @@ dev = [
     "ruff",
 ]
 
-# kint, marj's notification store, is a project of its own in kint/.
+# kint, marj's notification store, and peop, which knows who the person is, are projects of
+# their own in kint/ and peop/.
 [tool.uv.workspace]
-members = ["kint"]
+members = ["kint", "peop"]
 
 [tool.uv.sources]
 kint = { workspace = true }
+peop = { workspace = true }
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 # The version is the nearest v* tag; a commit past it gets a dev version. A tree without git
-# history builds as 0.0.0. By default hatch-vcs would also take kint's `kint-v*` tags.
+# history builds as 0.0.0. By default hatch-vcs would also take the `kint-v*` and
+# `peop-v*` tags.
 [tool.hatch.version]
 source = "vcs"
 
@@ -55,7 +59,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 [tool.hatch.build.targets.wheel]
 packages = ["src/marj"]
 
-# kint, beside marj, is a project of its own with its own tests.
+# kint and peop, beside marj, are projects of their own with their own tests.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

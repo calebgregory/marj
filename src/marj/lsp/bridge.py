@@ -10,6 +10,7 @@ import time
 import typing as ty
 from pathlib import Path
 
+import peop
 from lsprotocol import types
 from pygls import uris
 from pygls.exceptions import JsonRpcException
@@ -179,7 +180,7 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                 editing.resolving_snapshot(
                     document,
                     operation.author,
-                    model.identity_key(who) if isinstance(who, str) else None,
+                    peop.identity_key(who) if isinstance(who, str) else None,
                 )
                 if isinstance(operation, operations.Resolve)
                 else None
@@ -190,7 +191,7 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                 editing.operation_change(
                     operation,
                     edits.now(),
-                    model.identity_key(who) if isinstance(who, str) else None,
+                    peop.identity_key(who) if isinstance(who, str) else None,
                 ),
                 retry=not isinstance(operation, operations.Add),
                 observed=observed if isinstance(observed, str) else None,

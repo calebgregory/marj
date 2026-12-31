@@ -4,7 +4,8 @@
     scripts/check-change-file.py <base-ref>
 
 Prints each problem and exits 1 if there are any. A PR needs a change file for each
-project whose src/ it changes: src/ is marj's and kint/src/ is kint's.
+project whose src/ it changes: src/ is marj's, kint/src/ is kint's and peop/src/ is
+peop's.
 """
 
 import subprocess

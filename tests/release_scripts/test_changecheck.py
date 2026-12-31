@@ -11,6 +11,7 @@ _FILES = {
     "changes/new-feature.md": "# Minor\n\n- **Misnamed.**\n",
     "kint/changes/2026-10-14-kint-feature.md": "# Minor\n\n- **A kint feature.**\n",
     "kint/changes/2026-10-14-bad-file.md": "- no heading\n",
+    "peop/changes/2026-10-14-peop-feature.md": "# Minor\n\n- **A peop feature.**\n",
 }
 _ADDED = ("A", "changes/2026-10-14-new-feature.md")
 _KINT_ADDED = ("A", "kint/changes/2026-10-14-kint-feature.md")
@@ -90,6 +91,15 @@ def test_pr_outside_src_may_add_a_change_file():
 def test_each_project_s_src_needs_a_change_file_of_its_own(changed, marj_ok, kint_ok):
     assert (_check(changed) == []) is marj_ok
     assert (_check(changed, project=projects.KINT) == []) is kint_ok
+
+
+def test_peop_s_src_needs_a_change_file_in_peop_s_changes():
+    changed = [("M", "peop/src/peop/x.py")]
+    added = ("A", "peop/changes/2026-10-14-peop-feature.md")
+
+    assert len(_check(changed, project=projects.PEOP)) == 1
+    assert _check([*changed, added], project=projects.PEOP) == []
+    assert _check([*changed, added]) == _check([*changed, added], project=projects.KINT) == []
 
 
 def test_a_static_version_may_be_removed_but_not_set():

@@ -5,6 +5,9 @@ import datetime as dt
 import re
 import typing as ty
 
+import peop
+from peop import IdentityKey
+
 FileKind = ty.Literal["python", "markdown", "html"]
 
 
@@ -80,31 +83,6 @@ class Anchor(ty.NamedTuple):
     closing: tuple[int, int] | None
 
 
-class IdentityKey(ty.NamedTuple):
-    """Who signed, to an identity provider: the provider (`relay`) and its id for them.
-    A record spells it `<source>:<id>`; a source has no `:`."""
-
-    source: str
-    id: str
-
-    def text(self) -> str:
-        return f"{self.source}:{self.id}"
-
-
-# An identity provider's name; `marj.identity` checks a client's against it too.
-SOURCE: ty.Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
-# The provider for lemons: a lemon's key is `lemonaid:<Lemon-ID>`.
-LEMONS: ty.Final = "lemonaid"
-
-
-def identity_key(text: str) -> IdentityKey | None:
-    """The key `text` spells, or None when it isn't one."""
-    source, colon, id_ = text.partition(":")
-    if not colon or not SOURCE.fullmatch(source) or not id_:
-        return None
-    return IdentityKey(source, id_)
-
-
 @dataclasses.dataclass(frozen=True)
 class Comment:
     id: str
@@ -152,6 +130,11 @@ class Signer(ty.NamedTuple):
     key: IdentityKey
     name: str
     email: str | None = None
+
+
+def signer(identity: peop.Identity) -> Signer | None:
+    """Who a comment that *identity* signs names, or None for one with no key."""
+    return Signer(identity.key, identity.name, identity.email) if identity.key is not None else None
 
 
 class SkippedRecord(ty.NamedTuple):

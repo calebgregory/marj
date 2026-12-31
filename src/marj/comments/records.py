@@ -5,6 +5,8 @@ import re
 import typing as ty
 from collections import abc
 
+import peop
+
 from . import model, record_versions
 
 _LINE_SEPARATORS: ty.Final = {"\u2028": "\\u2028", "\u2029": "\\u2029"}
@@ -163,7 +165,7 @@ def _resolution(record: record_versions.Raw, offset: int) -> model.Resolution | 
     if not isinstance(record.get("resolves"), str):
         return _record_error(offset, "a resolution's `resolves` is not an id")
     who = record.get("who")
-    who_key = model.identity_key(who) if isinstance(who, str) else None
+    who_key = peop.identity_key(who) if isinstance(who, str) else None
     if who is not None and who_key is None:
         return _record_error(
             offset, f"a resolution of {record['resolves']} has a `who` that isn't `<source>:<id>`"
@@ -199,7 +201,7 @@ def _comment(record: record_versions.Raw, offset: int) -> model.Comment | model.
         return _record_error(offset, f"comment {comment_id}'s `span` is not [start, end]")
     if span is not None and re_ is None:
         return _record_error(offset, f"comment {comment_id} has a `span` but answers no comment")
-    who_key = model.identity_key(who) if isinstance(who, str) else None
+    who_key = peop.identity_key(who) if isinstance(who, str) else None
     if who is not None and who_key is None:
         return _record_error(offset, f"comment {comment_id}'s `who` is not `<source>:<id>`")
 
@@ -224,7 +226,7 @@ def _identity(record: record_versions.Raw, offset: int) -> model.IdentityRecord 
         record.get("email"),
         record.get("at"),
     )
-    key = model.identity_key(key_text) if isinstance(key_text, str) else None
+    key = peop.identity_key(key_text) if isinstance(key_text, str) else None
     if key is None:
         return _record_error(offset, "an identity's `key` is missing or not `<source>:<id>`")
     if not isinstance(name, str) or not name:
