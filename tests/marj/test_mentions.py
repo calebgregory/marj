@@ -216,3 +216,125 @@ def test_a_long_comment_is_searched_in_good_time(filler: str) -> None:
 
     assert "sam" in result.by_handle
     assert time.monotonic() - started < 5.0
+
+
+def _offered(before: str, after: str = "", settings: config.Config = _WITH_RELAY) -> list[str]:
+    return [each.handle for each in mentions.offer(before, after, settings, None).people]
+
+
+@pytest.mark.parametrize(
+    ("before", "expected"),
+    [
+        ("ask @s", ["sam.lee", "sam"]),
+        ("ask @SAM.", ["sam.lee"]),
+        ("@greg", ["caleb.gregory"]),  # a word of the handle, or of the name
+        ("@lee", ["sam.lee", "sam"]),
+        ("@o\u2019b", ["o'brien"]),
+        ("(@cal", ["caleb.gregory"]),
+        ("@sam/@cal", ["caleb.gregory"]),
+        ("@cale.g", []),
+        ("@zed", []),
+    ],
+)
+def test_people_are_offered_by_the_start_of_a_handle_or_a_name(
+    before: str, expected: list[str]
+) -> None:
+    assert _offered(before) == expected
+
+
+def test_an_offer_says_what_was_typed_and_who_each_is() -> None:
+    result = mentions.offer("hi @Cal", ", ok?", _WITH_RELAY, None)
+
+    assert result == mentions.Offer(
+        "Cal", [mentions.Offered("caleb.gregory", "Caleb Gregory", shared=False)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("@", ""),
+        ("hello", ""),
+        ("@sam and", ""),
+        ("pat@s", ""),
+        ("example.com/@s", ""),
+        ("https://example.com/?q=@s", ""),
+        ("`@s", "`"),
+        ("```\n@s", "\n```"),
+        ("[x](notes?q=@s", ")"),
+        ("\\\\@s", ""),
+        ("@o&#39;b", ""),
+        ("@s&#57344; @", ""),
+        ("@s&#99;ursor `@s", "`"),
+        ("@s", "/node"),
+    ],
+)
+def test_nobody_is_offered_where_no_mention_is_being_typed(before: str, after: str) -> None:
+    assert mentions.offer(before, after, _WITH_RELAY, None) == mentions.NO_OFFER
+
+
+def test_people_are_offered_only_where_the_folder_lists_their_source(tmp_path) -> None:
+    vault = (tmp_path / "notes").resolve()
+    settings = config.Config(identity_roots=(config.IdentityRoot(vault, ("relay",)),))
+
+    in_vault = mentions.offer("@sam", "", settings, vault / "plan.md")
+    in_code = mentions.offer("@sam", "", settings, tmp_path / "code.py")
+
+    assert [each.handle for each in in_vault.people] == ["sam", "sam.lee"]
+    assert in_code.people == []
+
+
+def test_a_handle_two_people_share_is_offered_for_both_and_says_so() -> None:
+    identity.remember_everyone("slack", [{"id": "s1", "name": "Sam Roe", "handle": "sam"}])
+    settings = config.Config(identity_prefer=("relay", "slack"))
+
+    result = mentions.offer("@sam", "", settings, None)
+
+    assert [(each.name, each.shared) for each in result.people] == [
+        ("Sam Lee", True),
+        ("Sam Roe", True),
+        ("Sam L. Lee", False),
+    ]
+
+
+def test_a_long_list_is_cut_short() -> None:
+    everyone = [{"id": f"u{n}", "name": f"Sam {n}", "handle": f"sam{n}"} for n in range(300)]
+    identity.remember_everyone("relay", everyone)
+
+    assert len(_offered("@sam")) == 50
+    assert _offered("@sam299") == ["sam299"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        ("@s", "", ["sam.lee", "sam"]),
+        ("@s", ".", ["sam.lee", "sam"]),
+        ("@s", "'s draft", ["sam.lee", "sam"]),
+        ("@s", "/@pat", ["sam.lee", "sam"]),
+        ("@sam", " and", ["sam", "sam.lee"]),
+        ("@s", ".lee", []),  # `sam` would become `sam.lee`, who is someone else
+        ("@s", "am", []),
+        ("@s", "_", []),
+        ("@sam", ".le", []),
+    ],
+)
+def test_everyone_offered_is_whom_the_comment_mentions_once_picked(
+    before: str, after: str, expected: list[str]
+) -> None:
+    offered = mentions.offer(before, after, _WITH_RELAY, None)
+
+    assert [each.handle for each in offered.people] == expected
+    for person in offered.people:
+        picked = f"{before.removesuffix(offered.typed)}{person.handle}{after}"
+        found = mentions.mentions_in(picked, _WITH_RELAY, None, by_lemon=False)
+        assert found.by_handle[person.handle].name == person.name
+
+
+def test_an_offer_in_a_long_comment_comes_in_good_time() -> None:
+    started = time.monotonic()
+
+    offered = _offered(f"cursor{'x' * 1_000_000} {'@x ' * 5_000}@s", " @sam" * 5_000)
+
+    assert offered == ["sam.lee", "sam"]
+    assert time.monotonic() - started < 5.0

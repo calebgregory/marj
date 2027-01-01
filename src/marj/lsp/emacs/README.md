@@ -57,7 +57,9 @@ starts a branch, with lines beside it that start at the comment they answer (`â”
 that part, `on "â€¦":`.
 
 In the panel, `RET` goes to the thread's text, `g` redraws and `q` closes. In the buffer you
-write a comment in, `C-c C-c` sends it and `C-c C-k` closes it, keeping a draft.
+write a comment in, `C-c C-c` sends it and `C-c C-k` closes it, keeping a draft. Typing a
+character after an `@` there lists the people you can mention: `M-<down>` and `M-<up>` move
+through them, `M-RET` takes one, and `C-M-i` completes what you typed.
 
 ## For evil users
 

@@ -10,6 +10,7 @@ an `@dataclass` in a comment on code isn't a try at naming anyone.
 
 import pathlib
 import re
+import secrets
 import typing as ty
 from collections import abc
 
@@ -26,6 +27,7 @@ _AT: ty.Final = re.compile("(?<![\\w.+'\\u2019@\\\\-])@")
 _URL: ty.Final = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s<>]*", re.IGNORECASE)
 # After these a run may end in more than the handle: `ask @sam.`, `@sam's draft`.
 _ENDINGS: ty.Final = ".-'\u2019"
+_MOST_OFFERED: ty.Final = 50
 _POSSESSIVE: ty.Final = re.compile("['\u2019]s\\Z", re.IGNORECASE)
 
 
@@ -115,13 +117,20 @@ def _described(identity: peop.Identity) -> str:
 
 
 def _runs(body: str) -> list[str]:
-    """The longest run of a handle's characters, each once, after an `@` in the prose of *body*
-    (`markdown.prose`) that may start a mention: not in an email address, a path, a URL or a
-    package's name (`@sam/node`). `@sam/@pat` names two people."""
+    """Each run of a handle's characters in *body* that may be a mention, once."""
     if "@" not in body:
         return []
-    prose = _URL.sub(" ", markdown.prose(body))
-    found: list[str] = []
+    return list(dict.fromkeys(run.group() for run in _yield_runs(_prose_to_search(body))))
+
+
+def _prose_to_search(body: str) -> str:
+    return _URL.sub(" ", markdown.prose(body))
+
+
+def _yield_runs(prose: str) -> abc.Iterator[re.Match[str]]:
+    """The longest run of a handle's characters after each `@` in *prose* (`markdown.prose`)
+    that may start a mention: not in an email address, a path, a URL or a package's name
+    (`@sam/node`). `@sam/@pat` names two people."""
     end_of_last = None
     for at in _AT.finditer(prose):
         run = handle.RUN.match(prose, at.end())
@@ -133,5 +142,69 @@ def _runs(body: str) -> list[str]:
         if in_a_path or names_a_package:
             continue
         end_of_last = run.end()
-        found.append(run.group())
-    return list(dict.fromkeys(found))
+        yield run
+
+
+class Offered(ty.NamedTuple):
+    handle: str
+    name: str
+    shared: bool  # by two people, so it mentions neither
+
+
+class Offer(ty.NamedTuple):
+    typed: str  # what the writer typed of the handle, which the one they pick replaces
+    people: list[Offered]
+
+
+NO_OFFER: ty.Final = Offer("", [])
+
+
+def offer(before: str, after: str, settings: config.Config, path: pathlib.Path | None) -> Offer:
+    """Whom to offer the writer of a comment for the file at *path*, with *before* and *after*
+    on either side of their cursor: the people whose handle, or a word of it or of their name,
+    starts with what they typed after the `@`, and whom `mentions_in` would find once that
+    handle is in its place. Nobody before they type a letter or a digit."""
+    if (around := _run_around_cursor(before, after)) is None:
+        return NO_OFFER
+    typed, rest = around
+    # an `o&#39;b` reads as the handle `o'b`, but a pick couldn't replace it by its length
+    if not handle.may_hold_a_handle(typed) or not before.endswith(f"@{typed}"):
+        return NO_OFFER
+    start = handle.folded(typed)
+    people = _people_in(identity.sources_for(settings, path))
+
+    def still_named(folded: str) -> bool:
+        """Whether this handle, with the *rest* after it, still names who has it."""
+        return handle.folded(_first_match(people, folded + rest)[0]) == folded
+
+    matching = [
+        ((folded != start, not folded.startswith(start), each.name.casefold(), folded), each)
+        for folded, named in people.by_handle.items()
+        for each in named
+        if folded.startswith(start) or _a_word_starts_with(start, folded, each.name)
+    ]
+    offered = [
+        Offered(each.handle or folded, each.name, shared=len(people.by_handle[folded]) > 1)
+        for (*_, folded), each in sorted(matching, key=lambda found: found[0])
+        if still_named(folded)
+    ]
+    return Offer(typed, offered[:_MOST_OFFERED])
+
+
+def _run_around_cursor(before: str, after: str) -> tuple[str, str] | None:
+    """What stands before and after the cursor of the run it is in, when that run may be a
+    mention. We mark the cursor with a word, which every rule for a run reads as part of it:
+    a random one, so nothing in the comment spells it, not even in character references."""
+    if "@" not in before:
+        return None
+    mark = f"cursor{secrets.token_hex(16)}"
+    for run in _yield_runs(_prose_to_search(f"{before}{mark}{after}")):
+        typed, found, rest = run.group().partition(mark)
+        if found:
+            return typed, rest
+    return None
+
+
+def _a_word_starts_with(start: str, folded_handle: str, name: str) -> bool:
+    words = [*re.split(r"[._+-]", folded_handle), *handle.folded(name).split()]
+    return any(word.startswith(start) for word in words)

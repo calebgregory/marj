@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'marj-drafts)
+(require 'marj-people)
 
 (defcustom marj-compose-height 10
   "Lines of the window you write a comment in."
@@ -122,14 +123,15 @@ Nil when one couldn't be saved."
   (when (marj-compose--may-kill)
     (quit-window t (get-buffer-window (current-buffer)))))
 
-(defun marj-compose--open-buffer (draft title on-submit)
-  "Open a compose buffer on DRAFT, which must be claimed."
+(defun marj-compose--open-buffer (draft title source on-submit)
+  "Open a compose buffer on DRAFT, which must be claimed, about the buffer SOURCE."
   (let ((buffer (generate-new-buffer "*marj comment*")))
     (with-current-buffer buffer
       (marj-compose-mode)
       (insert (plist-get draft :body))
       (setq marj-compose--draft draft
             marj-compose--on-submit on-submit)
+      (marj-people-complete-here source)
       (setq header-line-format
             (substitute-command-keys
              (format "%s · \\<marj-compose-mode-map>\\[marj-compose-send] sends it, \\[marj-compose-keep] keeps a draft"
@@ -161,8 +163,9 @@ Nil when one couldn't be saved."
                   choices))))
   "Asks which of CHOICES, an alist of (NAME . VALUE), to take; returns its VALUE.")
 
-(cl-defun marj-compose-open (&key path kind re span quote title on-submit)
-  "Open a compose buffer for a comment of KIND (\"comment\" or \"reply\") on PATH.
+(cl-defun marj-compose-open (&key path source kind re span quote title on-submit)
+  "Open a compose buffer for a comment of KIND (\"comment\" or \"reply\") on PATH,
+which the buffer SOURCE visits.
 A reply names the comment it answers (RE) and may carry a SPAN and the QUOTE
 it covers.  When drafts of the same kind are waiting, asks which to continue.
 ON-SUBMIT gets the draft to send; its caller tells `marj-drafts' whether the
@@ -171,7 +174,7 @@ server wrote it."
     (if (null waiting)
         (let ((draft (marj-draft-new path kind re span quote)))
           (marj-draft-claim draft)
-          (marj-compose--open-buffer draft title on-submit))
+          (marj-compose--open-buffer draft title source on-submit))
       (let ((choice (funcall marj-compose-choose-function "Drafts waiting here: "
                              (cons (cons "A new comment" 'new)
                                    (mapcar (lambda (draft)
@@ -191,7 +194,7 @@ server wrote it."
               ;; which is checked against its parent's text when it is sent
               (when span
                 (setq draft (plist-put (plist-put draft :span span) :quote quote)))
-              (marj-compose--open-buffer draft title on-submit))))))))
+              (marj-compose--open-buffer draft title source on-submit))))))))
 
 (provide 'marj-compose)
 ;;; marj-compose.el ends here

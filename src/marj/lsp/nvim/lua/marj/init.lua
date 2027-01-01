@@ -368,7 +368,7 @@ local function comment_on_code(buf)
     return ok and vim.deep_equal(now, selected)
   end
   compose.open({
-    path = path_of(buf), kind = "comment", title = "Comment",
+    path = path_of(buf), source = buf, kind = "comment", title = "Comment",
     on_submit = function(draft)
       send.run(buf, "marj.comment", function()
         -- you may have typed, or nvim reloaded the file, since you chose the text
@@ -430,7 +430,7 @@ end
 
 local function open_reply(source, comment, span)
   compose.open({
-    path = path_of(source), kind = "reply", re = comment.id, title = "Reply to " .. comment.author,
+    path = path_of(source), source = source, kind = "reply", re = comment.id, title = "Reply to " .. comment.author,
     -- the text the span covers, so we can tell at sending that it still says that
     span = span, quote = span and vim.fn.strcharpart(comment.body, span[1], span[2] - span[1]),
     on_submit = function(draft)

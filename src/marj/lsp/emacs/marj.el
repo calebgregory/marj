@@ -465,7 +465,7 @@ lemon asked for focus."
                              (and (<= end (point-max))
                                   (equal (buffer-substring-no-properties start end) selected))))))
     (marj-compose-open
-     :path (file-truename (buffer-file-name buffer)) :kind "comment" :title "Comment"
+     :path (file-truename (buffer-file-name buffer)) :source buffer :kind "comment" :title "Comment"
      :on-submit
      (lambda (draft)
        (marj-run
@@ -538,7 +538,7 @@ With the region active, reply to the comment it is in, about that part."
         (setq comment (if (and here (eq to 'branch)) (marj--branch-end source thread here) here))))
     (when comment
       (marj-compose-open
-       :path (file-truename (buffer-file-name source)) :kind "reply"
+       :path (file-truename (buffer-file-name source)) :source source :kind "reply"
        :re (marj-comment-id comment)
        :title (format "Reply to %s" (marj-comment-author comment))
        :span span

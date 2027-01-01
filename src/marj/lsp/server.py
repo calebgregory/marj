@@ -50,6 +50,7 @@ REANCHOR: ty.Final = "marj.reanchor"  # the editor's alone, like delete
 REFRESH: ty.Final = "marj.refresh"
 SEEN: ty.Final = "marj.seen"
 IDENTITIES: ty.Final = "marj.identities"
+PEOPLE: ty.Final = "marj.people"
 SCAN: ty.Final = "marj.scan"
 UNREAD_FILE: ty.Final = "marj.unread_file"
 # Where an open document's server asks kint whether anyone changed it (`_follow_kint`): a
@@ -332,6 +333,21 @@ def build() -> CommentsServer:
             return identity.remember_everyone(source, everyone)._asdict()
         except (ValueError, OSError) as error:
             raise Refused(f"couldn't keep the identities: {error}") from None
+
+    @server.command(PEOPLE)
+    @_refusals_as_errors
+    async def people(_: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
+        """Arguments: `{uri, before, after?}`, the text on either side of the cursor in a
+        comment being written for the file `uri`. `{typed, people: [{handle, name, shared},
+        ...]}`: whom to offer, and what the handle picked replaces, the end of `before`
+        (`mentions.offer`)."""
+        uri, before = _argument(arguments, "uri", str), _argument(arguments, "before", str)
+        after = arguments[0].get("after", "")
+        if not isinstance(after, str):
+            raise Refused("`after` is a string")
+        path = uris.to_fs_path(uri)
+        offered = mentions.offer(before, after, config.load(), pathlib.Path(path) if path else None)
+        return {"typed": offered.typed, "people": [each._asdict() for each in offered.people]}
 
     @server.command(UNREAD_FILE)
     async def unread_file(ls: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
