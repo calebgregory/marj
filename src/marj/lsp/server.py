@@ -90,6 +90,7 @@ def build() -> CommentsServer:
 
     @server.feature(types.SHUTDOWN)
     def shutdown(ls: CommentsServer, _: None) -> None:
+        ls.shut_down = True
         bridge.stop(ls)
         if ls.following_kint is not None:
             ls.following_kint.cancel()

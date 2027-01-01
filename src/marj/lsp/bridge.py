@@ -154,6 +154,8 @@ async def _comment(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, 
 
 
 async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, ty.Any]:
+    if ls.shut_down:  # a request begun on a connection made before; the editor hears no more
+        raise Refused("the editor is shutting down its marj server")
     match message["op"]:
         case "buffer":
             document = documents.open_by_path(ls, Path(message["path"]))

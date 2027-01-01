@@ -1,6 +1,8 @@
 """`marj lsp` driven over stdio by a stand-in editor, as nvim would drive it."""
 
 import asyncio
+import fcntl
+import json
 import os
 import sqlite3
 import sys
@@ -20,7 +22,7 @@ from pygls.workspace import TextDocument
 
 from marj import doc_plugin_write
 from marj.comments import cli, messages, model, notifications, operations, parse
-from marj.lsp import positions, registry, reveal_later, server
+from marj.lsp import documents, positions, registry, reveal_later, server
 from marj.lsp.server import _KINT_POLL_SECONDS
 
 from ..conftest import add_lemonaid_deliveries, inbox_adds, turn_kint_on_early
@@ -31,6 +33,14 @@ _WAIT: ty.Final = 10.0
 # a full parallel run on a CI runner that took more than 10 seconds, though it takes under
 # one here; a lost row still fails, later.
 _DELIVERED: ty.Final = 30.0
+# For the server to shut down and exit. It finishes the reports waiting on kint's deliveries
+# first, and a test's slow inbox (`FAKE_INBOX_SLOW`) holds each for seconds: three took 18.
+_STOP_LIMIT: ty.Final = 60.0
+# How much of the end of the server's stderr we keep, to show when it won't stop.
+_STDERR_KEPT: ty.Final = 65536
+# For a whole test's talk with its server, start to stop, so a test that would wait forever
+# fails instead. The slowest takes about 20 seconds under a full parallel run.
+_SESSION_LIMIT: ty.Final = 120.0
 _CODE: ty.Final = "def f():\n    return 1\n"
 
 
@@ -56,6 +66,9 @@ class _Editor:
         self.reveals: list[dict[str, ty.Any]] = []
         self.refuse_shows = False
         self.notified = asyncio.Event()
+        self.server_stderr = bytearray()  # the end of it: `_STDERR_KEPT`
+        self.shut_down = False
+        self._reading_stderr: asyncio.Task[None] | None = None
 
         @self.client.feature("marj/threads")
         def threads(params: ty.Any) -> None:
@@ -115,6 +128,7 @@ class _Editor:
 
     async def start(self, root: Path, initialization_options: ty.Any = None) -> None:
         await self.client.start_io(sys.executable, "-m", "marj", "lsp", env=self.env)
+        self._reading_stderr = asyncio.create_task(self._read_stderr())
         await self.client.initialize_async(
             types.InitializeParams(
                 process_id=os.getpid(),  # as nvim and emacs give theirs
@@ -129,10 +143,46 @@ class _Editor:
         self.client.initialized(types.InitializedParams())
         await _until(lambda: any((Path(self.env["MARJ_STATE_DIR"]) / "lsp").glob("*.json")))
 
-    async def stop(self) -> None:
+    async def _read_stderr(self) -> None:
+        """pygls gives the server's stderr a pipe and never reads it: once the server logs a
+        pipe's worth, its next write waits forever, and so does everything the test asks it."""
+        process = self.client._server
+        assert process is not None and process.stderr is not None
+        while chunk := await process.stderr.read(65536):
+            self.server_stderr += chunk
+            del self.server_stderr[:-_STDERR_KEPT]
+
+    async def shutdown(self) -> None:
+        """Ask the server to shut down, without the `exit` after; `stop` sends that."""
         await self.client.shutdown_async(None)
-        self.client.exit(None)
-        await self.client.stop()
+        self.shut_down = True
+
+    async def stop(self) -> None:
+        """Shut the server down as an editor does. One that doesn't answer `shutdown`, or
+        doesn't exit after `exit`, within `_STOP_LIMIT` fails the test; the server is always
+        ended."""
+        process = self.client._server
+        if process is None:  # it never started
+            return
+        try:
+            async with asyncio.timeout(_STOP_LIMIT) as limit:
+                if not self.shut_down:  # pygls answers no request after the first shutdown
+                    await self.shutdown()
+                self.client.exit(None)
+                await self.client.stop()
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            raise AssertionError(
+                f"the server didn't shut down in {_STOP_LIMIT:g} s; the end of its stderr:\n"
+                + self.server_stderr[-4000:].decode(errors="replace")
+            ) from None
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            if self._reading_stderr is not None:
+                await self._reading_stderr
 
     def open(self, path: Path, text: str | None = None) -> str:
         uri = uris.from_fs_path(str(path)) or ""
@@ -247,13 +297,29 @@ def _drive(
 ):
     async def main() -> None:
         editor = _Editor(env)
-        await editor.start(root, initialization_options)
         try:
+            await editor.start(root, initialization_options)
             await scenario(editor)
         finally:
             await editor.stop()
 
-    asyncio.run(main())
+    _run(main())
+
+
+def _run(session: ty.Coroutine[ty.Any, ty.Any, None]) -> None:
+    """Run a test's *session* with its server, failing it once it runs past
+    `_SESSION_LIMIT`. The session must stop its server however it ends."""
+
+    async def limited() -> None:
+        try:
+            async with asyncio.timeout(_SESSION_LIMIT) as limit:
+                await session
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            raise AssertionError(f"the test ran past {_SESSION_LIMIT:g} s") from None
+
+    asyncio.run(limited())
 
 
 def test_opening_a_document_sends_its_threads_and_a_hint_at_each_anchor(env, tmp_path) -> None:
@@ -580,8 +646,8 @@ def test_holds_asks_the_editor_about_a_file_the_server_wasn_t_given(
                 answered.set()
                 return {"holds": answers is True}
 
-        await editor.start(tmp_path)
         try:
+            await editor.start(tmp_path)
             [server] = registry.live()
             answer = await asyncio.to_thread(
                 registry.request, server, {"op": "holds", "path": str(sample)}
@@ -589,10 +655,12 @@ def test_holds_asks_the_editor_about_a_file_the_server_wasn_t_given(
             assert answer == {"holds": holds}
             assert asked == ([uris.from_fs_path(str(sample))] if answers is not None else [])
         finally:
-            await asyncio.wait_for(answered.wait(), _WAIT)
-            await editor.stop()
+            try:
+                await asyncio.wait_for(answered.wait(), _WAIT)
+            finally:
+                await editor.stop()
 
-    asyncio.run(main())
+    _run(main())
 
 
 def test_holds_is_true_for_a_document_the_server_has_open(env, tmp_path, monkeypatch) -> None:
@@ -614,13 +682,53 @@ def test_holds_is_true_for_a_document_the_server_has_open(env, tmp_path, monkeyp
     _drive(env, tmp_path, scenario)
 
 
+def test_a_lemon_s_request_that_arrives_after_shutdown_is_refused(
+    env, tmp_path, monkeypatch
+) -> None:
+    """A lemon's connection made before the editor shut the server down can finish its
+    request after; the lemon hears it was refused, and the editor hears nothing."""
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+
+    async def scenario(editor: _Editor) -> None:
+        [server] = registry.live()
+        reader, writer = await asyncio.open_unix_connection(server.socket)
+        writer.write(b'{"op": "message", ')
+        await writer.drain()
+        await editor.shutdown()
+        writer.write(b'"text": "late"}\n')
+        await writer.drain()
+        answer = json.loads(await asyncio.wait_for(reader.readline(), _WAIT))
+        writer.close()
+        await asyncio.sleep(0.5)  # for a message the server would send at once
+
+        assert answer == {"error": "the editor is shutting down its marj server"}
+        assert editor.messages == []
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_after_shutdown_the_server_asks_the_editor_nothing() -> None:
+    ls = server.build()
+    writes: list[bytes] = []
+    ls.protocol.set_writer(types_namespace(write=writes.append, close=lambda: None))
+    ls.shut_down = True
+
+    asked = ls.protocol.send_request(types.WORKSPACE_APPLY_EDIT, None)
+
+    with pytest.raises(documents.Refused, match="shutting down"):
+        asked.result(timeout=0)
+    assert writes == []
+
+
 def test_the_server_removes_its_record_when_it_shuts_down(env, tmp_path) -> None:
     async def main() -> None:
         editor = _Editor(env)
-        await editor.start(tmp_path)
-        await editor.stop()
+        try:
+            await editor.start(tmp_path)
+        finally:
+            await editor.stop()
 
-    asyncio.run(main())
+    _run(main())
 
     assert list((Path(env["MARJ_STATE_DIR"]) / "lsp").iterdir()) == []
 
@@ -1295,6 +1403,57 @@ def test_a_comment_read_while_another_record_is_broken_is_recorded_read(env, tmp
         await _until(lambda: inbox_rows().get(row, {}).get("status") == "read", _DELIVERED)
 
     _drive(env, tmp_path, scenario)
+
+
+def test_a_report_that_ends_after_shutdown_sends_nothing(env, tmp_path, monkeypatch) -> None:
+    """A report to kint can end after `shutdown`, even after `exit` closed stdout, where a send
+    fails. We hold the report back until the server has shut down, by holding the lock of
+    kint's deliveries, and read the comment meanwhile, so its answer differs from what the
+    threads last showed."""
+    monkeypatch.setenv("MARJ_STATE_DIR", env["MARJ_STATE_DIR"])
+    monkeypatch.setenv("MARJ_CONFIG", env["MARJ_CONFIG"])
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    kint_dir = Path(env["MARJ_STATE_DIR"]) / "kint"
+
+    async def scenario(editor: _Editor) -> None:
+        with (kint_dir / "deliveries.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            editor.open(note)
+            await _until(lambda: _latest_unread(editor) == ["p1a"])
+            await editor.shutdown()
+            doc = parse.parse(note.read_text(), "markdown")
+            notifications.mark_seen(note, doc, ["p1a"], server._mine())
+            threads_sent = len(editor.threads)
+        # the report writes the unread file just before it answers, and the server would
+        # send the threads at once after
+        await _until(lambda: (kint_dir / "unread.md").exists())
+        await asyncio.sleep(1)
+
+        assert len(editor.threads) == threads_sent
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_send_that_fails_is_shown_to_the_editor_once() -> None:
+    """After `exit` closes stdout every send fails, and pygls shows the editor a failed send
+    by sending it a message."""
+    ls = server.build()
+    writes: list[bytes] = []
+
+    class _ClosedStdout:
+        def write(self, data: bytes) -> None:
+            writes.append(data)
+            raise ValueError("write to closed file")
+
+        def close(self) -> None:
+            pass
+
+    ls.protocol.set_writer(_ClosedStdout())
+
+    ls.window_show_message(types.ShowMessageParams(type=types.MessageType.Info, message="hi"))
+
+    assert len(writes) == 2  # the message, then the error sending it
 
 
 def test_unread_resolutions_say_who_resolved_what(env, tmp_path) -> None:
@@ -2004,8 +2163,8 @@ def test_a_comment_another_editor_reads_stops_showing_unread_here(env, tmp_path)
 
     async def scenario(editor: _Editor) -> None:
         other = _Editor(env)
-        await other.start(tmp_path)
         try:
+            await other.start(tmp_path)
             editor.open(note)
             other_uri = other.open(note)
             await _until(lambda: _latest_unread(editor) == _latest_unread(other) == ["p1a"])
@@ -2049,8 +2208,8 @@ def test_servers_with_nothing_new_neither_change_kint_nor_send_threads(env, tmp_
 
     async def scenario(editor: _Editor) -> None:
         other = _Editor(env)
-        await other.start(tmp_path)
         try:
+            await other.start(tmp_path)
             editor.open(note)
             other.open(note)
             await _until(lambda: _latest_unread(editor) == _latest_unread(other) == ["p1a"])
