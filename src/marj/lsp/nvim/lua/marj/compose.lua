@@ -3,6 +3,7 @@
 -- comment on the same thing offers again.  Clearing the text and writing drops it.
 
 local drafts = require("marj.drafts")
+local people = require("marj.people")
 
 local M = {}
 
@@ -14,7 +15,7 @@ local function first_line(body)
 end
 
 -- `draft` must be claimed (marj.drafts.claim); the window releases it if it closes unsent.
-local function open_window(draft, title, on_submit)
+local function open_window(draft, title, source, on_submit)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].buftype = "acwrite"
   vim.bo[buf].bufhidden = "wipe"
@@ -88,11 +89,13 @@ local function open_window(draft, title, on_submit)
   end, { buffer = buf, desc = "marj: send this comment" })
   vim.keymap.set("n", "q", function() vim.api.nvim_win_close(win, true) end,
     { buffer = buf, desc = "marj: close, keeping a draft" })
+  people.complete_in(buf, source)
   if draft.body == "" then vim.cmd.startinsert() end
 end
 
 -- Opens the window for a comment of `kind` ("comment" or "reply") on `path`; a reply
--- names the comment it answers (`re`) and may carry a `span` and the `quote` it covers.  When drafts of the same
+-- names the comment it answers (`re`) and may carry a `span` and the `quote` it covers.
+-- `source` is the buffer commented on, whose people an `@` offers (marj.people).  When drafts of the same
 -- kind are waiting, asks which to continue first.  `on_submit(draft)` sends it; the
 -- caller tells marj.drafts whether the server wrote it (`confirmed`) or not (`returned`).
 function M.open(opts)
@@ -100,7 +103,7 @@ function M.open(opts)
   if #waiting == 0 then
     local draft = drafts.new(opts.path, opts.kind, opts.re, opts.span, opts.quote)
     drafts.claim(draft)
-    open_window(draft, opts.title, opts.on_submit)
+    open_window(draft, opts.title, opts.source, opts.on_submit)
     return
   end
   local choices = vim.list_extend({ "A new comment" }, waiting)
@@ -125,7 +128,7 @@ function M.open(opts)
     -- A new selection replaces the draft's; without one it keeps its own, which is
     -- checked against its parent's text when it is sent.
     if opts.span then draft.span, draft.quote = opts.span, opts.quote end
-    open_window(draft, opts.title, opts.on_submit)
+    open_window(draft, opts.title, opts.source, opts.on_submit)
   end)
 end
 

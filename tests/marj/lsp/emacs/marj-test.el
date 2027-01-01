@@ -1690,3 +1690,148 @@ point back to the file."
                        "p1a"))
         (open-at-comment "--focus")
         (should (eq (selected-window) (marj-panel-window)))))))
+
+;;; Mentioning people
+
+(defconst marj-test--people
+  [(:id "u1" :name "Caleb Gregory" :handle "caleb.gregory")
+   (:id "u2" :name "Sam Lee" :handle "sam")
+   (:id "u3" :name "Sam Roe" :handle "sam.roe")
+   (:id "u4" :name "Pat One" :handle "pat")
+   (:id "u5" :name "Pat Two" :handle "pat")])
+
+(defmacro marj-test--with-people (&rest body)
+  "Run BODY in a compose buffer on a note whose folder lists relay; `note' is its buffer."
+  (declare (indent 0))
+  `(marj-test--with-work
+     (let* ((config (getenv "MARJ_CONFIG"))
+            (before (with-temp-buffer (insert-file-contents config) (buffer-string))))
+       (unwind-protect
+           (let ((note (progn
+                         (with-temp-file config
+                           (insert "author = \"Caleb Gregory\"\n[identity]\nprefer = [\"relay\", \"config\"]\n"))
+                         (marj-test--visit (marj-test--file "people.md" '("Scale the flour."))))))
+             (jsonrpc-request marj--connection :workspace/executeCommand
+                              (list :command "marj.identities"
+                                    :arguments (vector (list :source "relay" :identities marj-test--people))))
+             (marj-test--keys "C-c ; c")
+             (should (derived-mode-p 'marj-compose-mode))
+             ,@body
+             (ignore note))
+         (with-temp-file config (insert before))))))
+
+(defun marj-test--listed ()
+  "The handles in the list of completions on screen, in its order."
+  (when-let* ((window (get-buffer-window "*Completions*" 0)))
+    (with-current-buffer (window-buffer window)
+      (save-excursion
+        (goto-char (point-min))
+        (let (handles match)
+          (while (setq match (text-property-search-forward 'completion--string nil nil))
+            (let ((candidate (prop-match-value match)))
+              (push (substring-no-properties (if (consp candidate) (car candidate) candidate)) handles)))
+          (nreverse handles))))))
+
+(defun marj-test--until-listed (handles)
+  (marj-test--wait 5 (lambda () (equal (marj-test--listed) handles))))
+
+(ert-deftest marj-test-people-are-listed-as-you-type-a-handle ()
+  (marj-test--with-people
+    (let ((compose (current-buffer)) (asked 0))
+      (cl-letf* ((request (symbol-function 'jsonrpc-async-request))
+                 ((symbol-function 'jsonrpc-async-request)
+                  (lambda (connection method params &rest rest)
+                    (when (equal (plist-get params :command) "marj.people") (cl-incf asked))
+                    (apply request connection method params rest))))
+        (marj-test--keys "ask SPC @")
+        (marj-test--settle)
+        (should-not (marj-test--listed))
+        (should (= asked 0))
+        (marj-test--keys "s")
+        (should (marj-test--until-listed '("sam" "sam.roe")))
+        ;; what you typed stays as you typed it, and point stays with it
+        (should (equal (marj-test--text) "ask @s"))
+        (should (eq (window-buffer (selected-window)) compose))
+        (marj-test--keys "a")
+        (marj-test--settle)
+        (should (equal (marj-test--listed) '("sam" "sam.roe")))
+        (marj-test--keys "z")
+        (should (marj-test--until-listed nil))))))
+
+(ert-deftest marj-test-a-person-chosen-from-the-list-is-mentioned ()
+  (marj-test--with-people
+    (marj-test--keys "@ g r e g")
+    (should (marj-test--until-listed '("caleb.gregory")))
+    (marj-test--keys "M-<down> M-RET")
+    (should (equal (marj-test--text) "@caleb.gregory"))
+    (marj-test--settle)
+    (should-not (marj-test--listed))
+    (marj-test--keys "SPC a n d SPC @ s a")
+    (should (marj-test--until-listed '("sam" "sam.roe")))
+    (marj-test--keys "M-<down> M-<down> M-RET")
+    (should (equal (marj-test--text) "@caleb.gregory and @sam.roe"))
+    (marj-test--keys "C-c C-c")
+    (should (marj-test--wait
+             10 (lambda ()
+                  (marj-test--has
+                   "\"mentions\": {\"caleb.gregory\": \"relay:u1\", \"sam.roe\": \"relay:u3\"}" note))))))
+
+(ert-deftest marj-test-completion-at-point-completes-a-handle-by-a-name ()
+  (marj-test--with-people
+    (insert "@greg")
+    (completion-at-point)
+    (should (equal (marj-test--text) "@caleb.gregory"))))
+
+(ert-deftest marj-test-a-name-completes-whatever-your-completion-settings ()
+  (let ((completion-category-defaults nil) (completion-styles '(basic)))
+    (marj-test--with-people
+      (marj-test--keys "@ g r e g")
+      (should (marj-test--until-listed '("caleb.gregory")))
+      (completion-at-point)
+      (should (equal (marj-test--text) "@caleb.gregory")))))
+
+(ert-deftest marj-test-a-handle-two-people-share-is-listed-once-and-says-so ()
+  (marj-test--with-people
+    (marj-test--keys "@ p")
+    (should (marj-test--until-listed '("pat")))
+    (should (with-current-buffer "*Completions*"
+              (marj-test--has "Pat One (handle shared, so it mentions nobody),  Pat Two (handle shared")))))
+
+(ert-deftest marj-test-nobody-is-listed-in-code-or-after-a-word ()
+  (marj-test--with-people
+    (dolist (keys '("` @ s" "x @ s"))
+      (erase-buffer)
+      (when (equal keys "` @ s") (save-excursion (insert "`")))
+      (marj-test--keys keys)
+      (marj-test--settle 0.6)
+      (should-not (marj-test--listed)))))
+
+(ert-deftest marj-test-moving-point-off-the-handle-closes-the-list ()
+  (marj-test--with-people
+    (marj-test--keys "c a t SPC @ s")
+    (should (marj-test--until-listed '("sam" "sam.roe")))
+    (marj-test--keys "C-a C-f")
+    (should-not (marj-test--listed))
+    (should-not completion-in-region-mode)
+    (should (equal (marj-test--text) "cat @s"))
+    ;; within the handle, whoever you choose replaces all of what the list was for
+    (marj-test--keys "C-e a")
+    (should (marj-test--until-listed '("sam" "sam.roe")))
+    (marj-test--keys "C-b M-<down> M-RET")
+    (should (equal (marj-test--text) "cat @sam"))))
+
+(ert-deftest marj-test-the-list-goes-with-the-comment ()
+  (marj-test--with-people
+    (marj-test--keys "@ s")
+    (should (marj-test--until-listed '("sam" "sam.roe")))
+    (marj-test--keys "C-c C-k")
+    (should-not (marj-test--listed))
+    (should (eq (window-buffer (selected-window)) note))))
+
+(ert-deftest marj-test-a-package-that-opens-its-own-list-is-left-to-it ()
+  (marj-test--with-people
+    (setq-local company-mode t)
+    (marj-test--keys "@ s")
+    (marj-test--settle 0.6)
+    (should-not (marj-test--listed))
+    (should (equal (all-completions "s" (nth 2 (marj-people-at-point))) '("sam" "sam.roe")))))

@@ -1,6 +1,7 @@
 """The nvim client (`src/marj/lsp/nvim`), driven in headless nvim by `nvim/client.lua`
 against a real `marj lsp`. Skipped without nvim 0.12."""
 
+import contextlib
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ from marj.lsp import cli, reveal_later
 from ..conftest import turn_kint_on_early
 
 _SCRIPT = Path(__file__).parent / "nvim" / "client.lua"
+_PEOPLE_SCRIPT = Path(__file__).parent / "nvim" / "people.lua"
 _DOCS_SETUP = Path(__file__).parent / "nvim" / "docs_setup.lua"
 
 
@@ -64,6 +66,41 @@ def test_the_nvim_client(tmp_path) -> None:
     assert results.exists(), nvim.stdout[-2000:] + nvim.stderr[-2000:]
     failures = [line for line in results.read_text().splitlines() if line.startswith("FAIL")]
     assert failures == []
+
+
+@pytest.mark.skipif(not _nvim_0_12(), reason="needs nvim 0.12")
+def test_the_comment_window_offers_people_as_you_type(tmp_path) -> None:
+    (tmp_path / ".git").mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text('[identity]\nprefer = ["relay", "config", "system"]\n')
+    with tempfile.TemporaryDirectory(prefix="lma-nv-", dir="/tmp") as state:
+        turn_kint_on_early(Path(state))
+        environ = {
+            **os.environ,
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "PLUGIN": str(cli._NVIM_CLIENT),
+            "WORK": str(tmp_path),
+            "MARJ_STATE_DIR": state,
+            "MARJ_CONFIG": str(config),
+            "XDG_STATE_HOME": str(tmp_path / "nvim-state"),
+        }
+        for name in ("TMUX", "TMUX_PANE", "WEZTERM_PANE", "CMUX_SURFACE_ID"):
+            environ.pop(name, None)
+        nvim = subprocess.Popen(
+            ["nvim", "--headless", "--clean", "-u", str(_PEOPLE_SCRIPT)],
+            cwd=tmp_path, env=environ, start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+        try:
+            nvim.wait(timeout=60)
+        finally:
+            # the whole group, for the nvim the script types into and its server
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(nvim.pid, signal.SIGKILL)
+            nvim.wait()
+
+    lines = (tmp_path / "results.txt").read_text().splitlines()
+    assert [line for line in lines if line.startswith("FAIL")] == []
 
 
 @pytest.mark.skipif(not _nvim_0_12(), reason="needs nvim 0.12")

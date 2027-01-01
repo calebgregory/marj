@@ -1721,6 +1721,30 @@ def test_a_comment_in_the_editor_mentions_people_from_the_list_a_client_gave(env
     _drive(env, tmp_path, scenario)
 
 
+def test_people_are_offered_for_what_was_typed(env, tmp_path) -> None:
+    Path(env["MARJ_CONFIG"]).write_text(
+        f'[[identity.roots]]\npath = "{tmp_path / "notes"}"\nprefer = ["relay"]\n'
+    )
+
+    async def scenario(editor: _Editor) -> None:
+        await editor.command("marj.identities", _EVERYONE)
+        in_notes = uris.from_fs_path(str(tmp_path / "notes" / "plan.md"))
+        elsewhere = uris.from_fs_path(str(tmp_path / "code.py"))
+
+        offered = await editor.command("marj.people", {"uri": in_notes, "before": "hi @Le"})
+        bare = await editor.command("marj.people", {"uri": in_notes, "before": "hi @"})
+        in_code = await editor.command(
+            "marj.people", {"uri": elsewhere, "before": "hi @Le", "after": ""}
+        )
+
+        sam = {"handle": "sam", "name": "Sam Lee", "shared": False}
+        assert _plain(offered) == {"typed": "Le", "people": [sam]}
+        assert _plain(bare) == {"typed": "", "people": []}
+        assert _plain(in_code) == {"typed": "Le", "people": []}
+
+    _drive(env, tmp_path, scenario)
+
+
 def test_a_list_that_isn_t_one_is_refused_and_the_last_one_kept(env, tmp_path) -> None:
     async def scenario(editor: _Editor) -> None:
         await editor.command("marj.identities", _EVERYONE)

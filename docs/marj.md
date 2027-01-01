@@ -598,6 +598,7 @@ and the server answers with `workspace/applyEdit`:
 | `marj.delete` | `{uri, id}` | `{}` |
 | `marj.reanchor` | `{uri, id, range}` | `{}` |
 | `marj.identities` | `{source, identities}`, `identities` a list of `{id, name, handle?, email?}` | `{kept, skipped}`; keeps everyone a provider has, for mentions (see below) |
+| `marj.people` | `{uri, before, after?}`, the text on either side of the cursor in a comment being written | `{typed, people}`, `people` a list of `{handle, name, shared}`: whom to offer (see below) |
 | `marj.refresh` | `{uri}` | `{}`; sends `marj/threads` again |
 | `marj.seen` | `{uri, ids}` | `{}`; marks these comments, and the resolutions of them, read, then reports the document to kint, which updates its deliveries |
 | `marj.scan` | `{uri}` | `{}`; checks a file no editor has open for comments that arrived (see above); an open document is checked as it changes |
@@ -651,6 +652,14 @@ server says so with `window/showMessage` once the comment is written. In a file 
 order lists only `config` and `system`, no one can be mentioned, and marj says so only
 of a handle that a source it was given knows, since an `@` in a comment on code is often
 a decorator.
+
+A client offers people while you write a comment with `marj.people`, which it can ask after
+each change that follows an `@`. The server says whether a handle is being typed there: not
+before its first letter or digit, so a bare `@` offers nobody, nor where an `@handle` wouldn't
+mention anyone, as in code. It offers people of the file's sources whose handle, or a word of
+it or of their name, starts with what was typed, best first and at most 50, so the client
+doesn't filter them again. The handle picked replaces `typed`, the end of `before`. `shared`
+marks a handle that two people have, which mentions neither. The file needn't be open.
 
 The server also listens on a socket in marj's state directory (`lsp/<pid>.sock`, with a
 record beside it), through which `marj comments` writes to an unsaved buffer and a
@@ -719,6 +728,10 @@ server to the buffers already open.
   `setup`, swaps what the two keys do without one. A resolved exchange is over, so a reply
   from above it passes it over; when every reply to a comment is resolved, the reply answers
   that comment, and starts a branch beside the resolved one, so that it shows.
+- **Mention.** In the comment window, typing a character after an `@` opens nvim's own
+  completion menu with the people the file may mention: `<C-n>` and `<C-p>` move through it,
+  and `<C-y>`, or typing on, takes the one you are on. Nothing is chosen until you choose it,
+  so Enter is still a new line.
 - **Read.** `<leader>cp` opens the panel, every thread of the buffer beside it;
   moving through it lights up each thread's text, and `Enter` jumps there. A thread reads
   as a flat list of comments until one has several replies; each of those starts a branch,
@@ -796,6 +809,11 @@ users the nvim client's keys.
 - **A lemon's writes.** A buffer without unsaved changes reloads through
   `auto-revert-mode`, which the client turns on in marj's buffers unless
   `global-auto-revert-mode` is on.
+- **Mentioning people.** In the buffer you write a comment in, typing a character after an `@`
+  lists the people the file may mention in `*Completions*`, where `M-<down>`, `M-<up>` and
+  `M-RET` choose one, as in any in-buffer completion. `C-M-i` completes one without the list.
+  It is a `completion-at-point` function, so a package that opens its own list, such as
+  company or corfu with `corfu-auto`, shows them instead.
 - **Drafts** are in `marj-drafts-directory`, held with emacs's own file locks, so a
   second emacs never takes a draft the first has open, and a draft an emacs held when it
   crashed is free again.
