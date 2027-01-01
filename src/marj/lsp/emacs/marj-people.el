@@ -117,11 +117,23 @@ typed alone, and would drop a handle found by a name."
   (or (bound-and-true-p company-mode)
       (and (bound-and-true-p corfu-mode) (bound-and-true-p corfu-auto))))
 
+(defun marj-people--completing-here-p ()
+  "Whether the completion going on, if any, is in this buffer."
+  (let ((start (car completion-in-region--data)))
+    (and completion-in-region-mode (markerp start) (eq (marker-buffer start) (current-buffer)))))
+
 (defun marj-people--hide ()
+  "Close the list we opened for this buffer, also as the buffer is killed.
+By then it has left its window, and emacs 31's `minibuffer-hide-completions'
+closes only a list that belongs to the selected window's buffer.  A list
+since opened for another buffer stays."
   (when marj-people--listed
     (setq marj-people--listed nil)
-    (completion-in-region-mode -1)
-    (minibuffer-hide-completions)))
+    (when (marj-people--completing-here-p) (completion-in-region-mode -1))
+    (when-let* ((window (get-buffer-window "*Completions*" 0))
+                ((eq (buffer-local-value 'completion-reference-buffer (window-buffer window))
+                     (current-buffer))))
+      (with-selected-window window (bury-buffer)))))
 
 (defun marj-people--show (around)
   "List the people offered, if point still has AROUND around it."
