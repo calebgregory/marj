@@ -29,7 +29,7 @@ from peop.sources import given
 from pygls import uris
 from pygls.exceptions import JsonRpcException
 
-from .. import config, identity
+from .. import config, identity, mentions
 from ..comments import edits, links, messages, model, notifications, operations, parse
 from . import bridge, documents, editing, following, positions, publish, sync
 from .documents import CommentsServer, Refused
@@ -49,6 +49,7 @@ DELETE: ty.Final = "marj.delete"  # the editor's alone: the CLI and its socket c
 REANCHOR: ty.Final = "marj.reanchor"  # the editor's alone, like delete
 REFRESH: ty.Final = "marj.refresh"
 SEEN: ty.Final = "marj.seen"
+IDENTITIES: ty.Final = "marj.identities"
 SCAN: ty.Final = "marj.scan"
 UNREAD_FILE: ty.Final = "marj.unread_file"
 # Where an open document's server asks kint whether anyone changed it (`_follow_kint`): a
@@ -136,7 +137,9 @@ def build() -> CommentsServer:
         uri, body = _argument(arguments, "uri", str), _argument(arguments, "body", str)
         lsp_range = _argument(arguments, "range", dict)
         document = documents.open_by_uri(ls, uri)
-        who = identity.signing(config.load(), _path_of(document))
+        settings, path = config.load(), _path_of(document)
+        who = identity.signing(settings, path)
+        mentioned = mentions.mentions_in(body, settings, path, by_lemon=False)
 
         def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
             codec = documents.codec(ls, text)
@@ -150,12 +153,15 @@ def build() -> CommentsServer:
                 signer=model.signer(who),
                 body=body,
                 comment_id=comment_id,
+                mentions=mentioned.by_handle,
             )
             return editing.Change(
                 added.edits, added.comment_id, editing.has_comment(kind, added.comment_id)
             )
 
-        return {"id": await editing.apply(ls, document, change, retry=False)}
+        comment_id = await editing.apply(ls, document, change, retry=False)
+        _warn_unmatched(ls, mentioned)
+        return {"id": comment_id}
 
     @server.command(REPLY)
     @_refusals_as_errors
@@ -171,7 +177,9 @@ def build() -> CommentsServer:
         if quote is not None and (span is None or not isinstance(quote, str)):
             raise Refused("`quote` is a string, and comes with `span`")
         document = documents.open_by_uri(ls, uri)
-        who = identity.signing(config.load(), _path_of(document))
+        settings, path = config.load(), _path_of(document)
+        who = identity.signing(settings, path)
+        mentioned = mentions.mentions_in(body, settings, path, by_lemon=False)
 
         def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
             parent = parse.parse(text, kind).comment(re_)
@@ -196,12 +204,15 @@ def build() -> CommentsServer:
                 body=body,
                 span=span,
                 comment_id=comment_id,
+                mentions=mentioned.by_handle,
             )
             return editing.Change(
                 added.edits, added.comment_id, editing.has_comment(kind, added.comment_id)
             )
 
-        return {"id": await editing.apply(ls, document, change)}
+        comment_id = await editing.apply(ls, document, change)
+        _warn_unmatched(ls, mentioned)
+        return {"id": comment_id}
 
     @server.command(RESOLVE)
     @_refusals_as_errors
@@ -307,6 +318,20 @@ def build() -> CommentsServer:
             _send_again_if_unread_changed(ls, document)
             _report_to_kint(ls, document, text, doc)
         return {}
+
+    @server.command(IDENTITIES)
+    @_refusals_as_errors
+    async def identities(_: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
+        """Arguments: `{source, identities}`, everyone a provider the client knows has,
+        `[{id, name, handle?, email?}, ...]`, given when it starts and when that changes. marj
+        remembers them for the whole machine, in place of the list before. `{kept, skipped}`: an entry that isn't an
+        identity is skipped."""
+        source = _argument(arguments, "source", str)
+        everyone = _argument(arguments, "identities", list)
+        try:
+            return identity.remember_everyone(source, everyone)._asdict()
+        except (ValueError, OSError) as error:
+            raise Refused(f"couldn't keep the identities: {error}") from None
 
     @server.command(UNREAD_FILE)
     async def unread_file(ls: CommentsServer, *arguments: ty.Any) -> dict[str, ty.Any]:
@@ -626,6 +651,16 @@ def _definition(ls: CommentsServer, params: types.DefinitionParams) -> list[type
         )
     point = types.Position(line=at.line, character=at.character)
     return [types.Location(uri=uri, range=types.Range(start=point, end=point))]
+
+
+def _warn_unmatched(ls: CommentsServer, mentioned: mentions.Mentions) -> None:
+    """Once the comment is written, so its writer knows whom it didn't reach."""
+    if mentioned.unmatched:
+        ls.window_show_message(
+            types.ShowMessageParams(
+                type=types.MessageType.Warning, message="\n".join(mentioned.unmatched)
+            )
+        )
 
 
 def _show(ls: CommentsServer, message: str) -> None:

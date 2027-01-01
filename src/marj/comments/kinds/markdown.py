@@ -4,14 +4,18 @@ threads section is one HTML comment at the end. A CommonMark parser with tables
 and where each line's own text starts and ends after its block syntax (`_Structure`)."""
 
 import functools
+import html
+import html.parser
 import re
 import typing as ty
+from collections import abc, defaultdict
 
 from .. import lines, model, records
 from . import html_comments
 
 if ty.TYPE_CHECKING:
     from markdown_it import MarkdownIt
+    from markdown_it.token import Token
 
 # A `<wbr>` is part of the marker after it only when that marker is an opening one that
 # says so (` wbr`), so a `<wbr>` someone wrote stays theirs: see `_WBR`.
@@ -225,6 +229,82 @@ def _parser(*, blocks_only: bool = False) -> "MarkdownIt":
     if blocks_only:
         parser.core.ruler.disable(["inline", "text_join"])
     return parser
+
+
+# Stands in `prose` for what isn't prose: code, an image, the edge of a link or an HTML element.
+_NOT_PROSE: ty.Final = "\ufffc"
+_CODE_ELEMENTS: ty.Final = frozenset({"code", "pre", "samp", "kbd"})
+_UNSEEN_ELEMENTS: ty.Final = frozenset({"script", "style", "template"})
+
+
+def prose(text: str) -> str:
+    """The words a reader of *text* sees: no code, link target, link definition, or HTML tag
+    or script. We take them from the page the parser renders, so Markdown's code and HTML's
+    are left out alike. Emphasis keeps its `*` or `_`, and an `@` written as `\\@` or `&#64;`
+    keeps a backslash, so it can still be told apart."""
+    reader = _ProseReader()
+    reader.feed(_prose_parser().render(_LONE_CR.sub(" ", text)))
+    reader.close()
+    return reader.prose()
+
+
+def _prose_parser() -> "MarkdownIt":
+    def as_written(_: object, tokens: "abc.Sequence[Token]", index: int, *_rest: object) -> str:
+        return tokens[index].markup
+
+    def special(_: object, tokens: "abc.Sequence[Token]", index: int, *_rest: object) -> str:
+        content = tokens[index].content
+        return "\\@" if content == "@" else html.escape(content)
+
+    parser = _parser(blocks_only=False).disable("text_join")
+    for emphasis in ("em_open", "em_close", "strong_open", "strong_close"):
+        parser.add_render_rule(emphasis, as_written)
+    parser.add_render_rule("text_special", special)
+    return parser
+
+
+class _ProseReader(html.parser.HTMLParser):
+    """The words of a page, without the elements that hold code or that no reader sees. One
+    that is never closed hides nothing, since the words after it are still there to read,
+    but a script or a style has no such words."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._words: list[str] = []
+        self._opened: dict[str, list[int]] = defaultdict(list)  # where each open element starts
+
+    def handle_starttag(self, tag: str, attrs: object) -> None:
+        if tag in _CODE_ELEMENTS or tag in _UNSEEN_ELEMENTS:
+            self._opened[tag].append(len(self._words))
+        self._words.append(_NOT_PROSE)
+
+    def handle_startendtag(self, tag: str, attrs: object) -> None:
+        self._words.append(_NOT_PROSE)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._opened[tag]:
+            del self._words[self._opened[tag].pop() :]
+        self._words.append(_NOT_PROSE)
+
+    def handle_data(self, data: str) -> None:
+        self._words.append(data)
+
+    def handle_charref(self, name: str) -> None:
+        self._add_coded(f"&#{name};")
+
+    def handle_entityref(self, name: str) -> None:
+        self._add_coded(f"&{name};")
+
+    def _add_coded(self, reference: str) -> None:
+        character = html.unescape(reference)
+        self._words.append("\\@" if character == "@" else character)
+
+    def handle_comment(self, data: str) -> None:
+        self._words.append(_NOT_PROSE)
+
+    def prose(self) -> str:
+        unseen_from = [self._opened[tag][0] for tag in _UNSEEN_ELEMENTS if self._opened[tag]]
+        return "".join(self._words[: min(unseen_from, default=None)])
 
 
 def _structure(text: str) -> _Structure:

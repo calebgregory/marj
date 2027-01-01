@@ -9,7 +9,7 @@ dependencies = [
     "kint>=0.2.0",
     "lsprotocol>=2025.0.0",
     "markdown-it-py>=3",
-    "peop>=0.2.0",
+    "peop>=0.3.0",
     "pygls>=2.1",
 ]
 

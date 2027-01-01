@@ -109,3 +109,138 @@ def test_every_source_given_is_listed_and_no_other_file(tmp_path) -> None:
 
 def test_with_no_directory_no_source_is_listed(tmp_path) -> None:
     assert given.list_given(tmp_path / "missing") == []
+
+
+_EVERYONE = [
+    {"id": "u123", "name": "Caleb Gregory", "handle": "caleb.gregory", "email": "c@example.com"},
+    {"id": "u9", "name": "Sam Lee"},
+]
+
+
+def test_a_list_given_replaces_the_one_before_whole(tmp_path) -> None:
+    relay = given.Given(tmp_path, "relay")
+    given.remember_everyone(tmp_path, "relay", _EVERYONE)
+    first = given.list_identities(relay)
+
+    result = given.remember_everyone(
+        tmp_path, "relay", [{"id": "u7", "name": "Pat", "handle": "pat"}]
+    )
+
+    assert first == [
+        peop.Identity(
+            "Caleb Gregory", peop.IdentityKey("relay", "u123"), "c@example.com", "caleb.gregory"
+        ),
+        peop.Identity("Sam Lee", peop.IdentityKey("relay", "u9")),
+    ]
+    assert result == given.Kept(1, 0)
+    assert given.list_identities(relay) == [
+        peop.Identity("Pat", peop.IdentityKey("relay", "u7"), handle="pat")
+    ]
+    assert [path.name for path in tmp_path.iterdir()] == ["relay.everyone.json"]
+
+
+def test_only_the_user_can_read_what_was_given(tmp_path) -> None:
+    given.remember(tmp_path, _CALEB)
+    given.remember_everyone(tmp_path, "relay", _EVERYONE)
+
+    modes = {path.name: path.stat().st_mode & 0o777 for path in tmp_path.iterdir()}
+
+    assert modes == {"relay.json": 0o600, "relay.everyone.json": 0o600}
+
+
+def test_a_list_and_who_the_user_is_are_kept_apart(tmp_path) -> None:
+    relay = given.Given(tmp_path, "relay")
+
+    given.remember_everyone(tmp_path, "relay", _EVERYONE)
+
+    assert given.who_am_i(relay) is None
+    assert given.list_given(tmp_path) == [relay]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": "No id"},
+        {"id": "u8"},
+        {"id": "u8", "name": "Pat \ud800"},
+        {"id": "u8\udfff", "name": "Pat"},
+        "u8",
+    ],
+)
+def test_an_entry_that_isn_t_an_identity_is_left_out_and_counted(tmp_path, bad) -> None:
+    result = given.remember_everyone(tmp_path, "relay", [bad, *_EVERYONE])
+
+    assert result == given.Kept(2, 1)
+    assert len(given.list_identities(given.Given(tmp_path, "relay"))) == 2
+
+
+@pytest.mark.parametrize(
+    ("source", "raw"),
+    [
+        ("relay", {"id": "u9", "name": "Sam"}),
+        ("relay", None),
+        ("relay", []),
+        ("relay", [{"uid": "u9"}, {"uid": "u7"}]),
+        ("relay", [{"id": "u9", "name": "Sam"}, {"id": "u7", "name": "Pat", "handle": "+"}]),
+        ("relay", [{"id": "u9", "name": "Pat"}, {"id": "u9", "name": "Sam"}]),
+        ("../relay", _EVERYONE),
+        ("lemonaid", _EVERYONE),
+    ],
+    ids=[
+        "not a list",
+        "nothing",
+        "nobody",
+        "no identity in it",
+        "no usable handle",
+        "one id for two",
+        "a path",
+        "lemons",
+    ],
+)
+def test_what_isn_t_a_list_of_a_source_s_people_is_refused_and_the_last_one_kept(
+    tmp_path, source, raw
+) -> None:
+    given.remember_everyone(tmp_path, "relay", _EVERYONE)
+
+    with pytest.raises(ValueError):
+        given.remember_everyone(tmp_path, source, raw)
+
+    assert len(given.list_identities(given.Given(tmp_path, "relay"))) == 2
+
+
+@pytest.mark.parametrize("handle", ["pat lee", "@pat", "pat.", "", "pat/lee", "+", "_", 7])
+def test_someone_whose_handle_isn_t_one_is_kept_without_it(tmp_path, handle) -> None:
+    result = given.remember_everyone(
+        tmp_path, "relay", [{"id": "u8", "name": "Pat", "handle": handle}, *_EVERYONE]
+    )
+
+    assert result == given.Kept(3, 0)
+    assert given.list_identities(given.Given(tmp_path, "relay"))[0] == peop.Identity(
+        "Pat", peop.IdentityKey("relay", "u8")
+    )
+
+
+@pytest.mark.parametrize("text", ["not json", "{}", "7", '[{"id": "u9"}]'])
+def test_a_list_that_can_t_be_read_knows_nobody(tmp_path, text) -> None:
+    (tmp_path / "relay.everyone.json").write_text(text)
+
+    assert given.list_identities(given.Given(tmp_path, "relay")) == []
+
+
+def test_one_row_given_twice_counts_once(tmp_path) -> None:
+    result = given.remember_everyone(tmp_path, "relay", [*_EVERYONE, *_EVERYONE])
+
+    assert result == given.Kept(2, 0)
+
+
+def test_two_people_who_share_the_only_handle_still_replace_the_list(tmp_path) -> None:
+    given.remember_everyone(tmp_path, "relay", _EVERYONE)
+
+    given.remember_everyone(
+        tmp_path,
+        "relay",
+        [{"id": "u7", "name": "Pat", "handle": "p"}, {"id": "u8", "name": "Pam", "handle": "p"}],
+    )
+
+    relay = peop.Source(given, given.Given(tmp_path, "relay"))
+    assert [each.name for each in peop.find("p", [relay])] == ["Pat", "Pam"]

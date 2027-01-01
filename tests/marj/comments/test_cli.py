@@ -10,8 +10,9 @@ import typing as ty
 
 import pytest
 
-from marj import config, identity
+from marj import config, identity, location
 from marj.comments import cli, edits, model, parse
+from marj.lsp import registry
 
 
 def _run(*argv: str, stdin: str = "") -> int:
@@ -894,3 +895,61 @@ def test_a_comment_written_while_kint_s_store_is_broken_still_succeeds(code, cap
 
     assert status == 0 and "why?" in code.read_text()
     assert "kint wasn't told" in capsys.readouterr().err
+
+
+@pytest.fixture
+def _relay_listed(monkeypatch, tmp_path) -> None:
+    settings = tmp_path / "relay.toml"
+    settings.write_text('[identity]\nprefer = ["relay", "config", "system"]\n')
+    monkeypatch.setenv("MARJ_CONFIG", str(settings))
+    sam = {"id": "u9", "name": "Sam Lee", "handle": "sam", "email": "sam@example.com"}
+    identity.remember_everyone("relay", [sam])
+
+
+@pytest.mark.usefixtures("_relay_listed")
+def test_a_lemon_s_add_and_reply_mention_whom_their_handles_name(code, capsys) -> None:
+    _run("add", str(code), "--lines", "4", "--as", "HillyHad (Author)", "@sam why?")
+    root = capsys.readouterr().out.strip()
+
+    status = _run("reply", str(code), "--re", root, "--as", "HillyHad (Author)", "@Sam and @pat?")
+
+    said = capsys.readouterr()
+    text = code.read_bytes().decode()
+    doc = parse.parse(text, "python")
+    sam = model.IdentityKey("relay", "u9")
+    assert [c.mentions for c in doc.comments] == [{"sam": sam}, {"Sam": sam}]
+    assert [(i.key, i.name, i.email) for i in doc.identities] == [(sam, "Sam Lee", None)]
+    assert status == 0 and said.out.strip() == doc.comments[1].id
+    assert said.err == "@pat mentions nobody: marj knows no one by that handle\n"
+
+
+@pytest.mark.usefixtures("_relay_listed")
+def test_a_refused_comment_says_nothing_of_its_mentions(code, capsys) -> None:
+    status = _run("reply", str(code), "--re", "Gone", "--as", "HillyHad (Author)", "@pat?")
+
+    assert status == 2
+    assert "@pat" not in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("_relay_listed")
+@pytest.mark.parametrize("answers_mentions", [True, False], ids=["this marj", "an older marj"])
+def test_a_lemon_is_told_when_an_older_editor_server_wrote_no_mentions(
+    code, monkeypatch, capsys, answers_mentions
+) -> None:
+    server = registry.Record(1, "", (), location.Location(front_end="plain"), 0.0)
+    monkeypatch.setattr(cli, "_open_buffers", lambda _: [cli._Buffer(server, "", "unsaved")])
+    requests = []
+
+    def request(_: registry.Record, asked: dict[str, ty.Any]) -> dict[str, ty.Any]:
+        requests.append(asked)
+        answer = {"open": True, "state": "unsaved", "result": "k7q"}
+        return answer | {"mentions": True} if answers_mentions else answer
+
+    monkeypatch.setattr(registry, "request", request)
+
+    status = _run("add", str(code), "--lines", "4", "--as", "HillyHad (Author)", "@sam why?")
+
+    said = capsys.readouterr()
+    assert (status, said.out) == (0, "k7q\n")
+    assert requests[0]["mentions"] == {"sam": {"key": "relay:u9", "name": "Sam Lee"}}
+    assert ("@sam isn't mentioned" in said.err) is not answers_mentions

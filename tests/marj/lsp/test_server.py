@@ -14,6 +14,7 @@ import pytest
 from kint import delivery
 from lsprotocol import types
 from pygls import uris
+from pygls.exceptions import JsonRpcException
 from pygls.lsp.client import LanguageClient
 from pygls.workspace import TextDocument
 
@@ -1674,6 +1675,86 @@ def test_a_resolution_in_the_editor_is_signed_with_the_identity_and_isn_t_a_lemo
         )
 
     _drive(env, tmp_path, scenario, given)
+
+
+_EVERYONE = {
+    "source": "relay",
+    "identities": [
+        {"id": "u123", "name": "Caleb Gregory", "handle": "caleb.gregory"},
+        {"id": "u9", "name": "Sam Lee", "handle": "sam", "email": "sam@example.com"},
+        {"name": "No id"},
+    ],
+}
+
+
+def test_a_comment_in_the_editor_mentions_people_from_the_list_a_client_gave(env, tmp_path) -> None:
+    Path(env["MARJ_CONFIG"]).write_text('author = "caleb"\n[identity]\nprefer = ["relay"]\n')
+    note = tmp_path / "plan.md"
+    note.write_text("Scale the flour.\n")
+
+    async def scenario(editor: _Editor) -> None:
+        kept = await editor.command("marj.identities", _EVERYONE)
+        uri = editor.open(note)
+        await _until(lambda: bool(editor.threads))
+        at = {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 9}}
+        root = await editor.command("marj.comment", {"uri": uri, "range": at, "body": "@sam?"})
+        warned_after_the_comment = list(editor.messages)
+        reply = await editor.command(
+            "marj.reply", {"uri": uri, "re": root["id"], "body": "or @caleb.gregory, or @pat"}
+        )
+        await _until(lambda: bool(editor.messages))
+
+        doc = parse.parse(editor.texts[uri], "markdown")
+        sam, caleb = (model.IdentityKey("relay", id_) for id_ in ("u9", "u123"))
+        assert _plain(kept) == {"kept": 2, "skipped": 1}
+        assert doc.comment(root["id"]).mentions == {"sam": sam}  # type: ignore[union-attr]
+        assert doc.comment(reply["id"]).mentions == {  # type: ignore[union-attr]
+            "caleb.gregory": caleb
+        }
+        assert {(i.key, i.name, i.email) for i in doc.identities} == {
+            (sam, "Sam Lee", None),
+            (caleb, "Caleb Gregory", None),
+        }
+        assert warned_after_the_comment == []
+        assert editor.messages == ["@pat mentions nobody: marj knows no one by that handle"]
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_list_that_isn_t_one_is_refused_and_the_last_one_kept(env, tmp_path) -> None:
+    async def scenario(editor: _Editor) -> None:
+        await editor.command("marj.identities", _EVERYONE)
+        for bad in ({"source": "relay"}, {"source": "../x", "identities": []},
+                    {"source": "relay", "identities": [{"uid": "u9"}]}):  # fmt: skip
+            with pytest.raises(JsonRpcException):
+                await editor.command("marj.identities", bad)
+
+        kept = Path(env["MARJ_STATE_DIR"]) / "identities" / "relay.everyone.json"
+        assert "Sam Lee" in kept.read_text()
+        assert kept.stat().st_mode & 0o777 == 0o600
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_a_lemon_s_mention_reaches_a_buffer_with_unsaved_changes(env, tmp_path) -> None:
+    Path(env["MARJ_CONFIG"]).write_text('author = "caleb"\n[identity]\nprefer = ["relay"]\n')
+    code = tmp_path / "code.py"
+    code.write_text(_CODE)
+
+    async def scenario(editor: _Editor) -> None:
+        await editor.command("marj.identities", _EVERYONE)
+        uri = editor.open(code, "# typed, not saved\n" + _CODE)
+
+        added = await editor.lemonaid(
+            "comments", "add", str(code), "--lines", "2", "--as", "BraveFig (Author)", "@sam why?"
+        )
+
+        doc = parse.parse(editor.texts[uri], "python")
+        assert (added[0], added[2]) == (0, "")
+        assert doc.comments[0].mentions == {"sam": model.IdentityKey("relay", "u9")}
+        assert [(i.name, i.email) for i in doc.identities] == [("Sam Lee", None)]
+
+    _drive(env, tmp_path, scenario)
 
 
 def test_without_relay_in_the_order_a_given_identity_is_kept_but_doesnt_sign(env, tmp_path) -> None:

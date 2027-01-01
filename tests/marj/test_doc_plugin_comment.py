@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from marj import doc_plugin, file
+from marj import doc_plugin, file, identity
 from marj.comments import edits, parse
 from marj.lsp import registry
 
@@ -431,3 +431,19 @@ def test_write_comment_refuses_a_folder_moved_out_while_it_asks_editors(
 
     assert answer[0].startswith(b"error marj writes a comment only to a file")
     assert (tmp_path / "elsewhere" / "plan.md").read_text() == text
+
+
+def test_a_comment_written_in_a_browser_mentions_whom_its_handles_name(
+    tmp_path, monkeypatch
+) -> None:
+    settings = tmp_path / "relay.toml"
+    settings.write_text('[identity]\nprefer = ["relay"]\n')
+    monkeypatch.setenv("MARJ_CONFIG", str(settings))
+    identity.remember_everyone("relay", [{"id": "u9", "name": "Sam Lee", "handle": "sam"}])
+
+    said = _answered(
+        "/notes/plan.md", "# Plan\n\nShip it.\n", "author Ada", "start 8", "end 12", "body @sam?"
+    )
+
+    [comment] = parse.parse(said, "markdown").comments
+    assert {handle: key.text() for handle, key in comment.mentions.items()} == {"sam": "relay:u9"}

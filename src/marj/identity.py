@@ -52,11 +52,29 @@ def remember(identity: peop.Identity) -> None:
     given.remember(_directory(), identity)
 
 
+def remember_everyone(source: object, raw: object) -> given.Kept:
+    """Keep *raw*, everyone a client says *source* knows, for every editor on this machine;
+    ValueError when it isn't a list of identities."""
+    return given.remember_everyone(_directory(), source, raw)
+
+
+def sources_for(
+    settings: config.Config, path: pathlib.Path | None = None
+) -> list[peop.Source[ty.Any]]:
+    """The sources that count for the file at *path*, in its order: they say who signs a
+    comment in it, and whom one may mention."""
+    return [_source(name, settings) for name in config.identity_prefer_for(settings, path)]
+
+
+def every_source_given() -> list[peop.Source[ty.Any]]:
+    """Every source a client gave marj something for, listed in the config or not."""
+    return [peop.Source(given, each) for each in given.list_given(_directory())]
+
+
 def signing(settings: config.Config, path: pathlib.Path | None = None) -> peop.Identity:
     """Who signs a comment written in an editor in *path*: the first in the order for that
     file that marj knows, else the login name."""
-    order = config.identity_prefer_for(settings, path)
-    return peop.who_am_i(_source(name, settings) for name in order) or system.who_am_i()
+    return peop.who_am_i(sources_for(settings, path)) or system.who_am_i()
 
 
 def calling_lemon() -> peop.IdentityKey | None:
@@ -90,7 +108,7 @@ def mine(settings: config.Config) -> Mine:
     sources = [
         _source("config", settings),
         _source("system", settings),
-        *(peop.Source(given, each) for each in given.list_given(_directory())),
+        *every_source_given(),
     ]
     answers = [source.who_am_i() for source in sources]
     known = [each for each in answers if each is not None]

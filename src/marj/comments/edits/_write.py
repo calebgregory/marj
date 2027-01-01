@@ -113,6 +113,44 @@ def signed(doc: model.Document, signer: model.Signer | None, at: str) -> Signed:
     return Signed({"who": signer.key.text()}, [record])
 
 
+class Mentioned(ty.NamedTuple):
+    """What mentioning people adds: the comment's `mentions`, and the identity records to
+    append before it."""
+
+    mentions: dict[str, dict[str, str]]
+    identity_records: list[dict[str, ty.Any]]
+
+
+def mentioned(
+    doc: model.Document,
+    by_handle: abc.Mapping[str, peop.Identity],
+    signer: model.Signer | None,
+    at: str,
+) -> Mentioned:
+    """The comment names each person by key; the file gets an identity record for one it has
+    none for, so a reader can show their name. The record leaves out their email: only their
+    own signature puts that in a file (`signed`)."""
+    key_by_handle = {
+        handle: identity.key for handle, identity in by_handle.items() if identity.key is not None
+    }
+    if not key_by_handle:
+        return Mentioned({}, [])
+    name_by_key = {
+        identity.key: identity.name
+        for identity in by_handle.values()
+        if identity.key is not None
+        and doc.identity(identity.key) is None
+        and (signer is None or signer.key != identity.key)
+    }
+    return Mentioned(
+        {"mentions": {handle: key.text() for handle, key in key_by_handle.items()}},
+        [
+            {"kind": "identity", "key": key.text(), "name": name, "at": at}
+            for key, name in name_by_key.items()
+        ],
+    )
+
+
 def writable(text: str, kind: model.FileKind) -> model.Document:
     if re.search(r"\r(?!\n)", text):
         raise ValueError("this file ends lines with a bare CR, which we don't write to")

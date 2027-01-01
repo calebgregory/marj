@@ -8,6 +8,7 @@ import time
 import typing as ty
 from collections import abc
 
+import peop
 from lsprotocol import types
 from pygls.workspace import TextDocument
 
@@ -109,11 +110,20 @@ async def apply(
 
 
 def operation_change(
-    operation: operations.Operation, at: str, who: model.IdentityKey | None = None
+    operation: operations.Operation,
+    at: str,
+    who: model.IdentityKey | None = None,
+    mentions: abc.Mapping[str, peop.Identity] | None = None,
 ) -> _Planner:
     def change(text: str, kind: model.FileKind, comment_id: str | None) -> Change:
         planned, result = operations.edits_for(
-            operation, text, kind, at=at, comment_id=comment_id, who=who
+            operation,
+            text,
+            kind,
+            at=at,
+            comment_id=comment_id,
+            who=who,
+            mentions=mentions,
         )
         return Change(
             planned,
