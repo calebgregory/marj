@@ -192,13 +192,15 @@ async def _answer(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, t
                     operation,
                     edits.now(),
                     peop.identity_key(who) if isinstance(who, str) else None,
+                    operations.mentions_from_json(message.get("mentions")),
                 ),
                 retry=not isinstance(operation, operations.Add),
                 observed=observed if isinstance(observed, str) else None,
             )
             if isinstance(operation, operations.Resolve):
                 editing.read_resolved(ls, document, snapshot, operation.id)
-            return {"open": True, "state": state, "result": result}
+            # `mentions` tells the sender we wrote the ones it sent: an older server doesn't
+            return {"open": True, "state": state, "result": result, "mentions": True}
         case "comment":
             return await _comment(ls, message)
         case "show":

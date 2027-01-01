@@ -29,7 +29,7 @@ import sys
 import typing as ty
 from collections import abc
 
-from .. import config, file, host, identity, location, signature
+from .. import config, file, host, identity, location, mentions, signature
 from ..lsp import registry
 from . import edits, listing, messages, model, notifications, operations, parse
 
@@ -177,10 +177,12 @@ _SURROGATE: ty.Final = re.compile("[\ud800-\udfff]")
 
 def _add(a: argparse.Namespace) -> int:
     body = _body(a.body)
+    mentioned = mentions.mentions_in(body, config.load(), a.target, by_lemon=True)
     comment_id = _carry_out(
         a.target,
         operations.Add(a.lines, a.author, body, a.quote or ""),
         who=a.who,
+        mentioned=mentioned,
         retry=False,
         replaced=_report_to_kint(a.target),
     )
@@ -190,10 +192,12 @@ def _add(a: argparse.Namespace) -> int:
 
 def _reply(a: argparse.Namespace) -> int:
     body = _body(a.body)
+    mentioned = mentions.mentions_in(body, config.load(), a.target, by_lemon=True)
     comment_id = _carry_out(
         a.target,
         operations.Reply(a.re, a.author, body, a.after or ""),
         who=a.who,
+        mentioned=mentioned,
         replaced=_report_to_kint(a.target),
     )
     print(comment_id)
@@ -262,6 +266,7 @@ def _carry_out(
     operation: operations.Operation,
     *,
     who: model.IdentityKey | None = None,
+    mentioned: mentions.Mentions = mentions.NOBODY,
     retry: bool = True,
     replaced: _Replaced | None = None,
 ) -> str | None:
@@ -292,6 +297,8 @@ def _carry_out(
             # beside the operation, not in it: a server an older marj started refuses an
             # operation with a field it doesn't know, and ignores this
             request["who"] = who.text()
+        if mentioned.by_handle:
+            request["mentions"] = operations.mentions_to_json(mentioned.by_handle)
         line_based = isinstance(operation, operations.Add)
         if line_based:
             request["observed"] = registry.text_digest(buffer.text)
@@ -299,15 +306,38 @@ def _carry_out(
         if "error" in answer:
             raise _Refused(answer["error"])
         if answer.get("open") and answer.get("state") == "unsaved":
+            wrote_mentions = answer.get("mentions") is True or not mentioned.by_handle
+            _tell_unmatched(mentioned if wrote_mentions else _by_an_older_server(mentioned))
             return answer.get("result")
         if line_based:
             raise _Refused(_MOVED)
 
     def change(text: str) -> tuple[str, str | None]:
-        planned, result = operations.edits_for(operation, text, kind, who=who)
+        planned, result = operations.edits_for(
+            operation, text, kind, who=who, mentions=mentioned.by_handle
+        )
         return edits.apply(text, planned), result
 
-    return _rewrite(target, change, retry=retry, replaced=replaced)
+    result = _rewrite(target, change, retry=retry, replaced=replaced)
+    _tell_unmatched(mentioned)
+    return result
+
+
+def _tell_unmatched(mentioned: mentions.Mentions) -> None:
+    """Once the comment is written, so the lemon knows whom it didn't reach."""
+    for each in mentioned.unmatched:
+        print(each, file=sys.stderr)
+
+
+def _by_an_older_server(mentioned: mentions.Mentions) -> mentions.Mentions:
+    """An older marj's server wrote the comment into its editor's buffer without its
+    mentions."""
+    unwritten = [
+        f"@{handle} isn't mentioned: the editor that has this file open runs an older marj;"
+        " restart it"
+        for handle in mentioned.by_handle
+    ]
+    return mentions.Mentions({}, [*mentioned.unmatched, *unwritten])
 
 
 _DIVERGED: ty.Final = (

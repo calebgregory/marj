@@ -5,6 +5,9 @@ come from the editor's own commands.
 """
 
 import typing as ty
+from collections import abc
+
+import peop
 
 from . import edits, kinds, listing, model, parse
 
@@ -47,9 +50,11 @@ def edits_for(
     at: str | None = None,
     comment_id: str | None = None,
     who: model.IdentityKey | None = None,
+    mentions: abc.Mapping[str, peop.Identity] | None = None,
 ) -> tuple[list[model.Edit], str | None]:
     """The edits against `text` that carry out `operation`, and the new comment's id when it
-    writes one. `who` is the identity of the lemon that signs it, when it has one. `at` and
+    writes one. `who` is the identity of the lemon that signs it, when it has one, and
+    `mentions` whom each handle in its body names. `at` and
     `comment_id` fix the record's time and id, so the same operation tried again writes the
     same record. Raises ValueError for what the model refuses."""
     match operation:
@@ -68,6 +73,7 @@ def edits_for(
                 comment_id=comment_id,
                 by_lemon=True,
                 signer=_signer(who, author),
+                mentions=mentions,
             )
             return added.edits, added.comment_id
         case Reply(re_, author, body, after):
@@ -82,6 +88,7 @@ def edits_for(
                 comment_id=comment_id,
                 by_lemon=True,
                 signer=_signer(who, author),
+                mentions=mentions,
             )
             return added.edits, added.comment_id
         case Resolve(resolved_id, author):
@@ -240,3 +247,26 @@ def from_json(data: dict[str, ty.Any]) -> Operation:
     except TypeError:
         pass
     raise ValueError(f"not an operation: {data!r}")
+
+
+def mentions_to_json(mentions: abc.Mapping[str, peop.Identity]) -> dict[str, dict[str, str]]:
+    """Whom each handle names, to send beside an operation: the key, and the name for a file
+    with no identity record for them."""
+    return {
+        handle: {"key": identity.key.text(), "name": identity.name}
+        for handle, identity in mentions.items()
+        if identity.key is not None
+    }
+
+
+def mentions_from_json(data: object) -> dict[str, peop.Identity]:
+    """What `mentions_to_json` wrote; anything else in *data* is left out."""
+    found: dict[str, peop.Identity] = {}
+    for handle, given in data.items() if isinstance(data, dict) else ():
+        key_text, name = (
+            (given.get("key"), given.get("name")) if isinstance(given, dict) else ("", "")
+        )
+        key = peop.identity_key(key_text) if isinstance(key_text, str) else None
+        if key is not None and isinstance(name, str) and name:
+            found[handle] = peop.Identity(name, key)
+    return found

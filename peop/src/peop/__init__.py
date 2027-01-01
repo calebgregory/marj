@@ -2,7 +2,7 @@
 
 from .identity import Identity
 from .key import LEMONS, IdentityKey, identity_key
-from .source import Source, SourceFunctions, who_am_i
+from .source import Source, SourceFunctions, by_handle, find, list_identities, who_am_i
 
 __all__ = [
     "LEMONS",
@@ -10,6 +10,9 @@ __all__ = [
     "IdentityKey",
     "Source",
     "SourceFunctions",
+    "by_handle",
+    "find",
     "identity_key",
+    "list_identities",
     "who_am_i",
 ]

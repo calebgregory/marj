@@ -16,6 +16,10 @@ name = "lemonaid"
 show = "lemonaid inbox add {channel} {summary} -n {title} --under '' --hide-when-read --metadata {metadata}"
 clear = "lemonaid inbox read --channel {channel}"
 
+[mentions]
+by_lemons = true  # whether an @handle in a comment a lemon writes on this machine mentions
+                  # the person it names, as one in a comment of yours does
+
 [identity]
 prefer = ["config", "system"]  # the order marj picks who signs your comments from (see
                                # `marj.identity`), wherever no root below holds the file
@@ -53,6 +57,7 @@ class Config:
     notifications: bool = True  # `[notifications] enabled`
     # `[[notifications.deliveries]]`; None for the default, an unread file in marj's state
     deliveries: tuple[delivery.Delivery, ...] | None = None
+    mentions_by_lemons: bool = True  # `[mentions] by_lemons`
     identity_prefer: tuple[str, ...] = ("config", "system")
     identity_roots: tuple[IdentityRoot, ...] = ()
 
@@ -115,6 +120,7 @@ def load() -> Config:
         autosave_on_comment=autosave_on_comment,
         notifications=notifications,
         deliveries=deliveries,
+        mentions_by_lemons=_mentions_by_lemons(data.get("mentions", {})),
         identity_prefer=identity_prefer,
         identity_roots=identity_roots,
     )
@@ -163,6 +169,14 @@ def _notifications(table: object) -> tuple[bool, tuple[delivery.Delivery, ...] |
             continue
         found.append(each)
     return enabled, tuple(found)
+
+
+def _mentions_by_lemons(table: object) -> bool:
+    by_lemons = table.get("by_lemons", True) if isinstance(table, dict) else None
+    if not isinstance(by_lemons, bool):
+        print(f"Warning: [mentions] by_lemons in {_path()} must be true or false", file=sys.stderr)
+        return True
+    return by_lemons
 
 
 def _delivery(entry: object) -> delivery.Delivery:

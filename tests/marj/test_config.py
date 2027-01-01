@@ -301,3 +301,25 @@ def test_marj_s_state_is_where_marj_state_dir_says_else_in_the_home_folder(
 
     assert named == tmp_path / "elsewhere"
     assert default == tmp_path / ".local" / "state" / "marj"
+
+
+@pytest.mark.parametrize(
+    ("toml", "by_lemons", "warned"),
+    [
+        ("", True, False),
+        ("[mentions]\nby_lemons = false\n", False, False),
+        ('[mentions]\nby_lemons = "no"\n', True, True),
+        ("mentions = false\n", True, True),
+    ],
+)
+def test_lemons_mention_people_unless_turned_off(
+    monkeypatch, tmp_path, capsys, toml, by_lemons, warned
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(toml)
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+    settings = config.load()
+
+    assert settings.mentions_by_lemons is by_lemons
+    assert ("[mentions] by_lemons" in capsys.readouterr().err) is warned

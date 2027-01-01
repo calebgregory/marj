@@ -490,6 +490,10 @@ marj comments strip <path>
   comment is written either way. An editor server that an older marj started ignores the
   Lemon-ID, so a comment it writes to an unsaved buffer has the name alone until you restart
   the editor.
+- An `@handle` in the body of an `add` or a `reply` mentions the person it names, as in an
+  editor ([below](#the-editor-server)). One that mentions nobody stays plain text, and the
+  command says why on stderr and still succeeds. With `[mentions] by_lemons = false` in
+  marj's config, no lemon's comment on this machine mentions anyone.
 - `reply` to a comment that already has replies needs `--after`, the id of its newest
   reply you have read, and refuses while a newer one exists, printing the comment and the
   replies you haven't read; a first reply needs nothing. Two replies to one comment are
@@ -507,8 +511,7 @@ marj comments strip <path>
   reuses a stripped one's id is new), and decides then whether it concerns you: any comment
   by someone else, a lemon included, in a thread you started or wrote in, resolved or not,
   and any resolution of such a thread; and, in any thread, any comment by one of your own
-  lemons, and any by someone else whose `mentions` holds the key of an identity of yours. marj
-  doesn't write `mentions` yet. A comment written before kint was turned on never
+  lemons, and any by someone else whose `mentions` holds the key of an identity of yours. A comment written before kint was turned on never
   concerns you. A comment is yours when it records an `identity` from a provider you have one
   from and the ids match, so two
   people with one name stay apart and a rename keeps a thread yours; otherwise, as for
@@ -594,6 +597,7 @@ and the server answers with `workspace/applyEdit`:
 | `marj.resolve` | `{uri, id}` | `{}` |
 | `marj.delete` | `{uri, id}` | `{}` |
 | `marj.reanchor` | `{uri, id, range}` | `{}` |
+| `marj.identities` | `{source, identities}`, `identities` a list of `{id, name, handle?, email?}` | `{kept, skipped}`; keeps everyone a provider has, for mentions (see below) |
 | `marj.refresh` | `{uri}` | `{}`; sends `marj/threads` again |
 | `marj.seen` | `{uri, ids}` | `{}`; marks these comments, and the resolutions of them, read, then reports the document to kint, which updates its deliveries |
 | `marj.scan` | `{uri}` | `{}`; checks a file no editor has open for comments that arrived (see above); an open document is checked as it changes |
@@ -622,6 +626,31 @@ name. A client may give an identity when it starts the server, as
 `relay`); marj keeps it in its state directory (`identities/<source>.json`) for every editor
 on the machine, and signs with it when the order lists its source. Listed or not, it counts
 as you: a comment that carries its key is yours, and a mention of it is for you.
+
+A client that knows a provider's people gives them with `marj.identities`: once when it
+starts, and again when the list changes. No client does yet; the Obsidian plugin is to
+give the people in your Relay. marj keeps the list in its state directory
+(`identities/<source>.everyone.json`, which only you can read, since it holds names and
+emails) in place of the one before, so every editor and `marj comments` can use it with
+that client closed. marj skips an entry with no `id` or `name`. It refuses a list in
+which nobody has a usable handle, an empty one included, or one that gives an `id` two
+different sets of details, and keeps the last one: a client that misread its provider
+mustn't wipe it. Send two people who share a handle both with it, so marj can say that
+the handle is ambiguous. A handle is made of letters, digits and `.` `_` `-` `+` `'`,
+with at least one letter or digit, and doesn't end in a `.`; an entry with no handle, or
+one that breaks this, is kept but can't be mentioned.
+
+When you write a comment or a reply, marj looks up each `@handle` in its body, outside
+code, among the people of the sources the file's identity order lists, and writes whom
+it names in the comment's `mentions`. The file gets an identity record for someone it
+has none for, without their email. It looks for exactly the handle you wrote, whatever
+its letters' case; only if nobody has it does it try without a `.`, `-` or `'` at the
+end, and then without a possessive `'s`, so `@sam.` and `@sam's` mention `sam`, and
+`@sam_` never does. A handle that names nobody, or two people, stays plain text, and the
+server says so with `window/showMessage` once the comment is written. In a file whose
+order lists only `config` and `system`, no one can be mentioned, and marj says so only
+of a handle that a source it was given knows, since an `@` in a comment on code is often
+a decorator.
 
 The server also listens on a socket in marj's state directory (`lsp/<pid>.sock`, with a
 record beside it), through which `marj comments` writes to an unsaved buffer and a

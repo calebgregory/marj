@@ -1,6 +1,7 @@
 import re
 import textwrap
 
+import peop
 import pytest
 
 from marj.comments import edits, model, parse
@@ -437,3 +438,51 @@ def test_an_identity_whose_name_changed_gets_a_new_record_that_counts() -> None:
     assert len(doc.identities) == 2
     assert doc.identity(_ALEX.key) == doc.identities[1]
     assert doc.identities[1].name == "Alex B"
+
+
+_SAM = peop.Identity("Sam Lee", peop.IdentityKey("relay", "u9"), "sam@example.com", "sam")
+
+
+def _mentioning_sam(text: str, signer: model.Signer | None = None) -> str:
+    added = edits.add_comment(
+        text, "python", 0, 5, author="Alex", body="@sam why?", signer=signer, mentions={"sam": _SAM}
+    )
+    return edits.apply(text, added.edits)
+
+
+def test_a_mention_is_written_by_key_with_a_record_of_the_person_that_leaves_out_their_email() -> (
+    None
+):
+    text = _mentioning_sam("x = 1\n", _ALEX)
+
+    doc = parse.parse(text, "python")
+    assert doc.errors == ()
+    assert doc.comments[0].mentions == {"sam": _SAM.key}
+    assert {(i.key, i.name, i.email) for i in doc.identities} == {
+        (_ALEX.key, "Alex", "alex@example.com"),
+        (_SAM.key, "Sam Lee", None),
+    }
+    assert "sam@example.com" not in text
+
+
+def test_a_mention_of_someone_the_file_has_a_record_of_leaves_it_as_it_was() -> None:
+    signed_by_sam = model.Signer(_SAM.key, "Sam Lee", "sam@example.com")
+    code = "x = 1\ny = 2\n"
+    text = edits.apply(
+        code,
+        edits.add_comment(
+            code, "python", 6, 11, author="Sam Lee", body="q", signer=signed_by_sam
+        ).edits,
+    )
+
+    result = parse.parse(_mentioning_sam(text), "python")
+
+    assert [(i.key, i.email) for i in result.identities] == [(_SAM.key, "sam@example.com")]
+
+
+def test_a_comment_that_mentions_its_own_signer_records_them_once() -> None:
+    signer = model.Signer(_SAM.key, "Sam Lee", "sam@example.com")
+
+    result = parse.parse(_mentioning_sam("x = 1\n", signer), "python")
+
+    assert [(i.key, i.email) for i in result.identities] == [(_SAM.key, "sam@example.com")]

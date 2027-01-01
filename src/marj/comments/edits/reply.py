@@ -1,6 +1,9 @@
 """Append a reply to a comment."""
 
 import typing as ty
+from collections import abc
+
+import peop
 
 from .. import model
 from . import _write
@@ -19,8 +22,10 @@ def reply(
     comment_id: str | None = None,
     by_lemon: bool = False,
     signer: model.Signer | None = None,
+    mentions: abc.Mapping[str, peop.Identity] | None = None,
 ) -> Added:
-    """Append a reply to comment `re_`, about `span` of its body when given."""
+    """Append a reply to comment `re_`, about `span` of its body when given. `mentions` is
+    whom each handle in `body` names."""
     doc = _write.writable(text, kind)
     parent = doc.comment(re_)
     if parent is None:
@@ -33,13 +38,16 @@ def reply(
     comment_id = comment_id or _write.new_id(doc)
     at = at or _write.now()
     signed = _write.signed(doc, signer, at)
+    mentioned = _write.mentioned(doc, mentions or {}, signer, at)
     record: dict[str, ty.Any] = {"kind": "comment", "id": comment_id, "re": re_}
     if span is not None:
         record["span"] = list(span)
-    record |= {"author": author, **signed.who, "at": at, "body": body}
+    record |= {"author": author, **signed.who, "at": at, "body": body, **mentioned.mentions}
     if by_lemon:
         record["by"] = "lemon"
-    appended = _write.append_records(text, doc, [*signed.identity_records, record])
+    appended = _write.append_records(
+        text, doc, [*signed.identity_records, *mentioned.identity_records, record]
+    )
     added = Added(comment_id, [appended])
     _write.check_readable(doc, text, added.edits, comment_id=comment_id, new_markers=0)
     return added

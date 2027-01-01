@@ -5,7 +5,7 @@ or reply in it, which lemonaid writes, only while the file still holds the text 
 import pathlib
 from collections import abc
 
-from . import doc_plugin_keys
+from . import config, doc_plugin_keys, mentions
 from .comments import edits, model, parse
 
 
@@ -37,6 +37,9 @@ def added(
         raise ValueError("a comment needs an author and a body")
 
     at = asked.get("at") or None
+    mentioned = mentions.mentions_in(
+        body, config.load(), pathlib.Path(path).resolve(), by_lemon=False
+    )
     if "re" not in asked and _below_threads(text, kind, _offset(asked, "end")):
         raise ValueError(
             "this passage is below the file's marj threads section, where marj can't anchor"
@@ -52,6 +55,7 @@ def added(
             body=body,
             at=at,
             comment_id=comment_id,
+            mentions=mentioned.by_handle,
         )
         if "re" in asked
         else edits.add_comment(
@@ -63,6 +67,7 @@ def added(
             body=body,
             at=at,
             comment_id=comment_id,
+            mentions=mentioned.by_handle,
         )
     )
 
