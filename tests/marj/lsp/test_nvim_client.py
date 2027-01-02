@@ -148,6 +148,16 @@ def test_an_nvim_set_up_as_the_docs_say_gets_the_reveal_for_its_launch(
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )  # fmt: skip
         try:
+            # A launch reveals through whichever of the editor's servers has registered, so on
+            # a slow runner it can go through the first before the second registers. Waiting
+            # for both makes every run send the reveal to two servers of one editor.
+            records = Path(state) / "lsp"
+            registering_until = time.monotonic() + 15.0
+            while len(list(records.glob("*.json"))) < 2 and time.monotonic() < registering_until:
+                time.sleep(0.05)
+            assert len(list(records.glob("*.json"))) == 2, (
+                "the editor's two servers didn't register"
+            )
             shown = reveal_later.when_shown(
                 note, "p1b", focus=True, started_after=launched_at, wait_seconds=15.0
             )
