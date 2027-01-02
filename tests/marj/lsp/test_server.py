@@ -20,8 +20,8 @@ from pygls.exceptions import JsonRpcException
 from pygls.lsp.client import LanguageClient
 from pygls.workspace import TextDocument
 
-from marj import doc_plugin_keys, doc_plugin_write
-from marj.comments import cli, messages, model, notifications, operations, parse, threads
+from marj import config, doc_plugin_keys, doc_plugin_write, identity
+from marj.comments import cli, edits, messages, model, notifications, operations, parse, threads
 from marj.lsp import documents, positions, registry, reveal_later, server
 from marj.lsp.server import _KINT_POLL_SECONDS
 
@@ -1752,6 +1752,10 @@ def test_a_person_resolving_a_thread_reaches_a_buffer_that_holds_the_file(
     text = notes.read_text()
     [thread] = threads.threads(parse.parse(text, "markdown"))
     fields = [("author", "Bo"), ("resolves", doc_plugin_keys.key(thread))]
+    Path(env["MARJ_CONFIG"]).write_text(
+        'author = "caleb"\n[identity]\nprefer = ["relay", "config"]\n'
+    )
+    given = {"identity": {"source": "relay", "id": "u123", "name": "Caleb Gregory"}}
 
     async def scenario(editor: _Editor) -> None:
         uri = editor.open(notes)
@@ -1760,10 +1764,12 @@ def test_a_person_resolving_a_thread_reaches_a_buffer_that_holds_the_file(
         written = await asyncio.to_thread(doc_plugin_write.written, str(notes), text, fields)
         assert written == "written"
         [resolution] = parse.parse(editor.texts[uri], "markdown").resolutions
-        assert (resolution.author, resolution.resolves) == ("Bo", thread.root.comment.id)
+        assert resolution.resolves == thread.root.comment.id
+        relay_key = model.IdentityKey("relay", "u123")
+        assert (resolution.author, resolution.who) == ("Caleb Gregory", relay_key)
         assert notes.read_text() == text
 
-    _drive(env, tmp_path, scenario)
+    _drive(env, tmp_path, scenario, given)
 
 
 def test_resolving_a_thread_from_lemonaid_in_an_open_file_reads_its_replies(
@@ -1774,7 +1780,7 @@ def test_resolving_a_thread_from_lemonaid_in_an_open_file_reads_its_replies(
     note.write_text(_talk("p1a"))
     text = note.read_text()
     [thread] = threads.threads(parse.parse(text, "markdown"))
-    fields = [("author", "Caleb Gregory"), ("resolves", doc_plugin_keys.key(thread))]
+    fields = [("author", "Caleb at home"), ("resolves", doc_plugin_keys.key(thread))]
 
     async def scenario(editor: _Editor) -> None:
         editor.open(note)
@@ -1785,6 +1791,35 @@ def test_resolving_a_thread_from_lemonaid_in_an_open_file_reads_its_replies(
 
         await _until(lambda: _latest_unread(editor) == [])
         await _until(lambda: not _unread_file_lists(env, note))
+
+    _drive(env, tmp_path, scenario)
+
+
+def test_another_person_s_resolution_in_the_buffer_isn_t_taken_for_the_reader_s(
+    env, tmp_path, monkeypatch
+) -> None:
+    for name in ("MARJ_STATE_DIR", "MARJ_CONFIG"):
+        monkeypatch.setenv(name, env[name])
+    note = tmp_path / "plan.md"
+    note.write_text(_talk("p1a"))
+    text = note.read_text()
+    [thread] = threads.threads(parse.parse(text, "markdown"))
+    fields = [("author", "Caleb Gregory"), ("resolves", doc_plugin_keys.key(thread))]
+    resolved_by_don = edits.apply(text, [edits.resolve(text, "markdown", "k7q", author="Don")])
+
+    async def scenario(editor: _Editor) -> None:
+        uri = editor.open(note)
+        await _until(lambda: _latest_unread(editor) == ["p1a"])
+        editor.skip_edits = 1
+        editor.on_skip = lambda: editor.change(uri, resolved_by_don)
+
+        with pytest.raises(ValueError, match="the editor refused the comment"):
+            await asyncio.to_thread(doc_plugin_write.written, str(note), text, fields)
+
+        assert editor.texts[uri] == resolved_by_don
+        doc = parse.parse(resolved_by_don, "markdown")
+        unread = notifications.unread(note, doc, identity.mine(config.load()))
+        assert unread is not None and "p1a" in unread.comment_ids
 
     _drive(env, tmp_path, scenario)
 

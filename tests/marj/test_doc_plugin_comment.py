@@ -2,8 +2,10 @@
 
 import contextlib
 import io
+import json
 import os
 
+import peop
 import pytest
 
 from marj import config, doc_plugin, file, identity
@@ -117,7 +119,14 @@ def test_a_reply_to_a_resolved_thread_is_refused_with_what_to_do_instead() -> No
     assert status == b"error this thread is resolved: start a new thread on the passage to go on"
 
 
-def test_a_thread_is_resolved_by_its_key() -> None:
+def _configure(tmp_path, monkeypatch, settings: str) -> None:
+    path = tmp_path / "marj.toml"
+    path.write_text(settings)
+    monkeypatch.setenv("MARJ_CONFIG", str(path))
+
+
+def test_a_thread_is_resolved_by_its_key(tmp_path, monkeypatch) -> None:
+    _configure(tmp_path, monkeypatch, 'author = "Bo"\n')
     first = _first()
     key = _thread_key("/notes/plan.md", first)
     assert "resolvable" in _answered_threads("/notes/plan.md", first).splitlines()
@@ -163,26 +172,127 @@ def test_write_comment_resolves_a_thread_in_the_file(tmp_path, monkeypatch) -> N
     assert len(parse.parse(note.read_text(), "markdown").resolutions) == 1
 
 
-@pytest.mark.parametrize(("resolver", "unread"), [("Ada", []), ("Don", ["p1a", "k7q"])])
-def test_resolving_a_thread_in_the_file_reads_its_replies_only_for_the_reader(
-    tmp_path, monkeypatch, resolver, unread
-) -> None:
-    settings = tmp_path / "marj.toml"
-    settings.write_text('author = "Ada"\n[identity]\nprefer = ["config"]\n')
-    monkeypatch.setenv("MARJ_CONFIG", str(settings))
+@pytest.mark.parametrize("prefer", ["config", "relay"])
+def test_resolving_a_thread_in_the_file_reads_its_replies(tmp_path, monkeypatch, prefer) -> None:
+    _configure(tmp_path, monkeypatch, f'author = "Ada"\n[identity]\nprefer = ["{prefer}"]\n')
+    identity.remember(peop.Identity("Ada L", peop.IdentityKey("relay", "u1")))
     note = tmp_path / "plan.md"
     text = edits.apply("Ship it.\n", _added("Ship it.\n", "k7q", "Ada"))
     text = edits.apply(text, _replied(text, "p1a", "Bo"))
     note.write_text(text)
 
     answer = _write(
-        str(note), text, f"author {resolver}", f"resolves {_thread_key(str(note), text)}"
+        str(note), text, "author Ada at home", f"resolves {_thread_key(str(note), text)}"
     )
 
     assert answer == [b"ok 7", b"written"]
     doc = parse.parse(note.read_text(), "markdown")
     seen = notifications.unread(note, doc, identity.mine(config.load()))
-    assert seen is not None and seen.comment_ids == unread
+    assert seen is not None and seen.comment_ids == []
+
+
+def test_a_resolution_is_signed_as_an_editor_signs_in_that_file(tmp_path, monkeypatch) -> None:
+    (tmp_path / "vault").mkdir()
+    _configure(
+        tmp_path,
+        monkeypatch,
+        'author = "ada"\n[identity]\nprefer = ["config"]\n'
+        f'[[identity.roots]]\npath = "{tmp_path / "vault"}"\nprefer = ["relay", "config"]\n',
+    )
+    relay = peop.Identity("Ada L", peop.IdentityKey("relay", "u1"), "ada@example.com")
+    identity.remember(relay)
+    text = _first()
+    in_vault, elsewhere = tmp_path / "vault" / "plan.md", tmp_path / "plan.md"
+
+    for note, name, key in ((in_vault, "Ada L", relay.key), (elsewhere, "ada", None)):
+        note.write_text(text)
+        asked = ("author Web Ada", f"resolves {_thread_key(str(note), text)}")
+
+        planned = parse.parse(_answered(str(note), text, *asked), "markdown")
+        answer = _write(str(note), text, *asked)
+
+        assert answer == [b"ok 7", b"written"]
+        for doc in (planned, parse.parse(note.read_text(), "markdown")):
+            [resolution] = doc.resolutions
+            assert (resolution.author, resolution.who) == (name, key)
+            assert not resolution.by_lemon
+            assert [i.email for i in doc.identities] == (["ada@example.com"] if key else [])
+
+
+_ROOT = {"id": "k7q", "author": "Ada", "at": _AT, "body": "when?"}
+_REPLY = {"id": "p1a", "re": "k7q", "author": "Sam", "at": _AT, "body": "yes"}
+
+
+def _note(*records: dict[str, object]) -> str:
+    lines = "\n".join(json.dumps(record) for record in records)
+    return f"<!--[marj:k7q]-->Ship it<!--[/marj:k7q]-->.\n\n<!-- [marj:threads]\n{lines}\n-->\n"
+
+
+@pytest.mark.parametrize(
+    "unseen",
+    [
+        pytest.param({**_REPLY, "body": "WAIT"}, id="an id used twice"),
+        pytest.param({"id": "q2b", "re": "k7q", "at": _AT, "body": "WAIT"}, id="no author"),
+        pytest.param({**_REPLY, "id": "q2b", "v": 99, "kind": "comment"}, id="a later marj's"),
+    ],
+)
+def test_a_thread_that_may_hold_a_comment_marj_can_t_read_is_not_resolved(
+    tmp_path, monkeypatch, unseen
+) -> None:
+    monkeypatch.setenv("MARJ_STATE_DIR", str(tmp_path / "state"))
+    note = tmp_path / "plan.md"
+    key = _thread_key(str(note), _note(_ROOT, _REPLY))
+    text = _note(_ROOT, _REPLY, unseen)
+    note.write_text(text)
+
+    said = _answered_threads(str(note), text).splitlines()
+    status, _ = _ask(str(note), text, "author Ada", f"resolves {key}")
+    answer = _write(str(note), text, "author Ada", f"resolves {key}")
+
+    assert f"thread {key}" in said  # the key can't tell: marj sees the thread as it was
+    assert "resolvable" not in said and "resolved" not in said
+    assert status.startswith(b"error marj can't read every comment in this file")
+    assert answer[0] == status
+    assert note.read_text() == text
+
+
+def test_a_later_marj_s_record_about_another_thread_leaves_a_thread_resolvable() -> None:
+    elsewhere = {"v": 99, "kind": "comment", "id": "q2b", "re": "zzz", "body": "hm"}
+    text = _note(_ROOT, _REPLY, elsewhere)
+    key = _thread_key("/notes/plan.md", text)
+
+    after = _answered("/notes/plan.md", text, "author Ada", f"resolves {key}")
+
+    assert len(parse.parse(after, "markdown").resolutions) == 1
+
+
+@pytest.mark.parametrize(
+    ("was", "now"),
+    [
+        ({"who": "relay:u123"}, {"who": "relay:u456"}),
+        ({"who": "relay:u123"}, {}),
+        ({"mentions": {"bo": "relay:u1"}}, {"mentions": {"bo": "relay:u2"}}),
+    ],
+)
+def test_a_thread_whose_signer_or_mentions_changed_since_it_was_read_is_not_resolved(
+    was, now
+) -> None:
+    key = _thread_key("/notes/plan.md", _note(_ROOT, _REPLY | was))
+    text = _note(_ROOT, _REPLY | now)
+    assert parse.parse(text, "markdown").errors == ()
+
+    status, _ = _ask("/notes/plan.md", text, "author Ada", f"resolves {key}")
+
+    assert status.startswith(b"error no thread")
+
+
+def test_the_order_mentions_are_written_in_doesn_t_change_a_thread_s_key() -> None:
+    bo_first = _REPLY | {"mentions": {"bo": "relay:u1", "cy": "relay:u2"}}
+    cy_first = _REPLY | {"mentions": {"cy": "relay:u2", "bo": "relay:u1"}}
+
+    keys = {_thread_key("/notes/plan.md", _note(_ROOT, r)) for r in (bo_first, cy_first)}
+
+    assert len(keys) == 1
 
 
 @pytest.mark.parametrize("extra", ["body and?", "re {key}", "start 0", "end 4", "resolves {key}"])

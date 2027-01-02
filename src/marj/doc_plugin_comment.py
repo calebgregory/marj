@@ -6,7 +6,9 @@ the text it sent.
 import pathlib
 from collections import abc
 
-from . import config, doc_plugin_keys, mentions
+import peop
+
+from . import config, doc_plugin_keys, identity, mentions
 from .comments import edits, model, parse
 
 _COMMENT_FIELDS = frozenset(("start", "end", "re", "body"))
@@ -24,12 +26,23 @@ def _below_threads(text: str, kind: model.FileKind, end: int) -> bool:
     return section is not None and end > section.start
 
 
+def resolver(path: pathlib.Path) -> peop.Identity:
+    """Who resolves a thread in *path* from lemonaid's page: whoever signs in an editor there.
+    lemonaid lets only the person whose machine this is write, and knows them by name alone."""
+    return identity.signing(config.load(), path)
+
+
 def added(
-    path: str, text: str, fields: abc.Sequence[tuple[str, str]], comment_id: str | None = None
+    path: str,
+    text: str,
+    fields: abc.Sequence[tuple[str, str]],
+    comment_id: str | None = None,
+    *,
+    resolved_by: peop.Identity | None = None,
 ) -> edits.Added:
     """The edits to *text* that add the comment *fields* ask for, as `commented` describes, with
     the id *comment_id* when given, so the same comment planned again keeps its id; or that resolve
-    a thread, with the id of its first comment."""
+    a thread, with the id of its first comment, signed *resolved_by*, by default the `resolver`."""
     kind = model.file_kind(str(pathlib.Path(path).resolve()))
     if kind is None:
         raise ValueError("marj doesn't comment in this kind of file")
@@ -38,15 +51,16 @@ def added(
     author = asked.get("author", "").strip()
     at = asked.get("at") or None
     if "resolves" in asked:
-        if not author:
-            raise ValueError("resolving a thread needs an author")
-
         names = [name for name, _ in fields]
         if names.count("resolves") > 1 or not _COMMENT_FIELDS.isdisjoint(names):
             raise ValueError("a request resolves one thread or adds a comment, not both")
 
-        root = doc_plugin_keys.root_id(text, kind, asked["resolves"])
-        return edits.Added(root, [edits.resolve(text, kind, root, author=author, at=at)])
+        root = doc_plugin_keys.root_id_to_resolve(text, kind, asked["resolves"])
+        who = resolved_by or resolver(pathlib.Path(path))
+        resolution = edits.resolve(
+            text, kind, root, author=who.name, at=at, signer=model.signer(who)
+        )
+        return edits.Added(root, [resolution])
 
     body = "\n".join(value for name, value in fields if name == "body")
     if not author or not body.strip():
@@ -91,6 +105,6 @@ def commented(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> st
     """*fields* are the request's: `author`, then `start` and `end` (character offsets into
     *text*) for a new thread or `re <key>` for a reply to the thread with that key in the
     `threads` answer, an optional `at`, and the comment as
-    one `body` line per line; or `author`, `resolves <key>` and an optional `at` to resolve that
-    thread."""
+    one `body` line per line; or `resolves <key>` and an optional `at` to resolve that thread,
+    signed by the `resolver` whatever `author` says."""
     return edits.apply(text, added(path, text, fields).edits)

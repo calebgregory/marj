@@ -70,15 +70,22 @@ def _yield_thread_lines(
         yield f"gist {_gist(waiting[-1] if waiting else latest)}"
         shown = "\n\n".join(_text(c) for c in (waiting or [latest]))
         yield from (f"text {line}" for line in shown.split("\n"))
-        yield from _yield_whole_thread(thread, nodes)
+        yield from _yield_whole_thread(
+            thread, nodes, resolvable=doc_plugin_keys.read_whole(parsed, thread)
+        )
 
 
-def _yield_whole_thread(thread: model.Thread, nodes: list[model.Node]) -> abc.Iterator[str]:
+def _yield_whole_thread(
+    thread: model.Thread, nodes: list[model.Node], *, resolvable: bool
+) -> abc.Iterator[str]:
     """What a reader that shows the whole thread needs: the passage it is on, whether it is
     resolved or can be, and every comment, in the order the thread reads."""
     if thread.anchor is not None:
         yield f"span {thread.anchor.start} {thread.anchor.end}"
-    yield "resolved" if thread.root.resolved else "resolvable"
+    if thread.root.resolved:
+        yield "resolved"
+    elif resolvable:
+        yield "resolvable"
     for node in nodes:
         yield f"comment {_one_line(node.comment.author)}"
         if node.comment.at:

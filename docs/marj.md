@@ -842,14 +842,19 @@ somewhere other than an editor, such as a page lemonaid serves in a browser. The
 names the `author`, then either `start` and `end`, character offsets into the text it sent,
 for a new thread or `re <key>` for a reply, an optional `at`, and one `body` line per line of
 the comment. The key is a thread's from the `threads` answer, and a reply is refused when no
-thread in the text has that key, as when someone else replied after it was read. The key covers the thread's comments and whether it is resolved, not the passage, so a caller that shows the passage checks the text itself, as lemonaid does. A reply to a resolved thread is refused, saying to start a new thread on the passage, and a new thread can't start below the threads section. marj answers with the whole text with the comment in it, and never writes the
+thread in the text has that key, as when someone else replied after it was read. The key covers the thread's comments, with who signed them and whom they mention, and whether it is resolved, not the passage, so a caller that shows the passage checks the text itself. A reply to a resolved thread is refused, saying to start a new thread on the passage, and a new thread can't start below the threads section. marj answers with the whole text with the comment in it, and never writes the
 file: lemonaid writes it only if the file still holds the text it sent. The comment isn't
 marked as a lemon's, so it waits on the lemon watching the file.
 
 A request with `resolves <key>` in place of the range and the body resolves that thread, as
 `marj comments resolve` does, under the same rules: it is refused when the thread has changed
-since it was read, and with `write-comment` it reads the thread for you.
-`threads` marks each thread that isn't resolved `resolvable`.
+since it was read, and with `write-comment` it reads the thread for you. marj signs the
+resolution as an editor would in that file, with the first identity it has in the file's
+`[identity]` order, and not with the request's `author`. `threads` marks each thread it would
+resolve `resolvable`: one that isn't resolved and that marj can read whole. While the file holds
+a record marj can't read, or two comments with one id, no thread in it can be resolved this way,
+since any of them may hold a comment you haven't seen. A record a later marj wrote stops only
+the threads whose comments it names.
 
 lemonaid asks first with `write-comment`, the same request under another name, and marj
 writes that comment itself, as `marj comments add` and `reply` do: under marj's lock, and only
