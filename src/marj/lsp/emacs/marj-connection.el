@@ -209,12 +209,30 @@ frame `emacsclient -t' made carries its client's environment."
 
 ;;; What the server sends
 
+(defconst marj--warning-type 2 "LSP's `MessageType.Warning'.")
+
+(defvar marj--untaken-warning nil
+  "The server's last warning, as the echo area showed it, until a save takes it.")
+
+(defun marj--on-show-message (params)
+  (let ((text (format "marj: %s" (plist-get params :message))))
+    (when (eql (plist-get params :type) marj--warning-type)
+      (setq marj--untaken-warning text))
+    (message "%s" text)))
+
+(defun marj--take-warning ()
+  "The server's last warning if the echo area still shows it, else nil.
+Each is taken once, so a later change's save doesn't show it again."
+  (let ((warning marj--untaken-warning))
+    (setq marj--untaken-warning nil)
+    (and warning (equal (current-message) warning) warning)))
+
 (defun marj--dispatch-notification (_connection method params)
   (condition-case-unless-debug oops
       (pcase method
         ('marj/threads (marj--on-threads params))
         ('marj/reveal (marj--on-reveal params))
-        ('window/showMessage (message "marj: %s" (plist-get params :message)))
+        ('window/showMessage (marj--on-show-message params))
         (_ nil))
     (error (message "marj: couldn't handle %s: %s" method (error-message-string oops)))))
 

@@ -4,14 +4,18 @@ found: in `EMACS_EVIL_DIR`, else in `~/.emacs.d/elpa`; they are skipped otherwis
 `MARJ_EMACS_NO_SKIPS=1` (CI sets it) fails the run when any ERT test skipped."""
 
 import contextlib
+import fcntl
 import glob
 import os
+import pty
 import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import termios
+import threading
 import time
 import typing as ty
 from pathlib import Path
@@ -24,6 +28,7 @@ from ..conftest import turn_kint_on_early
 
 _TESTS = Path(__file__).parent / "emacs" / "marj-test.el"
 _DOCS_SETUP = Path(__file__).parent / "emacs" / "docs-setup.el"
+_ECHO_AREA = Path(__file__).parent / "emacs" / "echo-area.el"
 # The whole run, from starting emacs to the last test. Each test also has a limit of its own
 # (`marj-test--with-work`), which ends a Lisp loop that lets emacs run timers (one that waits
 # for output, as the tests' waits do), but not a loop that never yields or one in emacs's C code.
@@ -249,3 +254,76 @@ def test_an_emacs_set_up_as_the_readme_says_gets_the_reveal_for_its_launch(
         True,
         ["revealed", "servers 2", "the cursor in the panel on p1a"],
     )
+
+
+def _run_in_a_terminal(
+    command: list[str], *, cwd: Path, env: dict[str, str], seconds: float
+) -> None:
+    """Run *command* on a terminal of its own, and kill its process group if it takes longer
+    than *seconds* or the test stops early."""
+    ours, its = pty.openpty()
+    termios.tcsetwinsize(its, (40, 200))
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env={**env, "TERM": "xterm"},
+        stdin=its,
+        stdout=its,
+        stderr=its,
+        start_new_session=True,
+        # emacs opens /dev/tty, so the terminal must be its session's controlling one
+        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+    )
+    os.close(its)
+
+    def drain() -> None:  # emacs blocks once the terminal's buffer is full
+        with contextlib.suppress(OSError):  # how Linux reports that the other end closed
+            while os.read(ours, 65536):
+                pass
+
+    drainer = threading.Thread(target=drain, daemon=True)
+    drainer.start()
+    try:
+        process.wait(timeout=seconds)
+    finally:
+        _kill_group(process)
+        drainer.join(timeout=5)
+        os.close(ours)
+
+
+@pytest.mark.skipif(not _emacs_30(), reason="needs emacs 30")
+def test_a_warning_about_a_comment_still_shows_once_the_comment_is_saved(tmp_path) -> None:
+    (tmp_path / ".git").mkdir()
+    note = tmp_path / "plan.md"
+    note.write_text("Scale the flour.\n")
+    config = tmp_path / "config.toml"
+    # marj warns of a handle nobody has only where the identity order lists people to look in
+    config.write_text(
+        'author = "Caleb Gregory"\nautosave_on_comment = true\n[identity]\nprefer = ["relay"]\n'
+    )
+    results = tmp_path / "results.txt"
+    with tempfile.TemporaryDirectory(prefix="lma-em-", dir="/tmp") as state:
+        turn_kint_on_early(Path(state))
+        environ = {
+            **os.environ,
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "NOTE": str(note),
+            "COMMENTS": "ask @nobody.here\nno mention in this one",
+            "RESULTS": str(results),
+            "MARJ_STATE_DIR": state,
+            "MARJ_CONFIG": str(config),
+        }
+        for name in ("TMUX", "TMUX_PANE", "WEZTERM_PANE", "CMUX_SURFACE_ID", "EMACSLOADPATH"):
+            environ.pop(name, None)
+
+        _run_in_a_terminal(
+            ["emacs", "-nw", "-Q", "-L", str(cli._EMACS_CLIENT), "-l", str(_ECHO_AREA)],
+            cwd=tmp_path,
+            env=environ,
+            seconds=60,
+        )
+
+    assert results.read_text().splitlines() == [
+        "marj: @nobody.here mentions nobody: marj knows no one by that handle",
+        f"Wrote {note.resolve()}",
+    ]
