@@ -145,32 +145,29 @@ async def _comment(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, 
         raise Refused(sync.DIVERGED, "diverged")
 
     asked = dict(fields)
-    resolved_by = doc_plugin_comment.resolver(path) if "resolves" in asked else None
+    resolves = "resolves" in asked
+    signed_by = doc_plugin_comment.signer(path, asked).identity
     at = asked.get("at") or edits.now()  # chosen once, to know our own resolution by
     fields.append(("at", at))
 
     def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
-        added = doc_plugin_comment.added(
-            str(path), text, fields, comment_id, resolved_by=resolved_by
-        )
-        if resolved_by is None:
+        added = doc_plugin_comment.added(str(path), text, fields, comment_id, signed_by=signed_by)
+        if not resolves:
             landed = editing.has_comment(kind, added.comment_id)
         else:  # someone else may resolve the thread while our edit is on its way
             landed = functools.partial(
                 operations.resolution_landed,
                 kind=kind,
                 resolves=added.comment_id,
-                author=resolved_by.name,
+                author=signed_by.name,
                 at=at,
-                who=resolved_by.key,
+                who=signed_by.key,
                 by_lemon=False,
             )
         return editing.Change(added.edits, added.comment_id, landed)
 
     snapshot = (
-        editing.resolving_snapshot(document, resolved_by.name, resolved_by.key)
-        if resolved_by is not None
-        else None
+        editing.resolving_snapshot(document, signed_by.name, signed_by.key) if resolves else None
     )
     result = await editing.apply(ls, document, change, retry=False, observed=str(observed))
     if result is not None:

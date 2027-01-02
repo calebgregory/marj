@@ -14,13 +14,22 @@ A comment signed with an identity that has a key names it (`who`) beside its pla
 and the file holds an identity record for it, so a changed display name breaks nothing;
 `config` and `system` have none.
 
+lemonaid's page names the person who writes there (its `reader_name`), by a name alone. That
+name signs only what they write there, and only when no source in the order but `system` knows
+them; we remember the latest that signed (`remember_web_name`), since comments that carry it
+are theirs.
+
 lemonaid is the provider for lemons (`calling_lemon`). A lemon's identity says who wrote a
 comment and is never one of the person's own, so no client may give one from `lemonaid`, and
 we never remember one as the person's. We do remember, apart, each lemon that signs on this
 machine (`remember_my_lemon`): those are the person's own lemons (`my_lemons`).
 """
 
+import contextlib
+import itertools
+import os
 import pathlib
+import tempfile
 import typing as ty
 
 import peop
@@ -28,7 +37,7 @@ from peop import my_lemons as lemons_store
 from peop.sources import config as config_source
 from peop.sources import given, system
 
-from . import config, host
+from . import config, file, host
 
 
 def _directory() -> pathlib.Path:
@@ -37,6 +46,10 @@ def _directory() -> pathlib.Path:
 
 def _my_lemons_path() -> pathlib.Path:
     return config.state_dir() / "my-lemons"
+
+
+def _web_name_path() -> pathlib.Path:
+    return config.state_dir() / "web-name"
 
 
 def _source(name: str, settings: config.Config) -> peop.Source[ty.Any]:
@@ -77,6 +90,57 @@ def signing(settings: config.Config, path: pathlib.Path | None = None) -> peop.I
     return peop.who_am_i(sources_for(settings, path)) or system.who_am_i()
 
 
+class WebSigner(ty.NamedTuple):
+    identity: peop.Identity
+    by_web_name: bool  # no source knew the person, so the name lemonaid's page has signs
+
+
+def signing_from_web(settings: config.Config, path: pathlib.Path, name: str) -> WebSigner:
+    """Who signs what the person writes in *path* on lemonaid's page, which names them
+    *name*: as `signing`, but that name, when there is one, rather than the login name."""
+    before_system = itertools.takewhile(
+        lambda source: source != "system", config.identity_prefer_for(settings, path)
+    )
+    known = peop.who_am_i(_source(source, settings) for source in before_system)
+    if known is None and name:
+        return WebSigner(peop.Identity(name), by_web_name=True)
+    return WebSigner(known or system.who_am_i(), by_web_name=False)
+
+
+def web_name_locked() -> contextlib.AbstractContextManager[None]:
+    """Held from reading `web_name` until what it signs is written, since one name serves every
+    file: a write refused in one puts back the name it read, and mustn't undo another's."""
+    return file.locked(_web_name_path())
+
+
+def remember_web_name(name: str | None) -> None:
+    """Keep *name*, which signs what the person writes on lemonaid's page, in place of the one
+    before, or none; OSError when that can't be done."""
+    path = _web_name_path()
+    if name == web_name():
+        return
+    if name is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(name)
+        os.replace(temp, path)
+    except BaseException:
+        pathlib.Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def web_name() -> str | None:
+    """The name last kept by `remember_web_name`."""
+    try:
+        return _web_name_path().read_text(encoding="utf-8").strip() or None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def calling_lemon() -> peop.IdentityKey | None:
     """The key of the lemon that runs this command, asked of lemonaid on each call, or None
     when it has no Lemon-ID or lemonaid can't say."""
@@ -113,4 +177,6 @@ def mine(settings: config.Config) -> Mine:
     answers = [source.who_am_i() for source in sources]
     known = [each for each in answers if each is not None]
     keys = {each.key for each in known if each.key is not None}
-    return frozenset({each.name for each in known} | keys)
+    kept = web_name()
+    names = {each.name for each in known} | ({kept} if kept else set())
+    return frozenset(names | keys)

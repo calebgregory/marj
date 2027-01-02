@@ -846,11 +846,16 @@ thread in the text has that key, as when someone else replied after it was read.
 file: lemonaid writes it only if the file still holds the text it sent. The comment isn't
 marked as a lemon's, so it waits on the lemon watching the file.
 
+marj signs what the request writes as an editor would in that file, with the first identity it
+has in the file's `[identity]` order, and names it (`who`) when it has an id. The request's
+`author`, lemonaid's `reader_name`, signs only when that order would come to your login name.
+When it signs, marj keeps it in its state directory (`web-name`), in place of the one before, and
+a comment signed with that name counts as yours in every editor. As when you change `author` in
+marj's config, comments signed with a name you no longer use stop counting as yours.
+
 A request with `resolves <key>` in place of the range and the body resolves that thread, as
 `marj comments resolve` does, under the same rules: it is refused when the thread has changed
-since it was read, and with `write-comment` it reads the thread for you. marj signs the
-resolution as an editor would in that file, with the first identity it has in the file's
-`[identity]` order, and not with the request's `author`. `threads` marks each thread it would
+since it was read, and with `write-comment` it reads the thread for you. `threads` marks each thread it would
 resolve `resolvable`: one that isn't resolved and that marj can read whole. While the file holds
 a record marj can't read, or two comments with one id, no thread in it can be resolved this way,
 since any of them may hold a comment you haven't seen. A record a later marj wrote stops only
