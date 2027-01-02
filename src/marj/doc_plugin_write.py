@@ -117,7 +117,7 @@ def _through_editor(
     try:
         answer = registry.request(held[0].server, request)
     except registry.Unreachable:
-        raise ValueError(_UNCONFIRMED) from None
+        raise doc_plugin_comment.Unconfirmed(_UNCONFIRMED) from None
     if "error" in answer:
         raise ValueError(f"the editor refused the comment: {answer['error']}")
     if not answer.get("open"):
@@ -145,10 +145,10 @@ def written(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> str:
     and `inode`, and a folder it must be `within`, as the caller checked them."""
     asked = dict(fields)
     target = _target(path, asked)
-    resolved_by = doc_plugin_comment.resolver(target) if "resolves" in asked else None
-    added = doc_plugin_comment.added(str(target), text, fields, resolved_by=resolved_by)
+    signed = doc_plugin_comment.signer(target, asked)
+    added = doc_plugin_comment.added(str(target), text, fields, signed_by=signed.identity)
     after = edits.apply(text, added.edits)
-    with file.locked(target):
+    with file.locked(target), doc_plugin_comment.counted_as_the_readers(signed):
         _check_file(target, text, asked)
         held = _held(target)
         _check_file(
@@ -166,6 +166,6 @@ def written(path: str, text: str, fields: abc.Sequence[tuple[str, str]]) -> str:
             within=pathlib.Path(asked["within"]) if asked.get("within") else None,
         ):
             raise ValueError(_CHANGED)
-        elif resolved_by is not None:
-            _read_what_was_resolved(target, text, after, added.comment_id, resolved_by)
+        elif "resolves" in asked:
+            _read_what_was_resolved(target, text, after, added.comment_id, signed.identity)
     return WRITTEN

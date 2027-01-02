@@ -2,6 +2,7 @@ import getpass
 import pathlib
 
 import peop
+import pytest
 from peop.sources import given
 
 from marj import config, identity
@@ -128,3 +129,32 @@ def test_my_relay_comments_are_mine_from_any_folder() -> None:
     result = identity.mine(settings)
 
     assert peop.IdentityKey("relay", "u123") in result
+
+
+@pytest.mark.parametrize(
+    ("author", "prefer", "name", "signs"),
+    [
+        ("Caleb G", ("config", "system"), "Web Caleb", "Caleb G"),
+        (None, ("config", "system"), "Web Caleb", "Web Caleb"),
+        (None, ("relay", "config"), "Web Caleb", "Web Caleb"),
+        ("Caleb G", ("system", "config"), "Web Caleb", "Web Caleb"),
+        (None, ("config", "system"), "", getpass.getuser()),
+    ],
+)
+def test_the_name_lemonaid_has_signs_only_in_place_of_the_login_name(
+    author, prefer, name, signs
+) -> None:
+    settings = config.Config(author=author, identity_prefer=prefer)
+
+    result = identity.signing_from_web(settings, pathlib.Path("/notes/plan.md"), name)
+
+    assert result == (peop.Identity(signs), signs == "Web Caleb")
+
+
+def test_the_latest_name_lemonaid_gave_is_mine_and_never_signs_in_an_editor() -> None:
+    identity.remember_web_name("Cal")
+    identity.remember_web_name("Web Caleb")
+    settings = config.Config(author="Caleb G")
+
+    assert identity.mine(settings) == {"Web Caleb", "Caleb G", getpass.getuser()}
+    assert identity.signing(config.Config()) == peop.Identity(getpass.getuser())

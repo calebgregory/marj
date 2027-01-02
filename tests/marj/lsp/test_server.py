@@ -1729,6 +1729,8 @@ def test_a_person_s_comment_goes_into_a_saved_buffer_that_holds_the_file(
     notes = tmp_path / "plan.md"
     text = "# Plan\n\nShip it on Friday.\n"
     notes.write_text(text)
+    Path(env["MARJ_CONFIG"]).write_text('[identity]\nprefer = ["relay"]\n')
+    given = {"identity": {"source": "relay", "id": "u123", "name": "Caleb Gregory"}}
 
     async def scenario(editor: _Editor) -> None:
         uri = editor.open(notes)
@@ -1736,10 +1738,12 @@ def test_a_person_s_comment_goes_into_a_saved_buffer_that_holds_the_file(
 
         assert await asyncio.to_thread(_person_comment, notes, text) == "written"
         [comment] = parse.parse(editor.texts[uri], "markdown").comments
-        assert (comment.author, comment.body) == ("Ada", "Which Friday?")
+        relay_key = model.IdentityKey("relay", "u123")
+        assert (comment.author, comment.who) == ("Caleb Gregory", relay_key)
+        assert comment.body == "Which Friday?"
         assert notes.read_text() == text  # the editor saves it, with the rest of the buffer
 
-    _drive(env, tmp_path, scenario)
+    _drive(env, tmp_path, scenario, given)
 
 
 def test_a_person_resolving_a_thread_reaches_a_buffer_that_holds_the_file(

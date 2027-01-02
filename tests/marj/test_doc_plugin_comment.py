@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import threading
 
 import peop
 import pytest
@@ -191,7 +192,11 @@ def test_resolving_a_thread_in_the_file_reads_its_replies(tmp_path, monkeypatch,
     assert seen is not None and seen.comment_ids == []
 
 
-def test_a_resolution_is_signed_as_an_editor_signs_in_that_file(tmp_path, monkeypatch) -> None:
+_ON_A_PASSAGE = ("start 0", "end 4", "body why?")
+
+
+@pytest.mark.parametrize("asks", ["a new thread", "a reply", "to resolve"])
+def test_a_request_is_signed_as_an_editor_signs_in_that_file(tmp_path, monkeypatch, asks) -> None:
     (tmp_path / "vault").mkdir()
     _configure(
         tmp_path,
@@ -201,22 +206,143 @@ def test_a_resolution_is_signed_as_an_editor_signs_in_that_file(tmp_path, monkey
     )
     relay = peop.Identity("Ada L", peop.IdentityKey("relay", "u1"), "ada@example.com")
     identity.remember(relay)
-    text = _first()
+    text = "Ship it.\n" if asks == "a new thread" else _first()
     in_vault, elsewhere = tmp_path / "vault" / "plan.md", tmp_path / "plan.md"
 
     for note, name, key in ((in_vault, "Ada L", relay.key), (elsewhere, "ada", None)):
         note.write_text(text)
-        asked = ("author Web Ada", f"resolves {_thread_key(str(note), text)}")
+        key_now = "" if asks == "a new thread" else _thread_key(str(note), text)
+        fields = {
+            "a new thread": _ON_A_PASSAGE,
+            "a reply": (f"re {key_now}", "body Friday."),
+            "to resolve": (f"resolves {key_now}",),
+        }[asks]
 
-        planned = parse.parse(_answered(str(note), text, *asked), "markdown")
-        answer = _write(str(note), text, *asked)
+        planned = parse.parse(_answered(str(note), text, "author Web Ada", *fields), "markdown")
+        answer = _write(str(note), text, "author Web Ada", *fields)
 
         assert answer == [b"ok 7", b"written"]
         for doc in (planned, parse.parse(note.read_text(), "markdown")):
-            [resolution] = doc.resolutions
-            assert (resolution.author, resolution.who) == (name, key)
-            assert not resolution.by_lemon
+            signed = doc.resolutions[-1] if asks == "to resolve" else doc.comments[-1]
+            assert (signed.author, signed.who, signed.by_lemon) == (name, key, False)
             assert [i.email for i in doc.identities] == (["ada@example.com"] if key else [])
+
+
+def test_a_reply_in_a_thread_started_with_the_name_lemonaid_gave_is_unread(tmp_path) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text("Ship it.\n")
+
+    _write(str(note), "Ship it.\n", "author Web Ada", *_ON_A_PASSAGE)
+
+    text = note.read_text()
+    [root] = parse.parse(text, "markdown").comments
+    reply = edits.reply(text, "markdown", root.id, author="Bo", body="why not?", comment_id="p1a")
+    doc = parse.parse(edits.apply(text, reply.edits), "markdown")
+    seen = notifications.unread(note, doc, identity.mine(config.load()))
+    assert root.author == "Web Ada"
+    assert seen is not None and seen.comment_ids == ["p1a"]
+
+
+def test_a_name_that_signs_nothing_isn_t_the_reader_s(tmp_path, monkeypatch) -> None:
+    identity.remember_web_name("Web Ada")
+    note = tmp_path / "plan.md"
+    note.write_text("Saved since.\n")
+
+    empty = _write(str(note), "Saved since.\n", "author Sam", "start 0", "end 4", "body ")
+    asked_empty, _ = _ask(str(note), "Saved since.\n", "author Sam", "start 0", "end 4", "body ")
+    stale = _write(str(note), "Ship it.\n", "author Sam", *_ON_A_PASSAGE)
+    after_refusals = identity.web_name()
+    _configure(tmp_path, monkeypatch, 'author = "Ada"\n')
+    signed_by_config = _write(str(note), "Saved since.\n", "author Sam", *_ON_A_PASSAGE)
+
+    assert all(a.startswith(b"error") for a in (empty[0], asked_empty, stale[0]))
+    assert after_refusals == "Web Ada"
+    assert signed_by_config == [b"ok 7", b"written"]
+    assert identity.web_name() == "Web Ada"
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        ({"open": True, "result": "x"}, "Sam"),
+        ({"error": "your buffer changed"}, None),
+        (registry.Unreachable("stuck"), "Sam"),  # the comment may be in the buffer
+    ],
+)
+def test_an_editor_s_write_has_the_name_from_the_start_and_a_refused_one_gives_it_up(
+    tmp_path, monkeypatch, answer, kept
+) -> None:
+    note = tmp_path / "plan.md"
+    note.write_text("Ship it.\n")
+    _editor_answers(monkeypatch, "Ship it.\n", answer)
+    editor, while_writing = registry.request, []
+
+    def request(server, message):
+        if message["op"] == "comment":
+            while_writing.append(identity.web_name())
+        return editor(server, message)
+
+    monkeypatch.setattr(registry, "request", request)
+
+    _write(str(note), "Ship it.\n", "author Sam", *_ON_A_PASSAGE)
+
+    assert while_writing == ["Sam"]
+    assert identity.web_name() == kept
+
+
+def test_the_config_s_name_signing_leaves_the_kept_name_though_lemonaid_gives_the_same(
+    tmp_path, monkeypatch
+) -> None:
+    identity.remember_web_name("Web Ada")
+    _configure(tmp_path, monkeypatch, 'author = "Ada"\n')
+
+    _answered("/notes/plan.md", "Ship it.\n", "author Ada", *_ON_A_PASSAGE)
+
+    assert identity.web_name() == "Web Ada"
+
+
+def test_a_refused_write_doesn_t_undo_the_name_another_file_s_write_kept(
+    tmp_path, monkeypatch
+) -> None:
+    identity.remember_web_name("Old")
+    refused, taken = tmp_path / "a.md", tmp_path / "b.md"
+    for note in (refused, taken):
+        note.write_text("Ship it.\n")
+    started, answers = [], []
+    other = threading.Thread(
+        target=lambda: answers.append(
+            _write(str(taken), "Ship it.\n", "author Ada", *_ON_A_PASSAGE)
+        )
+    )
+
+    def live():
+        if not started:  # the first write is looking for editors: the second starts, and has time
+            started.append(True)
+            other.start()
+            other.join(0.5)
+            refused.write_text("Saved since.\n")
+        return []
+
+    monkeypatch.setattr(registry, "live", live)
+
+    answer = _write(str(refused), "Ship it.\n", "author Ada", *_ON_A_PASSAGE)
+    other.join(10)
+
+    assert answer[0].startswith(b"error the file changed")
+    assert answers == [[b"ok 7", b"written"]]
+    assert identity.web_name() == "Ada"
+
+
+def test_a_name_marj_can_t_keep_doesn_t_stop_the_comment(monkeypatch, capsys) -> None:
+    def full(_: str | None) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(identity, "remember_web_name", full)
+
+    said = _answered("/notes/plan.md", "Ship it.\n", "author Ada", *_ON_A_PASSAGE)
+
+    assert [c.author for c in parse.parse(said, "markdown").comments] == ["Ada"]
+    assert "no space left" in capsys.readouterr().err
 
 
 _ROOT = {"id": "k7q", "author": "Ada", "at": _AT, "body": "when?"}
