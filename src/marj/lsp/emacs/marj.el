@@ -144,10 +144,16 @@ buffer."
   (or (plist-get error :message) (format "%S" error)))
 
 (defun marj--save-if-auto (buffer)
-  "Save BUFFER after a confirmed change, when `marj--autosave-p' says to."
+  "Save BUFFER after a confirmed change, when `marj--autosave-p' says to.
+A warning about the change shows again after the save, whose own messages
+replace it.  (`save-silently' wouldn't keep it: it clears the echo area.)"
   (when (and (marj--autosave-p) (buffer-live-p buffer) (buffer-modified-p buffer))
     (condition-case oops
-        (with-current-buffer buffer (save-buffer))
+        (let ((warning (marj--take-warning)))
+          (with-current-buffer buffer (save-buffer))
+          (when warning
+            (let ((message-log-max nil))  ; *Messages* has it already
+              (message "%s" warning))))
       (error (marj--say "couldn't save the file, so the lemon won't hear of it until you do: %s"
                         (error-message-string oops))))))
 
