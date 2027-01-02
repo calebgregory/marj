@@ -3,6 +3,7 @@
 
 import asyncio
 import atexit
+import functools
 import json
 import logging
 import os
@@ -137,22 +138,38 @@ async def _comment(ls: CommentsServer, message: dict[str, ty.Any]) -> dict[str, 
     (`observed`), as one versioned edit, never tried again on other text."""
     path, observed = Path(message["path"]), message["observed"]
     fields = [(str(name), str(value)) for name, value in message["fields"]]
-    asked = dict(fields)
-    resolves = "resolves" in asked
     document = documents.open_by_path(ls, path)
     if document is None:
         return {"open": False}
     if sync.state(ls, document) == "diverged":
         raise Refused(sync.DIVERGED, "diverged")
 
+    asked = dict(fields)
+    resolved_by = doc_plugin_comment.resolver(path) if "resolves" in asked else None
+    at = asked.get("at") or edits.now()  # chosen once, to know our own resolution by
+    fields.append(("at", at))
+
     def change(text: str, kind: model.FileKind, comment_id: str | None) -> editing.Change:
-        added = doc_plugin_comment.added(str(path), text, fields, comment_id)
-        landed = editing.has_resolution if resolves else editing.has_comment
-        return editing.Change(added.edits, added.comment_id, landed(kind, added.comment_id))
+        added = doc_plugin_comment.added(
+            str(path), text, fields, comment_id, resolved_by=resolved_by
+        )
+        if resolved_by is None:
+            landed = editing.has_comment(kind, added.comment_id)
+        else:  # someone else may resolve the thread while our edit is on its way
+            landed = functools.partial(
+                operations.resolution_landed,
+                kind=kind,
+                resolves=added.comment_id,
+                author=resolved_by.name,
+                at=at,
+                who=resolved_by.key,
+                by_lemon=False,
+            )
+        return editing.Change(added.edits, added.comment_id, landed)
 
     snapshot = (
-        editing.resolving_snapshot(document, asked.get("author", "").strip(), None)
-        if resolves
+        editing.resolving_snapshot(document, resolved_by.name, resolved_by.key)
+        if resolved_by is not None
         else None
     )
     result = await editing.apply(ls, document, change, retry=False, observed=str(observed))

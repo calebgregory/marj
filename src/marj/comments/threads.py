@@ -50,6 +50,17 @@ def threads(doc: model.Document) -> list[model.Thread]:
     return [model.Thread(anchors_by_id.get(c.id), tree(c)) for c in [*anchored, *orphans]]
 
 
+def ids_are_unique(doc: model.Document) -> bool:
+    return len({c.id for c in doc.comments}) == len(doc.comments)
+
+
+def readable_whole(doc: model.Document) -> bool:
+    """Whether `threads` leaves out no comment because we couldn't read it or because its id
+    was already used."""
+    every_record_was_read = not any(e.kind in ("section", "record") for e in doc.errors)
+    return every_record_was_read and ids_are_unique(doc)
+
+
 def branch_ends(root: model.Node) -> dict[str, list[str]]:
     """For each comment of a thread, by id, where a reply to the conversation there could go
     without starting a branch: the comments at or below it that have no reply, newest first.

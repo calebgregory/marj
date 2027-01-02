@@ -71,7 +71,7 @@ def observe(
     settings = config.load()
     if not settings.notifications:
         return NOTHING_UNREAD
-    if not _readable_whole(doc):
+    if not threads.readable_whole(doc):
         return None
     store = _open_store()
     resolved = path.resolve()
@@ -98,7 +98,7 @@ def unread(path: pathlib.Path, doc: model.Document, mine: identity.Mine) -> Unre
     since that says nothing of what was read."""
     if not config.load().notifications:
         return NOTHING_UNREAD
-    if not _readable_whole(doc):
+    if not threads.readable_whole(doc):
         return None
     store = _open_store()
     document_key = local.get_document_key(store, path.resolve())
@@ -114,7 +114,7 @@ def read_branch(
     """The reader resolves *comment_id* in *doc*, the text of *path* they resolved it in: it
     and the replies below it there are read. Call it when they resolve, not after: a reply
     that arrives later wasn't in the text they saw."""
-    if not config.load().notifications or not _readable_whole(doc):
+    if not config.load().notifications or not threads.readable_whole(doc):
         return
     store = _open_store()
     document_key = local.get_document_key(store, path.resolve())
@@ -131,7 +131,7 @@ def mark_seen(
     of them, are read. It doesn't touch the deliveries; reporting the text after does. A text
     whose threads can't be read whole still names these comments; one where two share an id
     doesn't say which was read."""
-    if not config.load().notifications or not _ids_are_unique(doc):
+    if not config.load().notifications or not threads.ids_are_unique(doc):
         return
     store = _open_store()
     seen_ids = set(comment_ids)
@@ -148,7 +148,7 @@ def unread_by_lemons(
 ) -> list[model.Comment]:
     """The comments lemons wrote in *doc*, a text of *path*, that the reader hasn't read, the
     newest first."""
-    if not config.load().notifications or not _readable_whole(doc):
+    if not config.load().notifications or not threads.readable_whole(doc):
         return []
     store = _open_store()
     document_key = local.get_document_key(store, path.resolve())
@@ -300,15 +300,6 @@ def _places(path: pathlib.Path, text: str, doc: model.Document) -> dict[str, del
                 link=links.link(path, line, resolution.resolves), resolves=resolved_key
             )
     return found
-
-
-def _ids_are_unique(doc: model.Document) -> bool:
-    return len({c.id for c in doc.comments}) == len(doc.comments)
-
-
-def _readable_whole(doc: model.Document) -> bool:
-    threads_read_whole = not any(e.kind in ("section", "record") for e in doc.errors)
-    return threads_read_whole and _ids_are_unique(doc)
 
 
 def _unread(doc: model.Document, unread_keys: abc.Sequence[str]) -> Unread:
